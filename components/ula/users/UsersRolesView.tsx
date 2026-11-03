@@ -4,7 +4,6 @@ import React, { useEffect, useMemo, useState } from 'react'
 import {
   Save,
   Search,
-  ShieldAlert,
   Users,
   UserPlus,
   Edit2,
@@ -41,7 +40,7 @@ import { fetchAppUsers, saveAppUser, deleteAppUser } from '@/lib/supabase/reposi
 import { useIps, useIpMap } from '@/lib/ula/data'
 import { useCollection, upsert, remove, logActivity, subscribe } from '@/lib/ula/storage'
 import type { RoleAssignment, UlaRole } from '@/lib/ula/types'
-import { ULA_ROLES, ROLE_MATRIX } from './roles'
+import { ULA_ROLES } from './roles'
 import { navItems, navGroups } from '@/lib/nav-config'
 import { useAuth } from '@/lib/auth-context'
 
@@ -546,42 +545,6 @@ export function UsersRolesView() {
         )}
       </section>
 
-      {/* Role Matrix Reference */}
-      <section className="card table-card" style={{ marginTop: 16 }}>
-        <div className="toolbar-row">
-          <div>
-            <strong style={{ fontSize: 13 }}>Role matrix (reference)</strong>
-            <p className="muted" style={{ fontSize: 10, margin: '3px 0 0' }}>
-              <ShieldAlert className="w-3 h-3 inline mr-1" /> Every user gets a &quot;My queue&quot; with arrived / due today / overdue. Overdue items escalate one level after 24 hours and to the Director after 48 hours.
-            </p>
-          </div>
-        </div>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Role</th>
-                <th>Sees</th>
-                <th>Can do</th>
-                <th>Escalates to</th>
-                <th>Users</th>
-              </tr>
-            </thead>
-            <tbody>
-              {ROLE_MATRIX.map((m) => (
-                <tr key={m.role}>
-                  <td className="strong-cell">{m.role}</td>
-                  <td>{m.sees}</td>
-                  <td>{m.can}</td>
-                  <td>{m.escalatesTo}</td>
-                  <td>{roles.filter((r) => r.role === m.role && r.active).length}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
       {/* Add / Edit User Modal */}
       {modalUser && (
         <Modal
@@ -697,18 +660,6 @@ export function UsersRolesView() {
                   onChange={(c) => setModalUser({ ...modalUser, active: c })}
                 />
               </div>
-            )}
-
-            {modalUser.ulaRole && (
-              <NoteBanner>
-                <div>
-                  <strong>Role Responsibility:</strong> {ROLE_MATRIX.find((m) => m.role === modalUser.ulaRole)?.can}
-                  <div className="muted" style={{ marginTop: 3 }}>
-                    Sees: {ROLE_MATRIX.find((m) => m.role === modalUser.ulaRole)?.sees} · Escalates to:{' '}
-                    {ROLE_MATRIX.find((m) => m.role === modalUser.ulaRole)?.escalatesTo}
-                  </div>
-                </div>
-              </NoteBanner>
             )}
           </FormSection>
 

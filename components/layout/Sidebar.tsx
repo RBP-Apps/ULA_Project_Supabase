@@ -31,7 +31,7 @@ export function Sidebar({ collapsed, mobileOpen, onCloseMobile }: SidebarProps) 
 
   const isAllowed = (path: string) => {
     if (!allowed || allowed.length === 0 || allowed.includes('*')) return true
-    if (path === '/dashboard') return true
+    if (path === '/dashboard' || path === '/guidance') return true
     return allowed.includes(path)
   }
 

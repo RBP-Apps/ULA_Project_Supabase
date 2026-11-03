@@ -15,12 +15,16 @@ import {
   Gauge,
   Settings2,
   Users,
+  GraduationCap,
 } from 'lucide-react'
 import { NavItem } from './types'
 
 export const navItems: NavItem[] = [
   // Main
   { group: 'Main', label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
+
+  // Help & Support / Guidance
+  { group: 'Help & Support', label: 'Guidance', path: '/guidance', icon: GraduationCap },
 
   // Project Setup
   { group: 'Project Setup', label: 'Contract & Compliance', path: '/contract-compliance', icon: FileCheck2 },
