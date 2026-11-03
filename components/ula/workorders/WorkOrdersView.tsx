@@ -186,6 +186,11 @@ export function WorkOrdersView() {
                         <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left' }} onClick={() => setDetail(w.id)}>
                           <strong>{w.woNo}</strong>
                           <small>{w.cluster || 'No cluster'}</small>
+                          {w.remarks && (
+                            <small className="muted" style={{ fontStyle: 'italic', display: 'block' }}>
+                              Note: {w.remarks}
+                            </small>
+                          )}
                         </button>
                       </td>
                       <td>{lots.get(w.lotId)?.lotNo || '—'}</td>

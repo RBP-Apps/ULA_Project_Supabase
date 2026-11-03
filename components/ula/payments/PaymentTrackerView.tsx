@@ -137,7 +137,14 @@ export function PaymentTrackerView() {
                         </div>
                       </td>
                       <td>{fmtInr(s.expected)}</td>
-                      <td>{fmtInr(s.gross)}</td>
+                      <td>
+                        <div className="cell-title">
+                          <span>{fmtInr(s.gross)}</span>
+                          {p.receipts.length > 0 && p.receipts[p.receipts.length - 1].utr && (
+                            <small className="muted">UTR: {p.receipts[p.receipts.length - 1].utr}</small>
+                          )}
+                        </div>
+                      </td>
                       <td>{s.deductions ? fmtInr(s.deductions) : '—'}</td>
                       <td>{p.closed ? <Chip tone="good">Closed</Chip> : <Chip tone={s.outstanding > 0 ? 'warn' : 'good'}>{fmtInr(s.outstanding)}</Chip>}</td>
                       <td>

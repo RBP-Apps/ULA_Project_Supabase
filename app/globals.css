@@ -323,6 +323,106 @@ tbody tr:last-child td { border-bottom: 0; }
 .bottom-note strong { color: #8b5e21; font-size: 10px; }
 .bottom-note span { color: #9b8363; font-size: 9px; }
 .bottom-note .outline-btn { color: #a06e26; border-color: #ead3af; background: transparent; white-space: nowrap; }
+
+/* Contract & All Data Tables: Fixed Header in 400px & Sticky Action Column */
+.table-scroll,
+.table-wrap,
+.contract-table-wrap {
+  max-height: 400px;
+  overflow-y: auto;
+  overflow-x: auto;
+  width: 100%;
+  position: relative;
+  background: #ffffff;
+}
+
+.table-scroll table,
+.table-wrap table,
+.contract-table-wrap table {
+  border-collapse: separate !important;
+  border-spacing: 0 !important;
+  width: 100%;
+}
+
+.table-scroll thead th,
+.table-wrap thead th,
+.contract-table-wrap thead th {
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 10 !important;
+  background: #f8fafb !important;
+  border-bottom: 1px solid #e2eaed !important;
+}
+
+/* Sticky Action Column on Horizontal Scroll across all pages */
+.table-scroll thead th.text-right,
+.table-wrap thead th.text-right,
+.table-scroll thead th.sticky-action-header,
+.table-wrap thead th.sticky-action-header,
+.contract-table-wrap thead th.sticky-action-header {
+  position: sticky !important;
+  top: 0 !important;
+  right: 0 !important;
+  z-index: 30 !important;
+  background: #f8fafb !important;
+  border-left: 1px solid #e2eaed !important;
+  border-bottom: 1px solid #e2eaed !important;
+  box-shadow: -3px 0 6px rgba(0, 0, 0, 0.05) !important;
+}
+
+.table-scroll tbody td.text-right,
+.table-wrap tbody td.text-right,
+.table-scroll tbody td.sticky-action-cell,
+.table-wrap tbody td.sticky-action-cell,
+.contract-table-wrap tbody td.sticky-action-cell {
+  position: sticky !important;
+  right: 0 !important;
+  z-index: 15 !important;
+  background: #ffffff;
+  border-left: 1px solid #e2eaed !important;
+  border-bottom: 1px solid #edf2f4 !important;
+  box-shadow: -3px 0 6px rgba(0, 0, 0, 0.05) !important;
+}
+
+.table-scroll tbody tr:hover td.text-right,
+.table-wrap tbody tr:hover td.text-right,
+.table-scroll tbody tr:hover td.sticky-action-cell:not(.is-expanded),
+.table-wrap tbody tr:hover td.sticky-action-cell:not(.is-expanded),
+.contract-table-wrap tbody tr:hover td.sticky-action-cell:not(.is-expanded) {
+  background: #fafdfd !important;
+}
+
+.table-scroll tbody td.sticky-action-cell.is-expanded,
+.table-wrap tbody td.sticky-action-cell.is-expanded,
+.contract-table-wrap tbody td.sticky-action-cell.is-expanded {
+  background: #f6faf9 !important;
+  border-bottom: 1px dashed #d5e4e7 !important;
+}
+
+/* Sleek custom scrollbars for all 400px table containers */
+.table-scroll::-webkit-scrollbar,
+.table-wrap::-webkit-scrollbar,
+.contract-table-wrap::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+.table-scroll::-webkit-scrollbar-track,
+.table-wrap::-webkit-scrollbar-track,
+.contract-table-wrap::-webkit-scrollbar-track {
+  background: #f1f5f7;
+  border-radius: 4px;
+}
+.table-scroll::-webkit-scrollbar-thumb,
+.table-wrap::-webkit-scrollbar-thumb,
+.contract-table-wrap::-webkit-scrollbar-thumb {
+  background: #c5d3d7;
+  border-radius: 4px;
+}
+.table-scroll::-webkit-scrollbar-thumb:hover,
+.table-wrap::-webkit-scrollbar-thumb:hover,
+.contract-table-wrap::-webkit-scrollbar-thumb:hover {
+  background: #9ab0b6;
+}
 /* =========================================
    RESPONSIVE LAYOUT SYSTEM
    ========================================= */
@@ -1833,6 +1933,14 @@ tbody tr:last-child td { border-bottom: 0; }
    =================================================== */
 
 @media (max-width: 1024px) {
+  /* On mobile and tablet where tables become cards, allow natural card flow */
+  .table-scroll,
+  .table-wrap,
+  .contract-table-wrap {
+    max-height: none !important;
+    overflow-y: visible !important;
+  }
+
   /* Transform standard data tables into cards */
   .table-wrap table:not(.no-card-view),
   .table-scroll table:not(.no-card-view) {
@@ -1972,6 +2080,9 @@ tbody tr:last-child td { border-bottom: 0; }
   .table-scroll table:not(.no-card-view) tbody tr td[data-label*="Action"],
   .table-scroll table:not(.no-card-view) tbody tr td[data-label*="Actions"],
   .table-scroll table:not(.no-card-view) tbody tr td[data-label*="Open"] {
+    position: static !important;
+    box-shadow: none !important;
+    border-left: none !important;
     border-bottom: 0;
     border-top: 1px dashed #e2ebed;
     margin-top: 6px;

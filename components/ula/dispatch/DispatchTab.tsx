@@ -60,8 +60,22 @@ export function DispatchTab() {
                       <small className="muted">{ips.find((i) => i.id === d.ipId)?.name}</small>
                     </td>
                     <td>{d.beneficiaryIds.length}</td>
-                    <td>{d.vehicleNo || '—'}</td>
-                    <td>{[d.challanNo, d.invoiceNo, d.ewayBillNo].filter(Boolean).join(' / ') || '—'}</td>
+                    <td>
+                      <div className="cell-title">
+                        <strong>{d.vehicleNo || '—'}</strong>
+                        {d.driverMobile && <small className="muted">📞 {d.driverMobile}</small>}
+                      </div>
+                    </td>
+                    <td>
+                      <div className="cell-title">
+                        <span>{[d.challanNo, d.invoiceNo, d.ewayBillNo].filter(Boolean).join(' / ') || '—'}</span>
+                        {d.remarks && (
+                          <small className="muted" style={{ fontStyle: 'italic' }}>
+                            {d.remarks}
+                          </small>
+                        )}
+                      </div>
+                    </td>
                     <td>{fmtDateTime(d.dispatchedAt)}</td>
                     <td>
                       <Chip tone={d.status === 'Received' ? 'good' : 'info'}>{d.status}</Chip>

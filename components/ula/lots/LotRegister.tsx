@@ -187,12 +187,26 @@ export function LotRegister() {
                         <td>
                           <div className="cell-title">
                             <strong>{c?.packageCode || <span className="muted">Package missing</span>}</strong>
+                            {s.lot.remarks && (
+                              <small className="muted" style={{ fontStyle: 'italic', display: 'block', marginTop: 2 }}>
+                                Note: {s.lot.remarks}
+                              </small>
+                            )}
                             <small>
                               {s.lot.district} · {s.lot.circle || '—'} · {s.lot.division || '—'}
                             </small>
                           </div>
                         </td>
-                        <td>{fmtDate(s.lot.allotmentDate)}</td>
+                        <td>
+                          <div className="cell-title">
+                            <span>{fmtDate(s.lot.allotmentDate)}</span>
+                            {s.lot.allotmentLetter && (
+                              <small style={{ color: '#097969', fontWeight: 600, display: 'block', marginTop: 2 }}>
+                                📄 {s.lot.allotmentLetter.name}
+                              </small>
+                            )}
+                          </div>
+                        </td>
                         <td>
                           {s.lot.feasibilityReportDate ? (
                             <Chip tone="good">Sent {fmtDate(s.lot.feasibilityReportDate)}</Chip>

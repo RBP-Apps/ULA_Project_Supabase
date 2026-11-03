@@ -152,9 +152,14 @@ export function InvoicingView() {
                         <td>
                           {docket?.status === 'Submitted' ? (
                             <div className="cell-title">
-                              <Chip tone="good">Submitted</Chip>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <Chip tone="good">Submitted</Chip>
+                                {docket.invoiceNo && <strong style={{ fontSize: 11 }}>Inv: {docket.invoiceNo}</strong>}
+                              </div>
                               <small>
                                 Inward {docket.inwardNo} · {fmtDate(docket.submittedAt)}
+                                {docket.invoiceAmount ? ` · ₹${Math.round(docket.invoiceAmount).toLocaleString('en-IN')}` : ''}
+                                {docket.office ? ` · ${docket.office}` : ''}
                               </small>
                             </div>
                           ) : billing.docketLate ? (

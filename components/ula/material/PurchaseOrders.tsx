@@ -149,6 +149,11 @@ export function PurchaseOrdersTab() {
                       <div className="cell-title">
                         <strong>{p.poNo}</strong>
                         <small>{p.vendor || 'Vendor not set'}</small>
+                        {p.remarks && (
+                          <small className="muted" style={{ fontStyle: 'italic', display: 'block' }}>
+                            {p.remarks}
+                          </small>
+                        )}
                       </div>
                     </td>
                     <td>{lots.find((l) => l.id === p.lotId)?.lotNo || 'General stock'}</td>
