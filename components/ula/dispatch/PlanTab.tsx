@@ -2,9 +2,9 @@
 
 import React, { useMemo, useState } from 'react'
 import { Plus, Save, CheckCircle2, Trash2, Pencil, Truck, Search } from 'lucide-react'
-import { Modal, TextField, DateField, SelectField, TextArea, FormSection, EmptyBlock, Chip, GateBox, NoteBanner, usePaged, Pager, confirmAction, reportSave, toast, useUserName } from '../ui'
+import { Modal, TextField, DateField, SelectField, TextArea, FormSection, EmptyBlock, Chip, GateBox, NoteBanner, usePaged, Pager, confirmAction, reportSave, toast, useUserName, SerialBadge, RegDateCell } from '../ui'
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
-import { useDispatches, useLots, useBeneficiaries, useIps, useWarehouses, useContracts, updateBeneficiaries } from '@/lib/ula/data'
+import { useDispatches, useLots, useBeneficiaries, useIps, useWarehouses, useContracts, useContractSerial, updateBeneficiaries } from '@/lib/ula/data'
 import { upsert, remove, newId, nextNumber, logActivity } from '@/lib/ula/storage'
 import { stageOf, today, fmtDate, fmtDateTime, nowIso } from '@/lib/ula/workflow'
 import type { Dispatch, Lot } from '@/lib/ula/types'
@@ -25,6 +25,7 @@ export function PlanTab() {
   const lots = useLots()
   const ips = useIps()
   const whs = useWarehouses()
+  const cSerial = useContractSerial()
   const user = useUserName()
   const gate = useDispatchGate()
   const [status, setStatus] = useState<'open' | 'all'>('open')
@@ -95,6 +96,8 @@ export function PlanTab() {
             <table>
               <thead>
                 <tr>
+                  <th>Serial No.</th>
+                  <th>Register Date</th>
                   <th>Plan</th>
                   <th>Lot</th>
                   <th>IP</th>
@@ -113,6 +116,8 @@ export function PlanTab() {
                   const g = gate(lot)
                   return (
                     <tr key={d.id}>
+                      <td><SerialBadge value={cSerial.forLot(d.lotId) || d.serialNo} fallback={d.id} /></td>
+                      <td><RegDateCell value={d.createdAt || d.plannedDate} /></td>
                       <td className="strong-cell">{d.dispatchNo}</td>
                       <td>{lot?.lotNo || '—'}</td>
                       <td>{ips.find((i) => i.id === d.ipId)?.name || '—'}</td>
@@ -175,6 +180,7 @@ function PlanModal({ initial, onClose }: { initial: Dispatch; onClose: () => voi
   const bens = useBeneficiaries()
   const ips = useIps()
   const whs = useWarehouses()
+  const cSerial = useContractSerial()
   const user = useUserName()
   const gate = useDispatchGate()
   const [d, setD] = useState<Dispatch>(initial)

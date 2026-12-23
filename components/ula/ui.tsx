@@ -3,6 +3,7 @@
 // Shared building blocks for the ULA modules. Styling comes from globals.css + app/ula.css.
 
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { usePathname } from 'next/navigation'
 import {
   X,
   Upload,
@@ -18,12 +19,15 @@ import {
   ChevronLeft,
   ChevronRight,
   Inbox,
+  Calendar,
   LucideIcon,
 } from 'lucide-react'
-import type { FileRef } from '@/lib/ula/types'
+import type { FileRef, RoleAssignment } from '@/lib/ula/types'
 import { saveFile, deleteFile, openFile, getFileBlob, getPosition, formatSize, validateFile } from '@/lib/ula/files'
 import { getSettings, fmtDateTime } from '@/lib/ula/workflow'
+import { onMutationError, useCollection } from '@/lib/ula/storage'
 import { useAuth } from '@/lib/auth-context'
+import { getAllowedTabsForPage } from '@/lib/permissions'
 
 // ---------------- toasts ----------------
 
@@ -41,15 +45,28 @@ export function toast(text: string, kind: ToastKind = 'success') {
   const id = ++toastSeq
   toasts = [...toasts, { id, kind, text }]
   toastListeners.forEach((l) => l())
-  setTimeout(() => {
-    toasts = toasts.filter((t) => t.id !== id)
-    toastListeners.forEach((l) => l())
-  }, kind === 'error' ? 6000 : 3500)
+  // Error popups stay centered on screen until the user explicitly dismisses them
+  if (kind !== 'error') {
+    setTimeout(() => {
+      toasts = toasts.filter((t) => t.id !== id)
+      toastListeners.forEach((l) => l())
+    }, 3500)
+  }
+}
+
+function dismissToast(id: number) {
+  toasts = toasts.filter((t) => t.id !== id)
+  toastListeners.forEach((l) => l())
 }
 
 const EMPTY_TOASTS: ToastMsg[] = []
 
 export function Toaster() {
+  useEffect(() => {
+    return onMutationError((msg) => {
+      toast(msg, 'error')
+    })
+  }, [])
   const list = useSyncExternalStore(
     (l) => {
       toastListeners.add(l)
@@ -60,22 +77,69 @@ export function Toaster() {
     () => toasts,
     () => EMPTY_TOASTS
   )
+
+  const errors = list.filter((t) => t.kind === 'error')
+  const activeError = errors[errors.length - 1] || null
+  const nonErrors = list.filter((t) => t.kind !== 'error')
+
+  useEffect(() => {
+    if (!activeError) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') dismissToast(activeError.id)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [activeError])
+
   return (
-    <div className="toast-stack" role="status" aria-live="polite">
-      {list.map((t) => (
-        <div key={t.id} className={`toast ${t.kind}`}>
-          {t.kind === 'error' ? <AlertTriangle className="w-4 h-4 shrink-0" /> : t.kind === 'success' ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <Info className="w-4 h-4 shrink-0" />}
-          <span>{t.text}</span>
+    <>
+      {nonErrors.length > 0 && (
+        <div className="toast-stack" role="status" aria-live="polite">
+          {nonErrors.map((t) => (
+            <div key={t.id} className={`toast ${t.kind}`}>
+              {t.kind === 'success' ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <Info className="w-4 h-4 shrink-0" />}
+              <span>{t.text}</span>
+            </div>
+          ))}
         </div>
-      ))}
-    </div>
+      )}
+
+      {activeError && (
+        <div
+          className="center-error-backdrop"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="center-error-title"
+          onMouseDown={() => dismissToast(activeError.id)}
+        >
+          <div className="center-error-modal" onMouseDown={(e) => e.stopPropagation()}>
+            <div className="center-error-icon">
+              <AlertTriangle className="w-9 h-9" />
+            </div>
+            <h2 id="center-error-title">Action Cannot Be Completed</h2>
+            <p className="center-error-text">{activeError.text}</p>
+            {errors.length > 1 && (
+              <small className="center-error-more">+{errors.length - 1} more error(s)</small>
+            )}
+            <button
+              type="button"
+              className="center-error-btn"
+              autoFocus
+              onClick={() => dismissToast(activeError.id)}
+            >
+              OK, Got It
+            </button>
+          </div>
+        </div>
+      )}
+    </>
   )
 }
 
-/** Report the result of a storage write honestly. */
+/** Report the result of a database write honestly. */
 export function reportSave(ok: boolean, successText: string) {
   if (ok) toast(successText, 'success')
-  else toast('Save failed: browser storage is full or blocked. Nothing was changed.', 'error')
+  else toast('Save failed: database rejected or could not be reached. Nothing was changed.', 'error')
   return ok
 }
 
@@ -159,14 +223,83 @@ export function Tabs<T extends string>({
   onChange: (t: T) => void
   counts?: Partial<Record<T, number>>
 }) {
+  const pathname = usePathname()
+  const { user } = useAuth()
+  const roles = useCollection<RoleAssignment>('roles')
+  const myEmail = user?.email?.trim().toLowerCase()
+  const myRole = myEmail ? roles.find((r) => r.id === myEmail) : undefined
+  const allowedPages = myRole?.allowedPages || user?.allowedPages
+
+  // Live tab-level filtering directly from DB-synced permissions (zero browser storage)
+  const visibleTabs = useMemo(
+    () => getAllowedTabsForPage(pathname || '/', tabs, allowedPages, user?.isAdmin),
+    [pathname, tabs, allowedPages, user?.isAdmin]
+  )
+
+  // Automatically switch to the first authorized tab if current tab is restricted
+  useEffect(() => {
+    if (visibleTabs.length > 0 && !visibleTabs.includes(value)) {
+      onChange(visibleTabs[0])
+    }
+  }, [visibleTabs, value, onChange])
+
+  // Automatically detect the next recommended tab: first permitted tab with pending count > 0 that isn't currently active
+  const nextTab = useMemo(() => {
+    if (!counts) return null
+    for (const t of visibleTabs) {
+      if (t !== value && (counts[t] ?? 0) > 0 && !/dropped|rejected|history|all|closed/i.test(String(t))) {
+        return t
+      }
+    }
+    return null
+  }, [visibleTabs, value, counts])
+
+  if (visibleTabs.length === 0) {
+    return (
+      <div className="gate-box bad" role="alert" style={{ marginBottom: 14 }}>
+        <strong>No tabs on this page are enabled for your account. Contact your administrator to request tab access.</strong>
+      </div>
+    )
+  }
+
   return (
-    <div className="tab-bar" role="tablist">
-      {tabs.map((t) => (
-        <button key={t} type="button" role="tab" aria-selected={value === t} className={value === t ? 'active' : ''} onClick={() => onChange(t)}>
-          {t}
-          {counts && counts[t] !== undefined && <b>{counts[t]}</b>}
-        </button>
-      ))}
+    <div className="tab-bar" role="tablist" aria-label="Page workflow tabs">
+      {visibleTabs.map((t, idx) => {
+        const isActive = value === t
+        const count = counts?.[t]
+        const hasPending = typeof count === 'number' && count > 0 && !/dropped|closed/i.test(String(t))
+        const isDoneZero = typeof count === 'number' && count === 0 && !/dropped|closed/i.test(String(t))
+        const isNext = nextTab === t
+        return (
+          <React.Fragment key={t}>
+            {idx > 0 && (
+              <span className="tab-arrow" aria-hidden="true">
+                →
+              </span>
+            )}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              data-tab-name={t}
+              data-next-tab={isNext ? 'true' : undefined}
+              className={`tab-btn ${isActive ? 'active' : ''} ${hasPending ? 'has-pending' : ''} ${isDoneZero ? 'is-clear' : ''} ${isNext ? 'is-next' : ''}`}
+              onClick={() => onChange(t)}
+            >
+              <span className="tab-step-num" aria-hidden="true">
+                {isDoneZero ? '✓' : idx + 1}
+              </span>
+              <span className="tab-label">{t}</span>
+              {counts && count !== undefined && (
+                <b className={`tab-count ${hasPending ? 'pending' : isDoneZero ? 'zero' : ''}`}>
+                  {count}
+                </b>
+              )}
+              {isNext && <em className="tab-next-hint">Next</em>}
+            </button>
+          </React.Fragment>
+        )
+      })}
     </div>
   )
 }
@@ -423,7 +556,7 @@ export function FileChip({ file, onRemove, disabled }: { file: FileRef; onRemove
         title="View"
         onClick={async () => {
           const ok = await openFile(file)
-          if (!ok) toast('This file is no longer in browser storage.', 'error')
+          if (!ok) toast('This file could not be loaded from server storage.', 'error')
         }}
       >
         <Eye className="w-3.5 h-3.5" />
@@ -437,7 +570,7 @@ export function FileChip({ file, onRemove, disabled }: { file: FileRef; onRemove
   )
 }
 
-/** Single document upload with view / replace / remove. Files go to IndexedDB. */
+/** Single document upload with view / replace / remove. Files go to server storage via /api/files. */
 export function FileField({
   label,
   value,
@@ -781,5 +914,133 @@ export function ProgressBar({ pct }: { pct: number }) {
       </div>
       <span>{pct}%</span>
     </div>
+  )
+}
+
+// ---------------- shared Serial Number & Register Date helpers (matches ContractList) ----------------
+
+export function isoRegDate(val?: string): string {
+  if (!val) return ''
+  return String(val).slice(0, 10)
+}
+
+export function fmtRegDate(val?: string): string {
+  if (!val) return '—'
+  const s = String(val)
+  const d = new Date(s.length === 10 ? `${s}T00:00:00` : s)
+  if (isNaN(d.getTime())) return s.slice(0, 10)
+  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+}
+
+export function matchesRegDate(val: string | undefined, fromDate: string, toDate: string): boolean {
+  if (!fromDate && !toDate) return true
+  const d = isoRegDate(val)
+  if (!d) return false
+  if (fromDate && d < fromDate) return false
+  if (toDate && d > toDate) return false
+  return true
+}
+
+export function sortLatestFirst<T extends { createdAt?: string; id?: string }>(rows: T[]): T[] {
+  return [...rows].sort((a, b) => {
+    const dc = (b.createdAt || '').localeCompare(a.createdAt || '')
+    if (dc !== 0) return dc
+    return (b.id || '').localeCompare(a.id || '')
+  })
+}
+
+export function SerialBadge({ value, fallback }: { value?: string; fallback?: string }) {
+  const sn = value || fallback || '—'
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        if (sn !== '—' && typeof navigator !== 'undefined' && navigator.clipboard) {
+          void navigator.clipboard.writeText(sn)
+          toast(`Copied ${sn}`, 'info')
+        }
+      }}
+      title="Permanent Unique Serial No. (Click to copy)"
+      style={{
+        border: '1px solid #bce4dc',
+        background: '#eefaf7',
+        color: '#0e6f63',
+        borderRadius: 6,
+        padding: '2px 7px',
+        fontSize: 10.5,
+        fontWeight: 700,
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+        cursor: sn === '—' ? 'default' : 'pointer',
+        whiteSpace: 'nowrap',
+      }}
+    >
+      {sn}
+    </button>
+  )
+}
+
+export function RegDateCell({ value }: { value?: string }) {
+  return (
+    <span
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 4,
+        fontSize: 11,
+        fontWeight: 600,
+        color: '#274751',
+        whiteSpace: 'nowrap',
+      }}
+    >
+      <Calendar className="w-3 h-3 text-teal-600 shrink-0" />
+      <span>{fmtRegDate(value)}</span>
+    </span>
+  )
+}
+
+export function RegDateRangeFilter({
+  fromDate,
+  toDate,
+  onFrom,
+  onTo,
+  onClear,
+}: {
+  fromDate: string
+  toDate: string
+  onFrom: (v: string) => void
+  onTo: (v: string) => void
+  onClear?: () => void
+}) {
+  return (
+    <>
+      <div className="table-filter-group" title="Filter by Register Date">
+        <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+        <input
+          type="date"
+          value={fromDate}
+          onChange={(e) => onFrom(e.target.value)}
+          aria-label="Registered from date"
+          style={{ border: 0, background: 'transparent', fontSize: 11, color: '#3b535d', outline: 'none', width: 112 }}
+        />
+        <span style={{ fontSize: 10, color: '#94a3b8' }}>to</span>
+        <input
+          type="date"
+          value={toDate}
+          onChange={(e) => onTo(e.target.value)}
+          aria-label="Registered to date"
+          style={{ border: 0, background: 'transparent', fontSize: 11, color: '#3b535d', outline: 'none', width: 112 }}
+        />
+      </div>
+      {onClear && (fromDate || toDate) && (
+        <button
+          type="button"
+          className="outline-btn btn-sm"
+          onClick={onClear}
+          style={{ fontSize: 10.5, padding: '5px 8px' }}
+        >
+          Clear Date
+        </button>
+      )}
+    </>
   )
 }

@@ -6,7 +6,7 @@ import { saveFile } from '@/lib/ula/files'
 import { toast } from '../ui'
 import type { FileRef } from '@/lib/ula/types'
 
-/** Finger / mouse signature captured on a canvas and stored as a PNG in IndexedDB. */
+/** Finger / mouse signature captured on a canvas and uploaded as a PNG via /api/files. */
 export function SignaturePad({ onSaved }: { onSaved: (f: FileRef) => void }) {
   const ref = useRef<HTMLCanvasElement>(null)
   const drawing = useRef(false)

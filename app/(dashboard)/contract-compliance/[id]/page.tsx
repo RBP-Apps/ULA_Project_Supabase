@@ -1,37 +1,28 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
-import { useParams, useRouter } from 'next/navigation'
+import React from 'react'
+import { useParams } from 'next/navigation'
 import { Contract } from '@/lib/types'
-import { getStoredContracts, saveStoredContract } from '@/lib/contracts-store'
+import { saveStoredContractAsync } from '@/lib/contracts-store'
+import { useContracts } from '@/lib/ula/data'
+import { useDbStatus } from '@/lib/ula/storage'
 import { ContractDetailView } from '@/components/contracts/ContractDetailView'
 import { Loader2, AlertCircle, ArrowLeft } from 'lucide-react'
 import Link from 'next/link'
 
 export default function ContractDetailPage() {
   const params = useParams()
-  const router = useRouter()
   const id = params?.id as string
+  const contracts = useContracts()
+  const dbStatus = useDbStatus()
 
-  const [contract, setContract] = useState<Contract | null>(null)
-  const [loading, setLoading] = useState(true)
+  const contract = contracts.find((c) => c.id === id) || null
 
-  useEffect(() => {
-    if (!id) return
-    const all = getStoredContracts()
-    const found = all.find((c) => c.id === id)
-    if (found) {
-      setContract(found)
-    }
-    setLoading(false)
-  }, [id])
-
-  const handleUpdate = (updated: Contract) => {
-    saveStoredContract(updated)
-    setContract(updated)
+  const handleUpdate = async (updated: Contract) => {
+    await saveStoredContractAsync(updated)
   }
 
-  if (loading) {
+  if (!dbStatus.isLoaded && dbStatus.isSyncing) {
     return (
       <div className="flex items-center justify-center min-h-[400px]">
         <div className="flex flex-col items-center gap-2 text-slate-500">

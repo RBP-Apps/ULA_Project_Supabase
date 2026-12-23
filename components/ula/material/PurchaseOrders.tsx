@@ -22,8 +22,12 @@ import {
   toast,
   useUserName,
   FileChip,
+  SerialBadge,
+  RegDateCell,
+  RegDateRangeFilter,
+  matchesRegDate,
 } from '../ui'
-import { useLots, usePurchaseOrders, useItems, useWarehouses } from '@/lib/ula/data'
+import { useLots, usePurchaseOrders, useItems, useWarehouses, useContractSerial } from '@/lib/ula/data'
 import { upsert, upsertMany, remove, newId, nextNumber, logActivity } from '@/lib/ula/storage'
 import { today, fmtDate, fmtInr, nowIso, daysBetween, downloadCsv } from '@/lib/ula/workflow'
 import type { PurchaseOrder, StockMove } from '@/lib/ula/types'
@@ -39,10 +43,13 @@ export const poValue = (p: PurchaseOrder) => p.lines.reduce((a, l) => a + l.qty 
 export function PurchaseOrdersTab() {
   const pos = usePurchaseOrders()
   const lots = useLots()
+  const cSerial = useContractSerial()
   const user = useUserName()
   const [q, setQ] = useState('')
   const [status, setStatus] = useState('')
   const [lotF, setLotF] = useState('')
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
   const [edit, setEdit] = useState<PurchaseOrder | null>(null)
   const [inspect, setInspect] = useState<{ po: PurchaseOrder; mode: 'call' | 'result' } | null>(null)
   const [grn, setGrn] = useState<PurchaseOrder | null>(null)
@@ -51,14 +58,17 @@ export function PurchaseOrdersTab() {
 
   const blank = (): PurchaseOrder => ({ id: '', poNo: '', lotId: '', vendor: '', lines: [], raisedAt: '', expectedDate: '', status: 'Requested', remarks: '' })
 
-  const filtered = pos.filter((p) => {
-    const s = q.toLowerCase()
-    return (
-      (!s || [p.poNo, p.vendor, p.remarks, ...p.lines.map((l) => l.itemCode)].some((x) => x?.toLowerCase().includes(s))) &&
-      (!status || (status === 'At risk' ? atRisk(p, t) : p.status === status)) &&
-      (!lotF || (lotF === 'general' ? !p.lotId : p.lotId === lotF))
-    )
-  })
+  const filtered = pos
+    .filter((p) => {
+      const s = q.toLowerCase()
+      return (
+        (!s || [cSerial.forLot(p.lotId), p.serialNo, p.id, p.poNo, p.vendor, p.remarks, ...p.lines.map((l) => l.itemCode)].some((x) => x?.toLowerCase().includes(s))) &&
+        (!status || (status === 'At risk' ? atRisk(p, t) : p.status === status)) &&
+        (!lotF || (lotF === 'general' ? !p.lotId : p.lotId === lotF)) &&
+        matchesRegDate(p.createdAt || p.raisedAt, fromDate, toDate)
+      )
+    })
+    .sort((a, b) => (b.createdAt || b.raisedAt || '').localeCompare(a.createdAt || a.raisedAt || ''))
   const paged = usePaged(filtered, 20)
 
   const raisePo = (p: PurchaseOrder) => {
@@ -106,6 +116,7 @@ export function PurchaseOrdersTab() {
               </option>
             ))}
           </select>
+          <RegDateRangeFilter fromDate={fromDate} toDate={toDate} onFrom={setFromDate} onTo={setToDate} onClear={() => { setFromDate(''); setToDate('') }} />
           <button
             type="button"
             className="outline-btn"
@@ -132,6 +143,8 @@ export function PurchaseOrdersTab() {
             <table>
               <thead>
                 <tr>
+                  <th>Serial No.</th>
+                  <th>Register Date</th>
                   <th>No. / Vendor</th>
                   <th>Lot</th>
                   <th>Lines</th>
@@ -145,6 +158,8 @@ export function PurchaseOrdersTab() {
               <tbody>
                 {paged.slice.map((p) => (
                   <tr key={p.id}>
+                    <td><SerialBadge value={cSerial.forLot(p.lotId) || p.serialNo} fallback={p.id} /></td>
+                    <td><RegDateCell value={p.createdAt || p.raisedAt} /></td>
                     <td>
                       <div className="cell-title">
                         <strong>{p.poNo}</strong>
@@ -246,6 +261,7 @@ function atRisk(p: PurchaseOrder, t: string) {
 export function PoFormModal({ initial, onClose }: { initial: PurchaseOrder; onClose: () => void }) {
   const pos = usePurchaseOrders()
   const lots = useLots()
+  const cSerial = useContractSerial()
   const items = useItems()
   const user = useUserName()
   const [p, setP] = useState<PurchaseOrder>(initial)

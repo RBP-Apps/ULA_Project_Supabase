@@ -68,7 +68,7 @@ export function ReportsView() {
   const [tab, setTab] = useState<Tab>('kW by stage')
   return (
     <div className="page-wrap">
-      <PageHeader eyebrow="Reports" title="Reports" description="Live reports computed from the records in this browser. Every report can be exported to CSV." />
+      <PageHeader eyebrow="Reports" title="Reports" description="Live reports computed from database records. Every report can be exported to CSV." />
       <Tabs tabs={TABS} value={tab} onChange={setTab} />
       {tab === 'kW by stage' && <StageReport />}
       {tab === 'Lots at risk & LD' && <LdReport />}

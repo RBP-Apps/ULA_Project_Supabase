@@ -25,10 +25,12 @@ import {
   toast,
   confirmAction,
   useUserName,
+  SerialBadge,
+  RegDateCell,
 } from '../ui'
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
 import { QueueFilters, applyQueueFilter, EMPTY_FILTER } from '../survey/QueueFilters'
-import { useBeneficiaries, useLots, useIps, useIpMap, useLotMap, updateBeneficiary, updateBeneficiaries } from '@/lib/ula/data'
+import { useBeneficiaries, useLots, useIps, useIpMap, useLotMap, useContractSerial, updateBeneficiary, updateBeneficiaries } from '@/lib/ula/data'
 import { designGate, stageOf, STRUCTURE_TYPES, useSettings, addDays, daysBetween, today, fmtDate, fmtDateTime, nowIso } from '@/lib/ula/workflow'
 import type { Beneficiary, DesignData } from '@/lib/ula/types'
 
@@ -40,6 +42,7 @@ export function DesignView() {
   const all = useBeneficiaries()
   const lots = useLots()
   const lotMap = useLotMap()
+  const cSerial = useContractSerial()
   const ips = useIps()
   const ipMap = useIpMap()
   const settings = useSettings()
@@ -148,6 +151,8 @@ export function DesignView() {
                         <input type="checkbox" checked={allOn} onChange={toggleAll} aria-label="Select all on page" />
                       </th>
                     )}
+                    <th>Serial No.</th>
+                    <th>Register Date</th>
                     <th>Application / Name</th>
                     <th>Lot</th>
                     <th>kW</th>
@@ -168,6 +173,8 @@ export function DesignView() {
                             <input type="checkbox" checked={selected.has(b.id)} onChange={(e) => toggle(b.id, e.target.checked)} aria-label={`Select ${b.name}`} />
                           </td>
                         )}
+                        <td><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
+                        <td><RegDateCell value={b.createdAt} /></td>
                         <td>
                           <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left' }} onClick={() => setView(b.id)}>
                             <strong>{b.name}</strong>

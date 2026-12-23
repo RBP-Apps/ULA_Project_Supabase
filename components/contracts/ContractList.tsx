@@ -30,8 +30,8 @@ import {
 } from 'lucide-react'
 import { Contract } from '@/lib/types'
 import {
-  saveStoredContract,
-  deleteStoredContract,
+  saveStoredContractAsync,
+  deleteStoredContractAsync,
   blankContract,
   complianceItems,
 } from '@/lib/contracts-store'
@@ -47,6 +47,18 @@ function fmtInr(n: number | undefined): string {
     currency: 'INR',
     maximumFractionDigits: 0,
   }).format(n)
+}
+
+function isoDateOnly(val?: string): string {
+  if (!val) return ''
+  return val.slice(0, 10)
+}
+
+function fmtRegDate(val?: string): string {
+  if (!val) return '—'
+  const d = new Date(val.length === 10 ? `${val}T00:00:00` : val)
+  if (isNaN(d.getTime())) return val.slice(0, 10)
+  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
 }
 
 function DocPill({ doc, label }: { doc?: string; label?: string }) {
@@ -79,6 +91,8 @@ export function ContractList() {
   const contracts = useContracts()
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('All')
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
   const [viewMode, setViewMode] = useState<'detailed' | 'compact'>('detailed')
   const [formModalOpen, setFormModalOpen] = useState(false)
   const [activeContract, setActiveContract] = useState<Contract | null>(null)
@@ -102,23 +116,34 @@ export function ContractList() {
     }
   }
 
-  const filteredContracts = contracts.filter((c) => {
-    const matchesSearch =
-      c.contractName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      c.packageCode.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      c.entity.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (c.circle && c.circle.toLowerCase().includes(searchQuery.toLowerCase())) ||
-      (c.division && c.division.toLowerCase().includes(searchQuery.toLowerCase())) ||
-      (c.packageName && c.packageName.toLowerCase().includes(searchQuery.toLowerCase())) ||
-      (c.loaNumber && c.loaNumber.toLowerCase().includes(searchQuery.toLowerCase())) ||
-      (c.pbgNumber && c.pbgNumber.toLowerCase().includes(searchQuery.toLowerCase())) ||
-      (c.agreementNumber && c.agreementNumber.toLowerCase().includes(searchQuery.toLowerCase()))
+  const hasActiveFilter = Boolean(searchQuery.trim() || statusFilter !== 'All' || fromDate || toDate)
 
-    const matchesStatus =
-      statusFilter === 'All' || c.overallStatus.toLowerCase() === statusFilter.toLowerCase()
+  const filteredContracts = contracts
+    .filter((c) => {
+      const q = searchQuery.toLowerCase()
+      const matchesSearch =
+        c.contractName.toLowerCase().includes(q) ||
+        c.packageCode.toLowerCase().includes(q) ||
+        c.id.toLowerCase().includes(q) ||
+        (c.serialNo && c.serialNo.toLowerCase().includes(q)) ||
+        c.entity.toLowerCase().includes(q) ||
+        (c.circle && c.circle.toLowerCase().includes(q)) ||
+        (c.division && c.division.toLowerCase().includes(q)) ||
+        (c.packageName && c.packageName.toLowerCase().includes(q)) ||
+        (c.loaNumber && c.loaNumber.toLowerCase().includes(q)) ||
+        (c.pbgNumber && c.pbgNumber.toLowerCase().includes(q)) ||
+        (c.agreementNumber && c.agreementNumber.toLowerCase().includes(q))
 
-    return matchesSearch && matchesStatus
-  })
+      const matchesStatus =
+        statusFilter === 'All' || c.overallStatus.toLowerCase() === statusFilter.toLowerCase()
+
+      const regDate = isoDateOnly(c.createdAt)
+      const matchesFrom = !fromDate || (regDate && regDate >= fromDate)
+      const matchesTo = !toDate || (regDate && regDate <= toDate)
+
+      return matchesSearch && matchesStatus && matchesFrom && matchesTo
+    })
+    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
 
   // Metric counts
   const totalCount = contracts.length
@@ -130,14 +155,16 @@ export function ContractList() {
     (c) => c.overallStatus === 'At Risk' || c.overallStatus === 'Overdue'
   ).length
 
-  const handleSaveContract = (saved: Contract) => {
-    saveStoredContract(saved)
-    setFormModalOpen(false)
+  const handleSaveContract = async (saved: Contract) => {
+    const ok = await saveStoredContractAsync(saved)
+    if (ok) {
+      setFormModalOpen(false)
+    }
   }
 
-  const handleDeleteContract = (id: string, name: string) => {
+  const handleDeleteContract = async (id: string, name: string) => {
     if (confirm(`Are you sure you want to delete contract "${name}"?`)) {
-      deleteStoredContract(id)
+      await deleteStoredContractAsync(id)
     }
   }
 
@@ -331,6 +358,42 @@ export function ContractList() {
               </select>
             </div>
 
+            {/* Registration Date Range Filter */}
+            <div className="table-filter-group" title="Filter by Registration Date">
+              <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <input
+                type="date"
+                value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)}
+                aria-label="Registered from date"
+                style={{ border: 0, background: 'transparent', fontSize: 11, color: '#3b535d', outline: 'none', width: 115 }}
+              />
+              <span style={{ fontSize: 10, color: '#94a3b8' }}>to</span>
+              <input
+                type="date"
+                value={toDate}
+                onChange={(e) => setToDate(e.target.value)}
+                aria-label="Registered to date"
+                style={{ border: 0, background: 'transparent', fontSize: 11, color: '#3b535d', outline: 'none', width: 115 }}
+              />
+            </div>
+
+            {hasActiveFilter && (
+              <button
+                type="button"
+                className="outline-btn btn-sm"
+                onClick={() => {
+                  setSearchQuery('')
+                  setStatusFilter('All')
+                  setFromDate('')
+                  setToDate('')
+                }}
+                style={{ fontSize: 11, padding: '6px 10px' }}
+              >
+                Clear Filters
+              </button>
+            )}
+
             {/* View Mode Toggle */}
             <div className="table-filter-group" style={{ padding: '4px 6px' }}>
               <button
@@ -403,7 +466,7 @@ export function ContractList() {
           <table
             style={{
               width: '100%',
-              minWidth: viewMode === 'detailed' ? 1480 : 1000,
+              minWidth: viewMode === 'detailed' ? 1720 : 1240,
               borderCollapse: 'separate',
               borderSpacing: 0,
             }}
@@ -423,6 +486,30 @@ export function ContractList() {
                   }}
                 >
                   #
+                </th>
+                <th
+                  style={{
+                    minWidth: 132,
+                    position: 'sticky',
+                    top: 0,
+                    zIndex: 10,
+                    background: '#f8fafb',
+                    borderBottom: '1px solid #e2eaed',
+                  }}
+                >
+                  Serial No.
+                </th>
+                <th
+                  style={{
+                    minWidth: 118,
+                    position: 'sticky',
+                    top: 0,
+                    zIndex: 10,
+                    background: '#f8fafb',
+                    borderBottom: '1px solid #e2eaed',
+                  }}
+                >
+                  Registered Date
                 </th>
                 <th
                   style={{
@@ -638,6 +725,42 @@ export function ContractList() {
                             <ChevronDown className="w-4 h-4 text-slate-500" />
                           )}
                         </button>
+                      </td>
+
+                      {/* Unique Serial Number */}
+                      <td>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const sn = c.serialNo || c.id
+                            if (sn && typeof navigator !== 'undefined' && navigator.clipboard) {
+                              void navigator.clipboard.writeText(sn)
+                            }
+                          }}
+                          title="Permanent Unique Serial No. (Click to copy)"
+                          style={{
+                            border: '1px solid #bce4dc',
+                            background: '#eefaf7',
+                            color: '#0e6f63',
+                            borderRadius: 6,
+                            padding: '3px 8px',
+                            fontSize: 10.5,
+                            fontWeight: 700,
+                            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                            cursor: 'pointer',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {c.serialNo || c.id}
+                        </button>
+                      </td>
+
+                      {/* Registered Date */}
+                      <td>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 600, color: '#274751', whiteSpace: 'nowrap' }}>
+                          <Calendar className="w-3 h-3 text-teal-600 shrink-0" />
+                          <span>{fmtRegDate(c.createdAt)}</span>
+                        </div>
                       </td>
 
                       {/* Contract Name & Scheme */}
@@ -898,16 +1021,33 @@ export function ContractList() {
                         }}
                       >
                         <td
-                          colSpan={viewMode === 'detailed' ? 15 : 11}
+                          colSpan={viewMode === 'detailed' ? 17 : 13}
                           style={{ padding: '16px 20px' }}
                         >
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid #dce8eb', paddingBottom: 8 }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                                 <FileCheck2 className="w-4 h-4 text-teal-700" />
                                 <strong style={{ fontSize: 13, color: '#13323c' }}>
                                   Full Record Details: {c.contractName} ({c.packageCode})
                                 </strong>
+                                <span
+                                  style={{
+                                    fontSize: 10,
+                                    fontWeight: 700,
+                                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                                    background: '#eefaf7',
+                                    color: '#0e6f63',
+                                    border: '1px solid #bce4dc',
+                                    borderRadius: 6,
+                                    padding: '2px 7px',
+                                  }}
+                                >
+                                  Serial: {c.serialNo || c.id}
+                                </span>
+                                <span style={{ fontSize: 10.5, color: '#64748b' }}>
+                                  Registered: {fmtRegDate(c.createdAt)}
+                                </span>
                               </div>
                               <div style={{ display: 'flex', gap: 8 }}>
                                 <button

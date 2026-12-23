@@ -14,6 +14,7 @@ import {
 import { navItems, navGroups } from '@/lib/nav-config'
 import { useAuth } from '@/lib/auth-context'
 import { useMyRole } from '@/components/ula/users/roles'
+import { isPagePermitted } from '@/lib/permissions'
 
 interface SidebarProps {
   collapsed: boolean
@@ -29,11 +30,7 @@ export function Sidebar({ collapsed, mobileOpen, onCloseMobile }: SidebarProps) 
 
   const allowed = myRole?.allowedPages || user?.allowedPages
 
-  const isAllowed = (path: string) => {
-    if (!allowed || allowed.length === 0 || allowed.includes('*')) return true
-    if (path === '/dashboard' || path === '/guidance') return true
-    return allowed.includes(path)
-  }
+  const isAllowed = (path: string) => isPagePermitted(path, allowed, user?.isAdmin)
 
   const handleSidebarWheel = (e: React.WheelEvent<HTMLElement>) => {
     // Stop the wheel event from bubbling out to any parent container
@@ -58,9 +55,8 @@ export function Sidebar({ collapsed, mobileOpen, onCloseMobile }: SidebarProps) 
 
       <aside
         onWheel={handleSidebarWheel}
-        className={`sidebar ${collapsed ? 'collapsed' : ''} ${
-          mobileOpen ? 'mobile-open' : ''
-        }`}
+        className={`sidebar ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'mobile-open' : ''
+          }`}
       >
         {/* Brand Row */}
         <div className="sidebar-brand">
@@ -129,7 +125,11 @@ export function Sidebar({ collapsed, mobileOpen, onCloseMobile }: SidebarProps) 
 
         {/* Sidebar Bottom: User card & Logout */}
         <div className="sidebar-bottom">
-          <button className="nav-item sign-out-btn" onClick={logout} title="Sign out">
+          <button
+            className="nav-item sign-out-btn !text-red-600 !bg-red-50 hover:!bg-red-100 hover:!text-red-700 transition-colors duration-200"
+            onClick={logout}
+            title="Sign out"
+          >
             <LogOut className="w-4 h-4 shrink-0" />
             {!collapsed && <span>Sign out</span>}
           </button>

@@ -75,9 +75,17 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
     setS((x) => {
       if (!x) return x
       const next = { ...x, [k]: v }
-      if (k === 'existingRts' && v === 'Yes') {
-        next.feasible = 'No'
-        if (!next.feasibilityRemarks.trim()) next.feasibilityRemarks = RTS_NOTE
+      if (k === 'existingRts') {
+        if (v === 'Yes') {
+          next.feasible = 'No'
+          if (!next.feasibilityRemarks.trim()) next.feasibilityRemarks = RTS_NOTE
+        } else if (x.existingRts === 'Yes') {
+          // Always clear remark & auto-set feasibility when switching Yes -> No / blank
+          next.feasibilityRemarks = ''
+          if (x.feasible === 'No') next.feasible = ''
+        }
+      } else if (k === 'feasible' && x.feasible === 'No' && v === 'Yes') {
+        next.feasibilityRemarks = ''
       }
       return next
     })

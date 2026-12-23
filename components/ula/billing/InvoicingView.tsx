@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from 'react'
 import { WalletCards, FolderOpen, Search, Download } from 'lucide-react'
-import { PageHeader, MiniStat, EmptyBlock, Chip, ProgressBar, usePaged, Pager, Tabs } from '../ui'
+import { PageHeader, MiniStat, EmptyBlock, Chip, ProgressBar, usePaged, Pager, Tabs, SerialBadge, RegDateCell, RegDateRangeFilter, matchesRegDate } from '../ui'
 import { useLots, useBeneficiaries, usePurchaseOrders, useDispatches, useContracts } from '@/lib/ula/data'
 import { useCollection } from '@/lib/ula/storage'
 import { useSettings, fmtDate, fmtInrShort, downloadCsv } from '@/lib/ula/workflow'
@@ -23,6 +23,8 @@ export function InvoicingView() {
   const settings = useSettings()
   const [tab, setTab] = useState<Tab>('All lots')
   const [q, setQ] = useState('')
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
   const [open, setOpen] = useState<string | null>(null)
 
   const rows = useMemo(
@@ -40,10 +42,15 @@ export function InvoicingView() {
   const billedValue = submitted.reduce((a, r) => a + (r.docket?.invoiceAmount || 0), 0)
 
   const base = tab === 'Ready to bill' ? ready : tab === 'Docket late' ? late : tab === 'Submitted' ? submitted : rows
-  const filtered = base.filter((r) => {
-    const t = q.toLowerCase()
-    return !t || [r.lot.lotNo, r.lot.district, r.docket?.invoiceNo, r.docket?.inwardNo].some((x) => x?.toLowerCase().includes(t))
-  })
+  const filtered = base
+    .filter((r) => {
+      const t = q.toLowerCase()
+      return (
+        (!t || [contracts.find((c) => c.id === r.lot.contractId)?.serialNo, r.docket?.serialNo, r.lot.serialNo, r.lot.id, r.lot.lotNo, r.lot.district, r.docket?.invoiceNo, r.docket?.inwardNo].some((x) => x?.toLowerCase().includes(t))) &&
+        matchesRegDate(r.docket?.createdAt || r.lot.createdAt, fromDate, toDate)
+      )
+    })
+    .sort((a, b) => (b.docket?.createdAt || b.lot.createdAt || '').localeCompare(a.docket?.createdAt || a.lot.createdAt || ''))
   const paged = usePaged(filtered, 20)
 
   const exportCsv = () =>
@@ -93,7 +100,10 @@ export function InvoicingView() {
         <div className="toolbar-row">
           <div className="search-box table-search grow">
             <Search className="w-4 h-4 text-slate-400" />
-            <input placeholder="Search lot, district, invoice no., inward no.…" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input placeholder="Search serial no., lot, district, invoice no., inward no.…" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+          <div className="row">
+            <RegDateRangeFilter fromDate={fromDate} toDate={toDate} onFrom={setFromDate} onTo={setToDate} onClear={() => { setFromDate(''); setToDate('') }} />
           </div>
         </div>
         {rows.length === 0 ? (
@@ -106,6 +116,8 @@ export function InvoicingView() {
               <table>
                 <thead>
                   <tr>
+                    <th>Serial No.</th>
+                    <th>Register Date</th>
                     <th>Lot</th>
                     <th>Sites</th>
                     <th>Commissioned</th>
@@ -122,6 +134,8 @@ export function InvoicingView() {
                     const pct = s.activeSites ? Math.round((s.commissioned / s.activeSites) * 100) : 0
                     return (
                       <tr key={lot.id}>
+                        <td><SerialBadge value={contracts.find((c) => c.id === lot.contractId)?.serialNo || contracts.find((c) => c.id === lot.contractId)?.id || docket?.serialNo || lot.serialNo} fallback={docket?.id || lot.id} /></td>
+                        <td><RegDateCell value={docket?.createdAt || lot.createdAt} /></td>
                         <td>
                           <div className="cell-title">
                             <strong>{lot.lotNo}</strong>

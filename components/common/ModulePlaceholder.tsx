@@ -93,29 +93,9 @@ export function ModulePlaceholder({
     remarks: '',
   })
 
-  // Load records from localStorage on mount
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(effectiveKey)
-      if (raw) {
-        const parsed = JSON.parse(raw)
-        if (Array.isArray(parsed)) {
-          setRecords(parsed)
-        }
-      }
-    } catch (e) {
-      console.error(`Error loading ${effectiveKey} from localStorage`, e)
-    }
-  }, [effectiveKey])
-
-  // Save records to localStorage
+  // Records are held only in React state (no browser persistent storage)
   const persistRecords = (updated: ModuleRecord[]) => {
     setRecords(updated)
-    try {
-      localStorage.setItem(effectiveKey, JSON.stringify(updated))
-    } catch (e) {
-      console.error(`Error saving ${effectiveKey} to localStorage`, e)
-    }
   }
 
   const handleAddSubmit = (e: FormEvent) => {
@@ -154,7 +134,7 @@ export function ModulePlaceholder({
   }
 
   const handleClearAll = () => {
-    if (confirm(`Are you sure you want to clear all records for "${title}" from local storage?`)) {
+    if (confirm(`Are you sure you want to clear all records for "${title}"?`)) {
       persistRecords([])
     }
   }
@@ -268,7 +248,7 @@ export function ModulePlaceholder({
           <div>
             <h2>{title} Records</h2>
             <p className="text-xs text-slate-500">
-              Live records persisted in browser local storage key: <code className="text-xs text-teal-700 bg-teal-50 px-1 py-0.5 rounded">{effectiveKey}</code>
+              In-memory session records for: <code className="text-xs text-teal-700 bg-teal-50 px-1 py-0.5 rounded">{effectiveKey}</code>
             </p>
           </div>
           {records.length > 0 && (
@@ -287,7 +267,7 @@ export function ModulePlaceholder({
               No {title} Records Found
             </h3>
             <p className="text-xs text-slate-500 mb-6 leading-relaxed">
-              All dummy data has been removed. You can create your first entry using the button below or import records.
+              No records found yet. Create your first entry using the button below or import records.
             </p>
             <div className="flex gap-2">
               <button
@@ -378,7 +358,7 @@ export function ModulePlaceholder({
                 <span className="eyebrow">{group}</span>
                 <h2>Add {title} Entry</h2>
                 <p className="text-xs text-slate-500 mt-1">
-                  Persists record directly to browser local storage.
+                  Adds record to the current view state.
                 </p>
               </div>
               <button
@@ -478,7 +458,7 @@ export function ModulePlaceholder({
                 </button>
                 <button type="submit" className="primary-btn">
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>Save to Local Storage</span>
+                  <span>Save Record</span>
                 </button>
               </div>
             </form>

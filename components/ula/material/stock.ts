@@ -1,9 +1,7 @@
-'use client'
-
-
+// Pure rules shared with the server-side AI assistant (no 'use client').
 import type { Beneficiary, BomTemplate, Dispatch, ItemMaster, PurchaseOrder, StockMove } from '@/lib/ula/types'
 import type { Contract } from '@/lib/types'
-import { stageOf } from '@/lib/ula/workflow'
+import { stageOf } from '@/lib/ula/workflow-core'
 
 export function stockBalance(moves: StockMove[], itemCode?: string, warehouseId?: string): number {
   let n = 0

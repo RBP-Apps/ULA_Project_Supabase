@@ -12,6 +12,8 @@ import {
   Square,
   ShieldCheck,
   Layers,
+  ChevronDown,
+  ChevronRight,
   Lock,
   Phone,
   Building,
@@ -38,11 +40,18 @@ import {
 } from '../ui'
 import { fetchAppUsers, saveAppUser, deleteAppUser } from '@/lib/supabase/repository'
 import { useIps, useIpMap } from '@/lib/ula/data'
-import { useCollection, upsert, remove, logActivity, subscribe } from '@/lib/ula/storage'
+import { useCollection, logActivity, subscribe, syncWithSupabase } from '@/lib/ula/storage'
 import type { RoleAssignment, UlaRole } from '@/lib/ula/types'
 import { ULA_ROLES } from './roles'
 import { navItems, navGroups } from '@/lib/nav-config'
 import { useAuth } from '@/lib/auth-context'
+import {
+  PAGE_TABS,
+  countPermittedPages,
+  getPagePermissionSummary,
+  normalizeAllowedPages,
+  tabKey,
+} from '@/lib/permissions'
 
 interface UserRow {
   id: string
@@ -104,14 +113,17 @@ export function UsersRolesView() {
   const { user: currentUser } = useAuth()
 
   const [dbUsers, setDbUsers] = useState<UserRow[]>([])
+  const [usersError, setUsersError] = useState<string | null>(null)
   const [q, setQ] = useState('')
   const [roleFilter, setRoleFilter] = useState('')
   const [modalUser, setModalUser] = useState<UserModalState | null>(null)
+  const [expandedPages, setExpandedPages] = useState<Record<string, boolean>>({})
   const [isSaving, setIsSaving] = useState(false)
 
   const loadUsers = async () => {
     try {
       const list = await fetchAppUsers()
+      setUsersError(null)
       if (list && list.length > 0) {
         setDbUsers(
           list.map((u) => ({
@@ -129,8 +141,9 @@ export function UsersRolesView() {
       } else {
         setDbUsers([])
       }
-    } catch (e) {
-      console.warn('Error loading users from database', e)
+    } catch (e: any) {
+      setDbUsers([])
+      setUsersError(e?.message || 'Unable to load users from server.')
     }
   }
 
@@ -162,7 +175,9 @@ export function UsersRolesView() {
   const assignedCount = users.filter((u) => roleMap.get(u.email)?.active).length
   const fullAccessCount = users.filter((u) => {
     const r = roleMap.get(u.email)
-    return !r?.allowedPages || r.allowedPages.length === 0 || r.allowedPages.length >= navItems.length
+    const raw = r?.allowedPages && r.allowedPages.length > 0 ? r.allowedPages : u.allowedPages
+    const info = countPermittedPages(raw, navItems.map((n) => n.path))
+    return info.pages >= navItems.length && !info.hasPartial
   }).length
 
   // Open modal to add a brand new user
@@ -224,14 +239,14 @@ export function UsersRolesView() {
     }
 
     try {
-      const ok = await deleteAppUser(u.email)
-      if (ok) {
-        remove('roles', u.email)
+      const res = await deleteAppUser(u.email)
+      if (res.ok) {
         logActivity(me, 'User', u.email, `Deleted user account "${u.name}"`)
         toast(`User ${u.name} deleted successfully`, 'info')
+        await syncWithSupabase(true)
         await loadUsers()
       } else {
-        toast(`Failed to delete user ${u.name} from database`, 'error')
+        toast(res.error || `Failed to delete user ${u.name} from database`, 'error')
       }
     } catch (err) {
       console.error('Error deleting user:', err)
@@ -261,15 +276,15 @@ export function UsersRolesView() {
       return toast('Select the installation partner this user belongs to', 'error')
     }
 
-    // Ensure /dashboard is always permitted
+    // Normalize & ensure /dashboard is always permitted
     const finalAllowedPages =
       modalUser.allowedPages.length > 0
-        ? Array.from(new Set(['/dashboard', ...modalUser.allowedPages]))
+        ? normalizeAllowedPages(modalUser.allowedPages)
         : ['/dashboard']
 
     setIsSaving(true)
     try {
-      // 1. Save to Supabase app_users table
+      // Save both app_users and role_assignments securely via backend /api/users
       const userDbRecord: Record<string, any> = {
         id: modalUser.id,
         name,
@@ -278,38 +293,32 @@ export function UsersRolesView() {
         entity: modalUser.entity.trim() || 'CSPDCL ULA',
         mobile: modalUser.mobile?.trim() || '',
         active: modalUser.active,
+        ulaRole: modalUser.ulaRole as UlaRole,
+        ipId: modalUser.ulaRole === 'IP (Installation Partner)' ? modalUser.ipId : undefined,
         allowedPages: finalAllowedPages,
       }
       if (modalUser.password?.trim()) {
-        userDbRecord.passwordHash = modalUser.password.trim()
+        userDbRecord.password = modalUser.password.trim()
       }
 
-      const userOk = await saveAppUser(userDbRecord)
-      if (!userOk) {
-        toast('Failed to save user account to Supabase database', 'error')
+      const saveRes = await saveAppUser(userDbRecord)
+      if (!saveRes.ok) {
+        toast(saveRes.error || 'Failed to save user account to database', 'error')
         setIsSaving(false)
         return
       }
 
-      // 2. Save to roles collection and Supabase role_assignments table
-      const roleRec: RoleAssignment = {
-        id: email,
-        name,
-        role: modalUser.ulaRole as UlaRole,
-        ipId: modalUser.ulaRole === 'IP (Installation Partner)' ? modalUser.ipId : undefined,
-        active: modalUser.active,
-        allowedPages: finalAllowedPages,
-      }
-      upsert('roles', roleRec)
+      // Sync roles collection in memory from live database
+      await syncWithSupabase(true)
 
-      // 3. Log activity
+      // Log activity
       logActivity(
         me,
         'User',
         email,
         modalUser.isNew
-          ? `Created user ${name} (${roleRec.role}) with ${finalAllowedPages.length} allowed pages`
-          : `Updated user ${name} (${roleRec.role}) profile and page permissions (${finalAllowedPages.length} pages)`
+          ? `Created user ${name} (${modalUser.ulaRole}) with ${finalAllowedPages.length} allowed pages`
+          : `Updated user ${name} (${modalUser.ulaRole}) profile and page permissions (${finalAllowedPages.length} pages)`
       )
 
       toast(
@@ -329,13 +338,55 @@ export function UsersRolesView() {
     }
   }
 
-  // Page selection helpers
+  // Page & Tab selection helpers (supports full page, individual tab, select-all tabs & tri-state parent)
+  const toggleExpandPage = (path: string) => {
+    setExpandedPages((prev) => ({ ...prev, [path]: !prev[path] }))
+  }
+
   const handleTogglePage = (path: string) => {
     setModalUser((prev) => {
       if (!prev) return null
-      const exists = prev.allowedPages.includes(path)
-      const next = exists ? prev.allowedPages.filter((p) => p !== path) : [...prev.allowedPages, path]
+      const tabs = PAGE_TABS[path] || []
+      const sum = getPagePermissionSummary(path, prev.allowedPages)
+      // Remove page path and all individual tab keys for this page
+      const cleaned = prev.allowedPages.filter((p) => p !== path && !p.startsWith(`${path}::`))
+      // If currently 'all' -> turn completely off; otherwise ('none' or 'partial') -> grant full page
+      const next = sum.state === 'all' ? cleaned : [...cleaned, path]
+      // Auto-expand when granting a tabbed page so admin sees tabs clearly
+      if (sum.state === 'none' && tabs.length > 0) {
+        setExpandedPages((ep) => ({ ...ep, [path]: true }))
+      }
       return { ...prev, allowedPages: next }
+    })
+  }
+
+  const handleToggleTab = (path: string, tabLabel: string) => {
+    setModalUser((prev) => {
+      if (!prev) return null
+      const tabs = PAGE_TABS[path] || []
+      const hasFull = prev.allowedPages.includes(path)
+      let next = prev.allowedPages.filter((p) => p !== path && !p.startsWith(`${path}::`))
+      // Start from currently enabled tabs
+      const currentTabs = new Set(
+        hasFull ? tabs : tabs.filter((t) => prev.allowedPages.includes(tabKey(path, t)))
+      )
+      if (currentTabs.has(tabLabel)) currentTabs.delete(tabLabel)
+      else currentTabs.add(tabLabel)
+
+      if (currentTabs.size === tabs.length) {
+        next.push(path)
+      } else {
+        currentTabs.forEach((t) => next.push(tabKey(path, t)))
+      }
+      return { ...prev, allowedPages: next }
+    })
+  }
+
+  const handleSetAllTabs = (path: string, enable: boolean) => {
+    setModalUser((prev) => {
+      if (!prev) return null
+      const cleaned = prev.allowedPages.filter((p) => p !== path && !p.startsWith(`${path}::`))
+      return { ...prev, allowedPages: enable ? [...cleaned, path] : cleaned }
     })
   }
 
@@ -343,13 +394,10 @@ export function UsersRolesView() {
     setModalUser((prev) => {
       if (!prev) return null
       const groupPaths = navItems.filter((n) => n.group === group).map((n) => n.path)
-      let next: string[]
-      if (enable) {
-        next = Array.from(new Set([...prev.allowedPages, ...groupPaths]))
-      } else {
-        next = prev.allowedPages.filter((p) => !groupPaths.includes(p))
-      }
-      return { ...prev, allowedPages: next }
+      const cleaned = prev.allowedPages.filter(
+        (p) => !groupPaths.some((gp) => p === gp || p.startsWith(`${gp}::`))
+      )
+      return { ...prev, allowedPages: enable ? [...cleaned, ...groupPaths] : cleaned }
     })
   }
 
@@ -447,7 +495,9 @@ export function UsersRolesView() {
           </select>
         </div>
 
-        {users.length === 0 ? (
+        {usersError ? (
+          <EmptyBlock icon={Users} title="Unable to load users" text={usersError} />
+        ) : users.length === 0 ? (
           <EmptyBlock icon={Users} title="No users found in database" />
         ) : (
           <>
@@ -467,14 +517,14 @@ export function UsersRolesView() {
                 <tbody>
                   {paged.slice.map((u) => {
                     const r = roleMap.get(u.email)
-                    const allowedCount =
+                    const rawAllowed =
                       r?.allowedPages && r.allowedPages.length > 0
-                        ? r.allowedPages.length
+                        ? r.allowedPages
                         : u.allowedPages && u.allowedPages.length > 0
-                        ? u.allowedPages.length
-                        : navItems.length
-
-                    const isFull = allowedCount >= navItems.length
+                        ? u.allowedPages
+                        : undefined
+                    const permInfo = countPermittedPages(rawAllowed, navItems.map((n) => n.path))
+                    const isFull = permInfo.pages >= navItems.length && !permInfo.hasPartial
 
                     return (
                       <tr key={u.email}>
@@ -499,7 +549,7 @@ export function UsersRolesView() {
                             <Chip tone="good">All {navItems.length} Pages</Chip>
                           ) : (
                             <Chip tone="info">
-                              {allowedCount} of {navItems.length} Pages
+                              {permInfo.pages} of {navItems.length} Pages{permInfo.hasPartial ? ' (partial tabs)' : ''}
                             </Chip>
                           )}
                         </td>
@@ -561,7 +611,15 @@ export function UsersRolesView() {
           footer={
             <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center' }}>
               <span className="muted" style={{ fontSize: 11 }}>
-                <strong>{modalUser.allowedPages.length}</strong> of {navItems.length} pages permitted
+                {(() => {
+                  const info = countPermittedPages(modalUser.allowedPages, navItems.map((n) => n.path))
+                  return (
+                    <>
+                      <strong>{info.pages}</strong> of {navItems.length} pages permitted
+                      {info.hasPartial ? ' (with tab-level rules)' : ''}
+                    </>
+                  )
+                })()}
               </span>
               <div className="row">
                 <button type="button" className="secondary-btn" onClick={() => setModalUser(null)}>
@@ -694,7 +752,9 @@ export function UsersRolesView() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               {navGroups.map((group) => {
                 const groupItems = navItems.filter((n) => n.group === group)
-                const allGroupChecked = groupItems.every((n) => modalUser.allowedPages.includes(n.path))
+                const allGroupChecked = groupItems.every(
+                  (n) => getPagePermissionSummary(n.path, modalUser.allowedPages).state === 'all'
+                )
 
                 return (
                   <div
@@ -727,55 +787,210 @@ export function UsersRolesView() {
                       </button>
                     </div>
 
-                    <div
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
-                        gap: 8,
-                      }}
-                    >
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                       {groupItems.map((item) => {
-                        const checked = modalUser.allowedPages.includes(item.path)
+                        const sum = getPagePermissionSummary(item.path, modalUser.allowedPages)
+                        const tabs = PAGE_TABS[item.path] || []
+                        const isExpanded = !!expandedPages[item.path]
                         const Icon = item.icon
+                        const checked = sum.state === 'all'
+                        const partial = sum.state === 'partial'
+
                         return (
-                          <label
+                          <div
                             key={item.path}
                             style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: 8,
-                              padding: '6px 10px',
-                              borderRadius: 6,
-                              border: checked ? '1px solid #168e80' : '1px solid #e5eef1',
-                              background: checked ? '#f0f9f8' : '#fff',
-                              cursor: 'pointer',
-                              transition: 'all 0.15s ease',
-                              userSelect: 'none',
+                              borderRadius: 8,
+                              border: checked
+                                ? '1px solid #168e80'
+                                : partial
+                                ? '1px solid #f59e0b'
+                                : '1px solid #e5eef1',
+                              background: checked ? '#f0f9f8' : partial ? '#fffdf5' : '#ffffff',
+                              overflow: 'hidden',
                             }}
                           >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => handleTogglePage(item.path)}
-                              style={{ accentColor: '#168e80', width: 15, height: 15 }}
-                            />
-                            <Icon className={`w-4 h-4 shrink-0 ${checked ? 'text-teal-700' : 'text-slate-400'}`} />
-                            <div style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-                              <span
+                            {/* Parent Page Row */}
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 8,
+                                padding: '8px 10px',
+                                flexWrap: 'wrap',
+                              }}
+                            >
+                              {tabs.length > 0 ? (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleExpandPage(item.path)}
+                                  aria-label={isExpanded ? `Collapse ${item.label} tabs` : `Expand ${item.label} tabs`}
+                                  style={{
+                                    border: 0,
+                                    background: 'transparent',
+                                    color: '#4f6a74',
+                                    padding: 2,
+                                    display: 'grid',
+                                    placeItems: 'center',
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                                </button>
+                              ) : (
+                                <span style={{ width: 20, flexShrink: 0 }} />
+                              )}
+
+                              <label
                                 style={{
-                                  fontSize: 11,
-                                  fontWeight: checked ? 600 : 500,
-                                  color: checked ? '#0f4841' : '#334e58',
-                                  whiteSpace: 'nowrap',
-                                  textOverflow: 'ellipsis',
-                                  overflow: 'hidden',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: 8,
+                                  cursor: 'pointer',
+                                  flex: 1,
+                                  minWidth: 160,
+                                  userSelect: 'none',
                                 }}
                               >
-                                {item.label}
-                              </span>
-                              <small style={{ fontSize: 9, color: '#889da3' }}>{item.path}</small>
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  ref={(el) => {
+                                    if (el) el.indeterminate = partial
+                                  }}
+                                  onChange={() => handleTogglePage(item.path)}
+                                  style={{ accentColor: '#168e80', width: 15, height: 15 }}
+                                />
+                                <Icon className={`w-4 h-4 shrink-0 ${checked ? 'text-teal-700' : partial ? 'text-amber-600' : 'text-slate-400'}`} />
+                                <div style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                                  <span
+                                    style={{
+                                      fontSize: 11.5,
+                                      fontWeight: checked || partial ? 700 : 500,
+                                      color: checked ? '#0f4841' : partial ? '#92400e' : '#334e58',
+                                    }}
+                                  >
+                                    {item.label}
+                                  </span>
+                                  <small style={{ fontSize: 9.5, color: '#889da3' }}>{item.path}</small>
+                                </div>
+                              </label>
+
+                              {tabs.length > 0 && (
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                  <span
+                                    style={{
+                                      fontSize: 10,
+                                      fontWeight: 700,
+                                      borderRadius: 999,
+                                      padding: '2px 8px',
+                                      background: checked ? '#d7f3ec' : partial ? '#fef3c7' : '#edf2f4',
+                                      color: checked ? '#0e6f63' : partial ? '#92400e' : '#64748b',
+                                      whiteSpace: 'nowrap',
+                                    }}
+                                  >
+                                    {checked
+                                      ? `All ${sum.totalTabs} tabs`
+                                      : partial
+                                      ? `${sum.selectedCount} / ${sum.totalTabs} tabs`
+                                      : `0 / ${sum.totalTabs} tabs`}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="outline-btn btn-sm"
+                                    style={{ fontSize: 10, padding: '2px 7px', height: 22 }}
+                                    onClick={() => toggleExpandPage(item.path)}
+                                  >
+                                    {isExpanded ? 'Hide Tabs' : 'Tabs'}
+                                  </button>
+                                </div>
+                              )}
                             </div>
-                          </label>
+
+                            {/* Child Tabs Grid (Expandable / Collapsible) */}
+                            {tabs.length > 0 && isExpanded && (
+                              <div
+                                style={{
+                                  borderTop: '1px dashed #d7e4e8',
+                                  background: 'rgba(255,255,255,0.78)',
+                                  padding: '10px 14px 12px 34px',
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    gap: 8,
+                                    marginBottom: 8,
+                                    flexWrap: 'wrap',
+                                  }}
+                                >
+                                  <small style={{ fontSize: 10, fontWeight: 700, color: '#557078', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                                    Internal Tabs ({sum.selectedCount}/{sum.totalTabs} allowed)
+                                  </small>
+                                  <div className="row" style={{ gap: 5 }}>
+                                    <button
+                                      type="button"
+                                      className="outline-btn btn-sm"
+                                      style={{ fontSize: 10, padding: '2px 7px', height: 22 }}
+                                      onClick={() => handleSetAllTabs(item.path, true)}
+                                    >
+                                      Select All Tabs
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="outline-btn btn-sm"
+                                      style={{ fontSize: 10, padding: '2px 7px', height: 22 }}
+                                      onClick={() => handleSetAllTabs(item.path, false)}
+                                    >
+                                      Clear Tabs
+                                    </button>
+                                  </div>
+                                </div>
+
+                                <div
+                                  style={{
+                                    display: 'grid',
+                                    gridTemplateColumns: 'repeat(auto-fill, minmax(175px, 1fr))',
+                                    gap: 6,
+                                  }}
+                                >
+                                  {tabs.map((tabLabel) => {
+                                    const tabChecked =
+                                      checked || modalUser.allowedPages.includes(tabKey(item.path, tabLabel))
+                                    return (
+                                      <label
+                                        key={tabLabel}
+                                        style={{
+                                          display: 'flex',
+                                          alignItems: 'center',
+                                          gap: 7,
+                                          padding: '5px 9px',
+                                          borderRadius: 6,
+                                          border: tabChecked ? '1px solid #168e80' : '1px solid #e2eaed',
+                                          background: tabChecked ? '#eefaf7' : '#ffffff',
+                                          cursor: 'pointer',
+                                          fontSize: 11,
+                                          fontWeight: tabChecked ? 600 : 500,
+                                          color: tabChecked ? '#0f4841' : '#4a646e',
+                                          userSelect: 'none',
+                                        }}
+                                      >
+                                        <input
+                                          type="checkbox"
+                                          checked={tabChecked}
+                                          onChange={() => handleToggleTab(item.path, tabLabel)}
+                                          style={{ accentColor: '#168e80', width: 14, height: 14 }}
+                                        />
+                                        <span>{tabLabel}</span>
+                                      </label>
+                                    )
+                                  })}
+                                </div>
+                              </div>
+                            )}
+                          </div>
                         )
                       })}
                     </div>

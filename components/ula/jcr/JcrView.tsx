@@ -9,6 +9,8 @@ import {
   Modal,
   EmptyBlock,
   Chip,
+  SerialBadge,
+  RegDateCell,
   GateBox,
   NoteBanner,
   FormSection,
@@ -23,7 +25,7 @@ import {
   useUserName,
 } from '../ui'
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
-import { useBeneficiaries, useLots, useLotMap, updateBeneficiary } from '@/lib/ula/data'
+import { useBeneficiaries, useLots, useLotMap, useContractSerial, updateBeneficiary } from '@/lib/ula/data'
 import { useCollection } from '@/lib/ula/storage'
 import { stageOf, jirGate, jirComplete, annexGSteps, useSettings, fmtDate, fmtDateTime, downloadCsv, today } from '@/lib/ula/workflow'
 import type { Beneficiary, CommissioningData, Docket } from '@/lib/ula/types'
@@ -36,11 +38,14 @@ export function JcrView() {
   const bens = useBeneficiaries()
   const lots = useLots()
   const lotMap = useLotMap()
+  const cSerial = useContractSerial()
   const dockets = useCollection<Docket>('dockets')
   const settings = useSettings()
   const [tab, setTab] = useState<Tab>('Pending inspection')
   const [q, setQ] = useState('')
   const [lotId, setLotId] = useState('')
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
   const [edit, setEdit] = useState<string | null>(null)
   const [view, setView] = useState<string | null>(null)
 
@@ -57,7 +62,7 @@ export function JcrView() {
   const inspectStep = (b: Beneficiary) => annexGSteps(b, settings.sla).find((s) => s.step === 'CSPDCL inspection after upload')
   const overdueInspect = pending.filter((b) => (inspectStep(b)?.overBy || 0) > 0).length
 
-  const filt = (b: Beneficiary) => (!lotId || b.lotId === lotId) && matchesBen(b, q)
+  const filt = (b: Beneficiary) => (!lotId || b.lotId === lotId) && matchesBen(b, q, fromDate, toDate)
   const pendingRows = pending.filter(filt)
   const doneRows = done.filter(filt)
   const delayRows = delays.filter((r) => filt(r.b))
@@ -91,7 +96,7 @@ export function JcrView() {
       <Tabs tabs={TABS} value={tab} onChange={setTab} counts={{ 'Pending inspection': pending.length, 'JIR complete': done.length, 'Delay evidence': delays.length }} />
 
       <section className="card table-card">
-        <QueueToolbar q={q} setQ={setQ} lotId={lotId} setLotId={setLotId} lots={lots}>
+        <QueueToolbar q={q} setQ={setQ} lotId={lotId} setLotId={setLotId} lots={lots} fromDate={fromDate} toDate={toDate} setFromDate={setFromDate} setToDate={setToDate}>
           {tab === 'Delay evidence' && (
             <button type="button" className="outline-btn" onClick={exportDelays} disabled={!delayRows.length}>
               <Download className="w-3.5 h-3.5" /> Export for EoT
@@ -108,6 +113,8 @@ export function JcrView() {
                 <table>
                   <thead>
                     <tr>
+                      <th>Serial No.</th>
+                      <th>Register Date</th>
                       <th>Beneficiary</th>
                       <th>Lot</th>
                       <th>Portal upload</th>
@@ -122,6 +129,8 @@ export function JcrView() {
                       const missing = jirGate(b)
                       return (
                         <tr key={b.id}>
+                          <td><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
+                          <td><RegDateCell value={b.createdAt} /></td>
                           <td>
                             <div className="cell-title">
                               <strong>{b.name}</strong>
@@ -171,6 +180,8 @@ export function JcrView() {
                 <table>
                   <thead>
                     <tr>
+                      <th>Serial No.</th>
+                      <th>Register Date</th>
                       <th>Beneficiary</th>
                       <th>Lot</th>
                       <th>Inspection date</th>
@@ -182,6 +193,8 @@ export function JcrView() {
                   <tbody>
                     {pDone.slice.map((b) => (
                       <tr key={b.id}>
+                        <td><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
+                        <td><RegDateCell value={b.createdAt} /></td>
                         <td>
                           <div className="cell-title">
                             <strong>{b.name}</strong>

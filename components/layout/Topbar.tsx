@@ -11,6 +11,7 @@ import {
   Search,
   AlertTriangle,
   Clock3,
+  Sparkles,
 } from 'lucide-react'
 import { navItems } from '@/lib/nav-config'
 import { useAuth } from '@/lib/auth-context'
@@ -18,6 +19,7 @@ import { useWorkItems, alertsFrom, escalationOf } from '@/lib/ula/alerts'
 import { useBeneficiaries, useLots, useContracts } from '@/lib/ula/data'
 import { BeneficiaryDrawer } from '@/components/ula/BeneficiaryDrawer'
 import { stageOf } from '@/lib/ula/workflow'
+import { emitGuideCommand } from '@/lib/ula/smart-workflow'
 
 interface TopbarProps {
   collapsed: boolean
@@ -63,7 +65,7 @@ export function Topbar({ collapsed, onToggleCollapse, onOpenMobile }: TopbarProp
     const t = q.trim().toLowerCase()
     if (t.length < 2) return null
     return {
-      bens: bens.filter((b) => [b.appNo, b.name, b.consumerNo, b.mobile].some((x) => x?.toLowerCase().includes(t))).slice(0, 8),
+      bens: bens.filter((b) => [b.referenceNo, b.appNo, b.name, b.consumerNo, b.mobile].some((x) => x?.toLowerCase().includes(t))).slice(0, 8),
       lots: lots.filter((l) => [l.lotNo, l.allotmentLetterNo, l.district].some((x) => x?.toLowerCase().includes(t))).slice(0, 5),
       contracts: contracts.filter((c) => [c.contractName, c.packageCode].some((x) => x?.toLowerCase().includes(t))).slice(0, 5),
     }
@@ -106,7 +108,7 @@ export function Topbar({ collapsed, onToggleCollapse, onOpenMobile }: TopbarProp
             <Search className="w-4 h-4 text-slate-400 shrink-0" />
             <input
               type="text"
-              placeholder="Search application no., beneficiary, lot, package..."
+              placeholder="Search reference, application no., beneficiary, lot..."
               aria-label="Search portal"
               value={q}
               onChange={(e) => {
@@ -132,7 +134,7 @@ export function Topbar({ collapsed, onToggleCollapse, onOpenMobile }: TopbarProp
                   }}
                 >
                   <div>
-                    <strong>{b.name}</strong> <small>{b.appNo} · {stageOf(b)}</small>
+                    <strong>{b.name}</strong> <small>{b.referenceNo || b.appNo} · {stageOf(b)}</small>
                   </div>
                 </button>
               ))}
@@ -153,6 +155,18 @@ export function Topbar({ collapsed, onToggleCollapse, onOpenMobile }: TopbarProp
             </div>
           )}
         </div>
+
+        {/* Show Me How button: restarts interactive Guided Tour & re-enables guidance */}
+        <button
+          type="button"
+          className="outline-btn btn-sm swg-topbar-btn"
+          onClick={() => emitGuideCommand({ type: 'restart' })}
+          title="Start interactive guided tour & show workflow helper"
+          aria-label="Show Me How"
+        >
+          <Sparkles className="w-3.5 h-3.5 text-teal-600" />
+          <span className="swg-topbar-btn-label">Show Me How</span>
+        </button>
 
         {/* Notification Bell: live alerts derived from stored records */}
         <div className="notif-wrap" ref={notifRef}>

@@ -2,11 +2,11 @@
 
 import React, { useState } from 'react'
 import { FileText, Eye, UploadCloud, Pencil } from 'lucide-react'
-import { PageHeader, MiniStat, Tabs, EmptyBlock, Chip, usePaged, Pager, toast, reportSave, confirmAction, useUserName } from '../ui'
+import { PageHeader, MiniStat, Tabs, EmptyBlock, Chip, usePaged, Pager, toast, reportSave, confirmAction, useUserName, SerialBadge, RegDateCell } from '../ui'
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
 import { PortalForm, markUploaded } from './PortalForm'
 import { QueueFilters, useQueueFilter, lastQcEvent } from '../installation/QueueFilters'
-import { useBeneficiaries, useLotMap, useIpMap, updateBeneficiaries } from '@/lib/ula/data'
+import { useBeneficiaries, useLotMap, useIpMap, useContractSerial, updateBeneficiaries } from '@/lib/ula/data'
 import { PORTAL_FIELDS, portalGate, stageOf, useSettings, addWorkingDays, workingDaysBetween, today, fmtDate, fmtDateTime } from '@/lib/ula/workflow'
 import type { Beneficiary } from '@/lib/ula/types'
 
@@ -17,6 +17,7 @@ export function PortalQueue() {
   const all = useBeneficiaries()
   const lots = useLotMap()
   const ips = useIpMap()
+  const cSerial = useContractSerial()
   const settings = useSettings()
   const user = useUserName()
   const [tab, setTab] = useState<Tab>('Pending')
@@ -124,6 +125,8 @@ export function PortalQueue() {
                         />
                       </th>
                     )}
+                    <th>Serial No.</th>
+                    <th>Register Date</th>
                     <th>Beneficiary / application</th>
                     <th>Lot / IP</th>
                     <th>QC passed</th>
@@ -156,6 +159,8 @@ export function PortalQueue() {
                             <input type="checkbox" aria-label={`Select ${b.name}`} checked={sel.has(b.id)} onChange={() => toggle(b.id)} />
                           </td>
                         )}
+                        <td><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
+                        <td><RegDateCell value={b.createdAt} /></td>
                         <td>
                           <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left' }} onClick={() => setView(b.id)}>
                             <strong>{b.name}</strong>

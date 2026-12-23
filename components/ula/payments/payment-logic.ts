@@ -1,5 +1,5 @@
 import type { PaymentFollowUp, PaymentSource, Docket } from '@/lib/ula/types'
-import { daysBetween, today } from '@/lib/ula/workflow'
+import { daysBetween, today } from '@/lib/ula/workflow-core'
 
 export const SOURCES: PaymentSource[] = ['CFA (MNRE)', 'SFA + District share (CSPDCL)']
 export const DESKS = ['District office', 'Circle office', 'HO (RA&PM)', 'Accounts', 'Paid'] as const

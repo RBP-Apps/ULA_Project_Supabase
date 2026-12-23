@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from 'react'
 import { WalletCards, Search, Download, FolderOpen, Ban } from 'lucide-react'
-import { PageHeader, MiniStat, Tabs, EmptyBlock, Chip, NoteBanner, usePaged, Pager } from '../ui'
+import { PageHeader, MiniStat, Tabs, EmptyBlock, Chip, NoteBanner, usePaged, Pager, SerialBadge, RegDateCell, RegDateRangeFilter, matchesRegDate } from '../ui'
 import { useLots, useContracts } from '@/lib/ula/data'
 import { useCollection } from '@/lib/ula/storage'
 import { useSettings, fmtDate, fmtInr, fmtInrShort, downloadCsv, today } from '@/lib/ula/workflow'
@@ -21,6 +21,8 @@ export function PaymentTrackerView() {
   const settings = useSettings()
   const [tab, setTab] = useState<Tab>('Open files')
   const [q, setQ] = useState('')
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
   const [open, setOpen] = useState<string | null>(null)
 
   const rows = useMemo(
@@ -44,10 +46,15 @@ export function PaymentTrackerView() {
   }
 
   const base = tab === 'Open files' ? openRows : tab === 'Closed' ? closed : [...openRows].sort((a, b) => b.s.idleDays - a.s.idleDays)
-  const filtered = base.filter((r) => {
-    const t = q.toLowerCase()
-    return !t || [r.lot?.lotNo, r.lot?.district, r.docket?.invoiceNo, r.s.desk].some((x) => x?.toLowerCase().includes(t))
-  })
+  const filtered = base
+    .filter((r) => {
+      const t = q.toLowerCase()
+      return (
+        (!t || [contracts.find((c) => c.id === r.lot?.contractId)?.serialNo, r.p.serialNo, r.p.id, r.lot?.lotNo, r.lot?.district, r.docket?.invoiceNo, r.s.desk].some((x) => x?.toLowerCase().includes(t))) &&
+        matchesRegDate(r.p.createdAt || r.lot?.createdAt, fromDate, toDate)
+      )
+    })
+    .sort((a, b) => (b.p.createdAt || b.lot?.createdAt || '').localeCompare(a.p.createdAt || a.lot?.createdAt || ''))
   const paged = usePaged(filtered, 20)
 
   const exportFollowUp = () =>
@@ -102,7 +109,10 @@ export function PaymentTrackerView() {
         <div className="toolbar-row">
           <div className="search-box table-search grow">
             <Search className="w-4 h-4 text-slate-400" />
-            <input placeholder="Search lot, district, invoice no., desk…" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input placeholder="Search serial no., lot, district, invoice no., desk…" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+          <div className="row">
+            <RegDateRangeFilter fromDate={fromDate} toDate={toDate} onFrom={setFromDate} onTo={setToDate} onClear={() => { setFromDate(''); setToDate('') }} />
           </div>
         </div>
         {payments.length === 0 ? (
@@ -115,6 +125,8 @@ export function PaymentTrackerView() {
               <table>
                 <thead>
                   <tr>
+                    <th>Serial No.</th>
+                    <th>Register Date</th>
                     <th>Lot / invoice</th>
                     <th>Expected</th>
                     <th>Received (gross)</th>
@@ -128,6 +140,8 @@ export function PaymentTrackerView() {
                 <tbody>
                   {paged.slice.map(({ p, lot, docket, s }) => (
                     <tr key={p.id}>
+                      <td><SerialBadge value={contracts.find((c) => c.id === lot?.contractId)?.serialNo || contracts.find((c) => c.id === lot?.contractId)?.id || p.serialNo} fallback={p.id} /></td>
+                      <td><RegDateCell value={p.createdAt || lot?.createdAt} /></td>
                       <td>
                         <div className="cell-title">
                           <strong>{lot?.lotNo || 'Deleted lot'}</strong>

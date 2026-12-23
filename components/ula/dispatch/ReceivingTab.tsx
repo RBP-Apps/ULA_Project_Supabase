@@ -2,8 +2,8 @@
 
 import React, { useMemo, useState } from 'react'
 import { PackageCheck, Save } from 'lucide-react'
-import { Modal, TextField, CheckField, PhotoList, EmptyBlock, Chip, NoteBanner, usePaged, Pager, reportSave, toast, useUserName } from '../ui'
-import { useDispatches, useLots, useBeneficiaries, useIps, updateBeneficiary } from '@/lib/ula/data'
+import { Modal, TextField, CheckField, PhotoList, EmptyBlock, Chip, NoteBanner, usePaged, Pager, reportSave, toast, useUserName, SerialBadge, RegDateCell } from '../ui'
+import { useDispatches, useLots, useBeneficiaries, useIps, useContractSerial, updateBeneficiary } from '@/lib/ula/data'
 import { patch, logActivity } from '@/lib/ula/storage'
 import { fmtDateTime, hoursSince, nowIso, useSettings } from '@/lib/ula/workflow'
 import type { Beneficiary, Dispatch, FileRef } from '@/lib/ula/types'
@@ -14,6 +14,7 @@ export function ReceivingTab() {
   const bens = useBeneficiaries()
   const ips = useIps()
   const settings = useSettings()
+  const cSerial = useContractSerial()
   const [show, setShow] = useState<'transit' | 'received'>('transit')
   const [open, setOpen] = useState<Dispatch | null>(null)
 
@@ -37,6 +38,8 @@ export function ReceivingTab() {
             <table>
               <thead>
                 <tr>
+                  <th>Serial No.</th>
+                  <th>Register Date</th>
                   <th>Vehicle / plan</th>
                   <th>Lot / IP</th>
                   <th>Dispatched</th>
@@ -55,6 +58,8 @@ export function ReceivingTab() {
                   const late = d.status === 'Dispatched' && hrs > settings.sla.vehicleReceiveHours
                   return (
                     <tr key={d.id}>
+                      <td><SerialBadge value={cSerial.forLot(d.lotId) || d.serialNo} fallback={d.id} /></td>
+                      <td><RegDateCell value={d.createdAt || d.plannedDate} /></td>
                       <td className="strong-cell">
                         {d.vehicleNo}
                         <br />

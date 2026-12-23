@@ -1,12 +1,7 @@
-import { Contract, ComplianceMilestone } from './types'
-import { saveContract, deleteContract, fetchContracts } from './supabase/repository'
+'use client'
 
-// Forward declaration / lazy notify
-function notifyStorageChange() {
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new Event('storage'))
-  }
-}
+import { Contract, ComplianceMilestone } from './types'
+import { getAll, remove, removeAsync, upsert, upsertAsync } from './ula/storage'
 
 export function addDays(date: string, days: number): string {
   if (!date) return ''
@@ -73,95 +68,27 @@ export const blankContract: Contract = {
   updatedAt: '',
 }
 
-export const initialContracts: Contract[] = []
-
-export const STORAGE_KEY_CONTRACTS = 'surya-setu-contracts'
-export const DUMMY_CONTRACT_IDS = ['CTR-001', 'CTR-002', 'CTR-003']
-
 export function getStoredContracts(): Contract[] {
   if (typeof window === 'undefined') return []
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_CONTRACTS)
-    if (!raw) {
-      return []
-    }
-    const parsed = JSON.parse(raw)
-    if (Array.isArray(parsed)) {
-      // Purge any legacy dummy records from user's localStorage
-      const cleaned = parsed.filter((c: Contract) => !DUMMY_CONTRACT_IDS.includes(c.id))
-      if (cleaned.length !== parsed.length) {
-        localStorage.setItem(STORAGE_KEY_CONTRACTS, JSON.stringify(cleaned))
-      }
-      return cleaned
-    }
-    return []
-  } catch {
-    return []
-  }
-}
-
-export function clearAllContracts(): void {
-  if (typeof window !== 'undefined') {
-    try {
-      localStorage.removeItem(STORAGE_KEY_CONTRACTS)
-    } catch (e) {
-      console.error('Error clearing contracts from localStorage', e)
-    }
-  }
+  return getAll<Contract>('contracts')
 }
 
 export function saveStoredContract(contract: Contract): Contract[] {
-  const current = getStoredContracts()
-  const exists = current.some((c) => c.id === contract.id)
-  const updated = exists
-    ? current.map((c) => (c.id === contract.id ? contract : c))
-    : [contract, ...current]
+  upsert('contracts', contract)
+  return getAll<Contract>('contracts')
+}
 
-  if (typeof window !== 'undefined') {
-    try {
-      localStorage.setItem(STORAGE_KEY_CONTRACTS, JSON.stringify(updated))
-    } catch (e) {
-      console.error('Error saving contract to localStorage', e)
-    }
-  }
-
-  // Persist to Supabase PostgreSQL database
-  saveContract(contract)
-    .then(() => notifyStorageChange())
-    .catch((err) => console.error('Error saving contract to Supabase:', err))
-
-  return updated
+export async function saveStoredContractAsync(contract: Contract): Promise<boolean> {
+  return upsertAsync('contracts', contract)
 }
 
 export function deleteStoredContract(id: string): Contract[] {
-  const current = getStoredContracts()
-  const updated = current.filter((c) => c.id !== id)
-  if (typeof window !== 'undefined') {
-    try {
-      localStorage.setItem(STORAGE_KEY_CONTRACTS, JSON.stringify(updated))
-    } catch (e) {
-      console.error('Error deleting contract from localStorage', e)
-    }
-  }
-
-  // Delete from Supabase PostgreSQL database
-  deleteContract(id)
-    .then(() => notifyStorageChange())
-    .catch((err) => console.error('Error deleting contract from Supabase:', err))
-
-  return updated
+  remove('contracts', id)
+  return getAll<Contract>('contracts')
 }
 
-// Initial background sync with Supabase PostgreSQL
-if (typeof window !== 'undefined') {
-  fetchContracts()
-    .then((dbContracts) => {
-      if (Array.isArray(dbContracts)) {
-        localStorage.setItem(STORAGE_KEY_CONTRACTS, JSON.stringify(dbContracts))
-        notifyStorageChange()
-      }
-    })
-    .catch((e) => console.warn('Supabase contract initial fetch warning:', e))
+export async function deleteStoredContractAsync(id: string): Promise<boolean> {
+  return removeAsync('contracts', id)
 }
 
 export function complianceItems(c: Contract): ComplianceMilestone[] {
@@ -177,7 +104,7 @@ export function complianceItems(c: Contract): ComplianceMilestone[] {
     {
       label: 'PBG Submitted (10%)',
       done: c.pbgStatus === 'Submitted' || c.pbgStatus === 'Approved',
-      due: addDays(c.loaDate, 10), // PBG within 10 days of LOA
+      due: addDays(c.loaDate, 10),
       date: c.pbgIssueDate,
       doc: c.pbgDocument,
       responsible: 'Finance Cell',

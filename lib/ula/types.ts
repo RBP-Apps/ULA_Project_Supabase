@@ -17,6 +17,7 @@ export interface FileRef {
 
 export interface InstallationPartner {
   id: string
+  serialNo?: string
   name: string
   contactPerson: string
   mobile: string
@@ -29,10 +30,12 @@ export interface InstallationPartner {
 
 export interface Warehouse {
   id: string
+  serialNo?: string
   name: string
   kind: 'Central' | 'District'
   district: string
   address: string
+  createdAt?: string
 }
 
 export interface ItemMaster {
@@ -91,6 +94,7 @@ export interface Settings {
 
 export interface Lot {
   id: string
+  serialNo?: string
   lotNo: string
   contractId: string // package (Contract.id)
   allotmentLetterNo: string
@@ -211,6 +215,9 @@ export interface CommissioningData {
 
 export interface Beneficiary {
   id: string
+  serialNo?: string
+  /** Database-issued, immutable reference used throughout this workflow record. */
+  referenceNo?: string
   lotId: string
   appNo: string // PM Surya Ghar application number (unique)
   name: string
@@ -248,6 +255,7 @@ export interface Beneficiary {
 
 export interface WorkOrder {
   id: string
+  serialNo?: string
   woNo: string
   lotId: string
   ipId: string
@@ -258,12 +266,14 @@ export interface WorkOrder {
   status: 'Issued' | 'Accepted' | 'Declined' | 'Closed'
   acceptedAt?: string
   remarks: string
+  createdAt?: string
 }
 
 // ---------- Purchase & stock ----------
 
 export interface PurchaseOrder {
   id: string
+  serialNo?: string
   poNo: string
   lotId: string // '' = general stock
   vendor: string
@@ -283,6 +293,7 @@ export interface PurchaseOrder {
     remarks: string
   }
   remarks: string
+  createdAt?: string
 }
 
 export interface StockMove {
@@ -300,6 +311,7 @@ export interface StockMove {
 
 export interface Dispatch {
   id: string
+  serialNo?: string
   dispatchNo: string
   lotId: string
   ipId: string
@@ -319,12 +331,14 @@ export interface Dispatch {
   dispatchedAt?: string
   receivedAt?: string
   remarks: string
+  createdAt?: string
 }
 
 // ---------- Docket, payment ----------
 
 export interface Docket {
   id: string
+  serialNo?: string
   lotId: string
   invoiceNo: string
   invoiceDate: string
@@ -336,12 +350,14 @@ export interface Docket {
   inwardNo: string
   office: string
   remarks: string
+  createdAt?: string
 }
 
 export type PaymentSource = 'CFA (MNRE)' | 'SFA + District share (CSPDCL)'
 
 export interface PaymentFollowUp {
   id: string
+  serialNo?: string
   lotId: string
   expected: { source: PaymentSource; amount: number }[]
   movements: { id: string; desk: string; date: string; remarks: string }[]
@@ -359,10 +375,12 @@ export interface PaymentFollowUp {
   }[]
   writeOff?: { amount: number; approvedBy: string; date: string; reason: string }
   closed: boolean
+  createdAt?: string
 }
 
 export interface IpBill {
   id: string
+  serialNo?: string
   billNo: string
   ipId: string
   beneficiaryIds: string[]
@@ -376,12 +394,14 @@ export interface IpBill {
   paidAt?: string
   paymentRef: string
   remarks: string
+  createdAt?: string
 }
 
 // ---------- CMC & monitoring ----------
 
 export interface CmcVisit {
   id: string
+  serialNo?: string
   beneficiaryId: string
   quarter: number // 1..20
   visitDate: string
@@ -392,10 +412,12 @@ export interface CmcVisit {
   photos: FileRef[]
   by: string
   remarks: string
+  createdAt?: string
 }
 
 export interface ComplaintTicket {
   id: string
+  serialNo?: string
   ticketNo: string
   beneficiaryId: string
   source: 'Consumer' | 'CSPDCL' | 'Monitoring'
@@ -404,10 +426,12 @@ export interface ComplaintTicket {
   status: 'Open' | 'In Progress' | 'Closed'
   closedAt?: string
   resolution: string
+  createdAt?: string
 }
 
 export interface CmcBill {
   id: string
+  serialNo?: string
   lotId: string
   quarter: number // 1..20
   amount: number
@@ -415,6 +439,7 @@ export interface CmcBill {
   aeVerified: boolean
   status: 'Draft' | 'Submitted' | 'Paid'
   remarks: string
+  createdAt?: string
 }
 
 export interface MonitoringRecord {

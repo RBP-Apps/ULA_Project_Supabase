@@ -9,6 +9,8 @@ import {
   Modal,
   EmptyBlock,
   Chip,
+  SerialBadge,
+  RegDateCell,
   GateBox,
   FormSection,
   DateField,
@@ -23,7 +25,7 @@ import {
   useUserName,
 } from '../ui'
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
-import { useBeneficiaries, useLots, useLotMap, updateBeneficiary } from '@/lib/ula/data'
+import { useBeneficiaries, useLots, useLotMap, useContractSerial, updateBeneficiary } from '@/lib/ula/data'
 import { useCollection } from '@/lib/ula/storage'
 import { stageOf, commissioningGate, annexGSteps, useSettings, fmtDate, today, siteDueDate, daysBetween } from '@/lib/ula/workflow'
 import type { Beneficiary, CommissioningData, Docket } from '@/lib/ula/types'
@@ -36,11 +38,14 @@ export function CommissioningView() {
   const bens = useBeneficiaries()
   const lots = useLots()
   const lotMap = useLotMap()
+  const cSerial = useContractSerial()
   const dockets = useCollection<Docket>('dockets')
   const settings = useSettings()
   const [tab, setTab] = useState<Tab>('Pending')
   const [q, setQ] = useState('')
   const [lotId, setLotId] = useState('')
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
   const [edit, setEdit] = useState<string | null>(null)
   const [view, setView] = useState<string | null>(null)
 
@@ -48,7 +53,7 @@ export function CommissioningView() {
   const commissioned = useMemo(() => bens.filter((b) => stageOf(b) === 'Commissioned'), [bens])
   const timed = useMemo(() => bens.filter((b) => ['Inspection', 'Commissioning', 'Commissioned'].includes(stageOf(b))), [bens])
 
-  const filt = (b: Beneficiary) => (!lotId || b.lotId === lotId) && matchesBen(b, q)
+  const filt = (b: Beneficiary) => (!lotId || b.lotId === lotId) && matchesBen(b, q, fromDate, toDate)
   const pRows = usePaged(pending.filter(filt), 25)
   const cRows = usePaged(commissioned.filter(filt), 25)
   const tRows = usePaged(timed.filter(filt), 25)
@@ -75,7 +80,7 @@ export function CommissioningView() {
       <Tabs tabs={TABS} value={tab} onChange={setTab} counts={{ Pending: pending.length, Commissioned: commissioned.length }} />
 
       <section className="card table-card">
-        <QueueToolbar q={q} setQ={setQ} lotId={lotId} setLotId={setLotId} lots={lots} />
+        <QueueToolbar q={q} setQ={setQ} lotId={lotId} setLotId={setLotId} lots={lots} fromDate={fromDate} toDate={toDate} setFromDate={setFromDate} setToDate={setToDate} />
 
         {tab === 'Pending' &&
           (pRows.total === 0 ? (
@@ -86,6 +91,8 @@ export function CommissioningView() {
                 <table>
                   <thead>
                     <tr>
+                      <th>Serial No.</th>
+                      <th>Register Date</th>
                       <th>Beneficiary</th>
                       <th>Lot / due</th>
                       <th>Inspected</th>
@@ -104,6 +111,8 @@ export function CommissioningView() {
                       const c = b.commissioning
                       return (
                         <tr key={b.id}>
+                          <td><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
+                          <td><RegDateCell value={b.createdAt} /></td>
                           <td>
                             <div className="cell-title">
                               <strong>{b.name}</strong>
@@ -154,6 +163,8 @@ export function CommissioningView() {
                 <table>
                   <thead>
                     <tr>
+                      <th>Serial No.</th>
+                      <th>Register Date</th>
                       <th>Beneficiary</th>
                       <th>Lot</th>
                       <th>Meter installed</th>
@@ -169,6 +180,8 @@ export function CommissioningView() {
                       const billed = isLotBilled(dockets, b.lotId)
                       return (
                         <tr key={b.id}>
+                          <td><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
+                          <td><RegDateCell value={b.createdAt} /></td>
                           <td>
                             <div className="cell-title">
                               <strong>{b.name}</strong>
@@ -217,6 +230,8 @@ export function CommissioningView() {
                 <table>
                   <thead>
                     <tr>
+                      <th>Serial No.</th>
+                      <th>Register Date</th>
                       <th>Beneficiary</th>
                       <th>Lot</th>
                       <th>Upload → inspection</th>
@@ -239,6 +254,8 @@ export function CommissioningView() {
                       }
                       return (
                         <tr key={b.id}>
+                          <td><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
+                          <td><RegDateCell value={b.createdAt} /></td>
                           <td>
                             <div className="cell-title">
                               <strong>{b.name}</strong>

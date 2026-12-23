@@ -2,11 +2,11 @@
 
 import React, { useMemo, useState } from 'react'
 import { ShieldCheck, Eye, ClipboardCheck } from 'lucide-react'
-import { PageHeader, MiniStat, Tabs, EmptyBlock, Chip, usePaged, Pager } from '../ui'
+import { PageHeader, MiniStat, Tabs, EmptyBlock, Chip, usePaged, Pager, SerialBadge, RegDateCell } from '../ui'
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
 import { QcReview } from './QcReview'
 import { QueueFilters, useQueueFilter, lastQcEvent } from '../installation/QueueFilters'
-import { useBeneficiaries, useLotMap, useIpMap } from '@/lib/ula/data'
+import { useBeneficiaries, useLotMap, useIpMap, useContractSerial } from '@/lib/ula/data'
 import { useSettings, hoursSince, fmtDateTime, fmtDate } from '@/lib/ula/workflow'
 import type { Beneficiary, QcEvent } from '@/lib/ula/types'
 
@@ -24,6 +24,7 @@ export function QcQueue() {
   const all = useBeneficiaries()
   const lots = useLotMap()
   const ips = useIpMap()
+  const cSerial = useContractSerial()
   const settings = useSettings()
   const [tab, setTab] = useState<Tab>('Pending')
   const [open, setOpen] = useState<string | null>(null)
@@ -94,6 +95,8 @@ export function QcQueue() {
                   <thead>
                     <tr>
                       <th>When</th>
+                      <th>Serial No.</th>
+                      <th>Register Date</th>
                       <th>Beneficiary</th>
                       <th>Lot / IP</th>
                       <th>Result</th>
@@ -106,6 +109,8 @@ export function QcQueue() {
                     {histPaged.slice.map(({ b, e, k }: { b: Beneficiary; e: QcEvent; k: number }) => (
                       <tr key={`${b.id}-${k}`}>
                         <td>{fmtDateTime(e.at)}</td>
+                        <td><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
+                        <td><RegDateCell value={b.createdAt} /></td>
                         <td>
                           <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left' }} onClick={() => setView(b.id)}>
                             <strong>{b.name}</strong>
@@ -141,6 +146,8 @@ export function QcQueue() {
               <table>
                 <thead>
                   <tr>
+                    <th>Serial No.</th>
+                    <th>Register Date</th>
                     <th>Beneficiary</th>
                     <th>Lot / IP</th>
                     <th>kW</th>
@@ -156,6 +163,8 @@ export function QcQueue() {
                     const last = b.qc.history[b.qc.history.length - 1]
                     return (
                       <tr key={b.id}>
+                        <td><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
+                        <td><RegDateCell value={b.createdAt} /></td>
                         <td>
                           <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left' }} onClick={() => setView(b.id)}>
                             <strong>{b.name}</strong>

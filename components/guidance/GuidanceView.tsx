@@ -183,22 +183,6 @@ export function GuidanceView() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const langMenuRef = useRef<HTMLDivElement>(null)
 
-  // Load language and progress from localStorage
-  useEffect(() => {
-    try {
-      const savedLang = localStorage.getItem('surya_guidance_lang') as Language
-      if (savedLang === 'en' || savedLang === 'hi') {
-        setLang(savedLang)
-      }
-      const savedProgress = localStorage.getItem('surya_guidance_progress')
-      if (savedProgress) {
-        setCompletedSteps(JSON.parse(savedProgress))
-      }
-    } catch (e) {
-      console.error('Failed to load guidance settings from storage', e)
-    }
-  }, [])
-
   // Close language menu on outside click
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
@@ -213,29 +197,15 @@ export function GuidanceView() {
   const handleLanguageChange = (newLang: Language) => {
     setLang(newLang)
     setLangMenuOpen(false)
-    try {
-      localStorage.setItem('surya_guidance_lang', newLang)
-    } catch (e) {
-      console.error('Failed to save language', e)
-    }
   }
 
   const toggleCompleted = (id: string) => {
-    setCompletedSteps((prev) => {
-      const updated = { ...prev, [id]: !prev[id] }
-      try {
-        localStorage.setItem('surya_guidance_progress', JSON.stringify(updated))
-      } catch (e) {
-        console.error('Failed to persist progress', e)
-      }
-      return updated
-    })
+    setCompletedSteps((prev) => ({ ...prev, [id]: !prev[id] }))
   }
 
   const resetAllProgress = () => {
     if (confirm(lang === 'hi' ? 'क्या आप पूरी ट्रेनिंग प्रगति रीसेट करना चाहते हैं?' : 'Are you sure you want to reset all guidance progress?')) {
       setCompletedSteps({})
-      localStorage.removeItem('surya_guidance_progress')
     }
   }
 

@@ -17,9 +17,10 @@ import {
   NoteBanner,
   reportSave,
   confirmAction,
+  toast,
   useUserName,
 } from '../ui'
-import { updateBeneficiary, useLotMap, useIpMap } from '@/lib/ula/data'
+import { updateBeneficiary, useBeneficiaries, useLotMap, useIpMap } from '@/lib/ula/data'
 import { INSTALL_CHECKLIST, INSTALL_PHOTOS, installationGate, nowIso, today, useSettings, fmtDate } from '@/lib/ula/workflow'
 import type { Beneficiary, InstallationData } from '@/lib/ula/types'
 import { lastQcEvent } from './QueueFilters'
@@ -28,6 +29,7 @@ import { lastQcEvent } from './QueueFilters'
 export function InstallationForm({ b, onClose }: { b: Beneficiary; onClose: () => void }) {
   const user = useUserName()
   const settings = useSettings()
+  const allBens = useBeneficiaries()
   const lots = useLotMap()
   const ips = useIpMap()
   const [d, setD] = useState<InstallationData>(() => ({ ...b.installation, checklist: { ...b.installation.checklist }, photos: { ...b.installation.photos } }))
@@ -35,13 +37,46 @@ export function InstallationForm({ b, onClose }: { b: Beneficiary; onClose: () =
   const readOnly = b.installation.status === 'Submitted'
   const set = <K extends keyof InstallationData>(k: K, v: InstallationData[K]) => setD((x) => ({ ...x, [k]: v }))
 
+  // Unique validation for Data Logger ID & M2M SIM Number across all other registered sites
+  const normalizedLogger = (d.loggerId || '').trim().toUpperCase()
+  const normalizedSim = (d.simNo || '').trim().toUpperCase()
+
+  const duplicateLoggerOwner = useMemo(() => {
+    if (!normalizedLogger) return null
+    return allBens.find(
+      (x) => x.id !== b.id && (x.installation?.loggerId || '').trim().toUpperCase() === normalizedLogger
+    ) || null
+  }, [allBens, b.id, normalizedLogger])
+
+  const duplicateSimOwner = useMemo(() => {
+    if (!normalizedSim) return null
+    return allBens.find(
+      (x) => x.id !== b.id && (x.installation?.simNo || '').trim().toUpperCase() === normalizedSim
+    ) || null
+  }, [allBens, b.id, normalizedSim])
+
+  const duplicateErrors = useMemo(() => {
+    const errs: string[] = []
+    if (duplicateLoggerOwner) {
+      errs.push(
+        `Duplicate Data Logger ID "${d.loggerId.trim()}" — already registered on ${duplicateLoggerOwner.name} (${duplicateLoggerOwner.referenceNo || duplicateLoggerOwner.appNo}).`
+      )
+    }
+    if (duplicateSimOwner) {
+      errs.push(
+        `Duplicate M2M SIM number "${d.simNo.trim()}" — already registered on ${duplicateSimOwner.name} (${duplicateSimOwner.referenceNo || duplicateSimOwner.appNo}).`
+      )
+    }
+    return errs
+  }, [duplicateLoggerOwner, duplicateSimOwner, d.loggerId, d.simNo])
+
   const scanned = useMemo(
     () => Array.from(new Set(serialText.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean))),
     [serialText]
   )
   const draft: InstallationData = { ...d, moduleSerialsScanned: scanned }
   const merged: Beneficiary = { ...b, installation: draft }
-  const missing = installationGate(merged, settings)
+  const missing = [...installationGate(merged, settings), ...duplicateErrors]
   const matched = b.moduleSerials.filter((s) => scanned.includes(s))
   const unexpected = scanned.filter((s) => !b.moduleSerials.includes(s))
   const rejection = b.qc.status === 'Rejected' ? lastQcEvent(b, 'Rejected') : undefined
@@ -64,12 +99,23 @@ export function InstallationForm({ b, onClose }: { b: Beneficiary; onClose: () =
   }
 
   const saveDraft = () => {
+    if (duplicateErrors.length > 0) {
+      toast(duplicateErrors.join('\n'), 'error')
+      return
+    }
     const inst: InstallationData = { ...draft, status: d.status === 'Not Started' ? 'In Progress' : d.status, startedAt: d.startedAt || nowIso() }
     if (persist(inst, 'Installation checklist saved (draft)', 'Draft saved')) setD(inst)
   }
 
   const submit = () => {
-    if (missing.length) return
+    if (duplicateErrors.length > 0) {
+      toast(duplicateErrors.join('\n'), 'error')
+      return
+    }
+    if (missing.length) {
+      toast(`Cannot submit — please complete: ${missing.slice(0, 4).join(', ')}${missing.length > 4 ? ` (+${missing.length - 4} more)` : ''}`, 'error')
+      return
+    }
     if (!confirmAction(`Submit installation of ${b.name} to QC? The checklist becomes read-only until QC reviews it.`)) return
     const inst: InstallationData = { ...draft, status: 'Submitted', submittedAt: nowIso(), startedAt: d.startedAt || nowIso() }
     const resubmit = b.qc.status === 'Rejected'
@@ -162,8 +208,30 @@ export function InstallationForm({ b, onClose }: { b: Beneficiary; onClose: () =
               hint={b.inverterSerial ? `Dispatched: ${b.inverterSerial}` : 'No inverter serial dispatched'}
             />
             <DateField label="Installation date" required value={d.installedAt?.slice(0, 10) || ''} max={today()} onChange={(v) => set('installedAt', v)} />
-            <TextField label="Data logger ID" required value={d.loggerId} onChange={(v) => set('loggerId', v)} />
-            <TextField label="M2M SIM number" required value={d.simNo} onChange={(v) => set('simNo', v)} />
+            <TextField
+              label="Data logger ID"
+              required
+              value={d.loggerId}
+              onChange={(v) => set('loggerId', v.trim())}
+              error={
+                duplicateLoggerOwner
+                  ? `Already registered on ${duplicateLoggerOwner.name} (${duplicateLoggerOwner.referenceNo || duplicateLoggerOwner.appNo}). Must be unique.`
+                  : undefined
+              }
+              hint="Must be unique across all sites"
+            />
+            <TextField
+              label="M2M SIM number"
+              required
+              value={d.simNo}
+              onChange={(v) => set('simNo', v.trim())}
+              error={
+                duplicateSimOwner
+                  ? `Already registered on ${duplicateSimOwner.name} (${duplicateSimOwner.referenceNo || duplicateSimOwner.appNo}). Must be unique.`
+                  : undefined
+              }
+              hint="Must be unique across all sites"
+            />
             <CheckField label="Data logger live (sending data)" checked={d.loggerLive} onChange={(v) => set('loggerLive', v)} />
           </div>
         </FormSection>

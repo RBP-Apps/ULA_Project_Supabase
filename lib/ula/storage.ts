@@ -1,22 +1,10 @@
 'use client'
 
-// Unified data access and reactive state layer for the ULA modules.
-// Directly synchronized with Supabase PostgreSQL Database.
-// Maintains an in-memory & local cache for instant UI rendering,
-// and asynchronously persists every mutation to Supabase.
+// In-memory reactive state store backed 100% by secure server API routes (/api/data/*, /api/settings).
+// NO localStorage, sessionStorage, or IndexedDB is used anywhere in this module.
+// Real-time synchronization uses controlled visibility-aware polling + focus refresh + BroadcastChannel.
 
 import { useSyncExternalStore } from 'react'
-import {
-  fetchCollection,
-  upsertRecord,
-  upsertManyRecords,
-  deleteRecord,
-  fetchSettings,
-  saveSettings as saveSettingsToDb,
-  saveContract,
-} from '../supabase/repository'
-
-const PREFIX = 'surya-setu-ula-'
 
 export const COLLECTIONS = {
   lots: 'lots',
@@ -39,27 +27,78 @@ export const COLLECTIONS = {
   handovers: 'handovers',
   roles: 'roles',
   activity: 'activity',
+  contracts: 'contracts',
 } as const
 
 export type CollectionName = keyof typeof COLLECTIONS
 
 type Listener = () => void
 const listeners = new Set<Listener>()
-const cache = new Map<string, { raw: string | null; value: unknown }>()
-let lastError: string | null = null
 
-function storageKey(name: string) {
-  return PREFIX + name
+// Pure in-memory store (never persisted in browser storage)
+const memoryStore = new Map<string, unknown>()
+let lastError: string | null = null
+let dbStatus: {
+  isLoaded: boolean
+  isSyncing: boolean
+  error: string | null
+  lastSyncedAt: string | null
+  connected: boolean
+} = {
+  isLoaded: false,
+  isSyncing: false,
+  error: null,
+  lastSyncedAt: null,
+  connected: true,
+}
+
+type ErrorListener = (message: string) => void
+const mutationErrorListeners = new Set<ErrorListener>()
+
+export function onMutationError(listener: ErrorListener) {
+  mutationErrorListeners.add(listener)
+  return () => {
+    mutationErrorListeners.delete(listener)
+  }
+}
+
+function reportMutationError(message: string) {
+  lastError = message
+  mutationErrorListeners.forEach((l) => l(message))
 }
 
 function emit() {
   listeners.forEach((l) => l())
 }
 
-if (typeof window !== 'undefined') {
-  window.addEventListener('storage', (e) => {
-    if (e.key && e.key.startsWith(PREFIX)) emit()
-  })
+// BroadcastChannel keeps multiple tabs of the same browser in sync without using persistent storage
+let channel: BroadcastChannel | null = null
+function getChannel(): BroadcastChannel | null {
+  if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') return null
+  if (!channel) {
+    channel = new BroadcastChannel('surya-setu-db-sync')
+    channel.onmessage = (ev) => {
+      if (ev?.data?.type === 'refresh') {
+        const col = ev.data.collection as CollectionName | 'settings' | undefined
+        if (col === 'settings') {
+          void refreshSettings()
+        } else if (col && col in COLLECTIONS) {
+          void refreshCollection(col)
+        } else {
+          void syncWithSupabase(true)
+        }
+      }
+    }
+  }
+  return channel
+}
+
+function broadcastRefresh(collection?: CollectionName | 'settings') {
+  try {
+    getChannel()?.postMessage({ type: 'refresh', collection })
+  } catch {
+    /* ignore */
+  }
 }
 
 export function subscribe(l: Listener) {
@@ -69,61 +108,55 @@ export function subscribe(l: Listener) {
   }
 }
 
-/** Read a JSON value; returns `fallback` for missing or corrupted data. Snapshot is cached per raw string. */
+const EMPTY: never[] = []
+
 export function readKey<T>(name: string, fallback: T): T {
-  if (typeof window === 'undefined') return fallback
-  let raw: string | null = null
-  try {
-    raw = localStorage.getItem(storageKey(name))
-  } catch {
-    return fallback
+  if (memoryStore.has(name)) {
+    const val = memoryStore.get(name)
+    if (Array.isArray(fallback) && !Array.isArray(val)) return fallback
+    return val as T
   }
-  const hit = cache.get(name)
-  if (hit && hit.raw === raw) return hit.value as T
-  let value: unknown = fallback
-  if (raw) {
-    try {
-      value = JSON.parse(raw)
-      if (Array.isArray(fallback) && !Array.isArray(value)) value = fallback
-    } catch {
-      console.error(`Corrupted localStorage value for ${name}; using defaults.`)
-      value = fallback
-    }
-  }
-  cache.set(name, { raw, value })
-  return value as T
+  return fallback
 }
 
-/** Write a JSON value. Returns false (and records the error) when storage is full or blocked. */
+function setMemoryKey(name: string, value: unknown) {
+  memoryStore.set(name, value)
+  emit()
+}
+
+/** Update an in-memory key and persist settings to backend when name === 'settings'. */
 export function writeKey(name: string, value: unknown): boolean {
-  try {
-    localStorage.setItem(storageKey(name), JSON.stringify(value))
-    lastError = null
-    emit()
+  lastError = null
+  setMemoryKey(name, value)
 
-    // If writing settings, persist to Supabase
-    if (name === 'settings' && value && typeof value === 'object') {
-      saveSettingsToDb(value as any).catch((err) =>
-        console.error('Error saving settings to Supabase:', err)
-      )
-    }
-
-    return true
-  } catch (e) {
-    lastError =
-      e instanceof DOMException && e.name === 'QuotaExceededError'
-        ? 'Browser storage is full. Remove old files or records and try again.'
-        : 'Could not save to browser storage.'
-    console.error(lastError, e)
-    return false
+  if (name === 'settings' && value && typeof value === 'object') {
+    void saveSettingsViaApi(value).then((res) => {
+      if (!res.ok) {
+        reportMutationError(res.error || 'Failed to save settings to database.')
+        void refreshSettings()
+      } else {
+        broadcastRefresh('settings')
+      }
+    })
   }
+  return true
 }
 
 export function getStorageError() {
   return lastError
 }
 
-const EMPTY: never[] = []
+export function getDbStatus() {
+  return dbStatus
+}
+
+export function useDbStatus() {
+  return useSyncExternalStore(
+    subscribe,
+    () => dbStatus,
+    () => dbStatus
+  )
+}
 
 export function getAll<T extends { id: string }>(c: CollectionName): T[] {
   return readKey<T[]>(COLLECTIONS[c], EMPTY as T[])
@@ -133,32 +166,136 @@ export function getById<T extends { id: string }>(c: CollectionName, id: string)
   return getAll<T>(c).find((r) => r.id === id)
 }
 
-/** Insert or update by id. Persists to Supabase PostgreSQL in background. */
+// ---------------- Backend API helpers ----------------
+
+async function apiUpsert<T extends { id: string }>(
+  c: CollectionName,
+  record: T
+): Promise<{ ok: boolean; data?: T; error?: string }> {
+  try {
+    const res = await fetch(`/api/data/${encodeURIComponent(c)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ record }),
+    })
+    const json = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      return { ok: false, error: json.error || `Save failed (HTTP ${res.status})` }
+    }
+    return { ok: true, data: json.data as T }
+  } catch (e: any) {
+    return { ok: false, error: e?.message || 'Database connection failed.' }
+  }
+}
+
+async function apiUpsertMany<T extends { id: string }>(
+  c: CollectionName,
+  records: T[]
+): Promise<{ ok: boolean; data?: T[]; error?: string }> {
+  if (records.length === 0) return { ok: true, data: [] }
+  try {
+    const res = await fetch(`/api/data/${encodeURIComponent(c)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ records }),
+    })
+    const json = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      return { ok: false, error: json.error || `Batch save failed (HTTP ${res.status})` }
+    }
+    return { ok: true, data: json.data as T[] }
+  } catch (e: any) {
+    return { ok: false, error: e?.message || 'Database connection failed.' }
+  }
+}
+
+async function apiDelete(c: CollectionName, id: string): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(`/api/data/${encodeURIComponent(c)}?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      credentials: 'include',
+    })
+    const json = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      return { ok: false, error: json.error || `Delete failed (HTTP ${res.status})` }
+    }
+    return { ok: true }
+  } catch (e: any) {
+    return { ok: false, error: e?.message || 'Database connection failed.' }
+  }
+}
+
+export async function saveSettingsViaApi(settings: unknown): Promise<{ ok: boolean; data?: any; error?: string }> {
+  try {
+    const res = await fetch('/api/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(settings),
+    })
+    const json = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      return { ok: false, error: json.error || `Settings save failed (HTTP ${res.status})` }
+    }
+    if (json.data) {
+      setMemoryKey('settings', json.data)
+    }
+    return { ok: true, data: json.data }
+  } catch (e: any) {
+    return { ok: false, error: e?.message || 'Database connection failed.' }
+  }
+}
+
+// ---------------- Collection CRUD ----------------
+
+/** Insert or update by id. Updates memory immediately and persists to backend API; rolls back on DB failure. */
 export function upsert<T extends { id: string }>(c: CollectionName, record: T): boolean {
   const all = getAll<T>(c)
   const exists = all.some((r) => r.id === record.id)
   const next = exists ? all.map((r) => (r.id === record.id ? record : r)) : [record, ...all]
-  const ok = writeKey(COLLECTIONS[c], next)
+  setMemoryKey(COLLECTIONS[c], next)
 
-  // Supabase PostgreSQL async persistence
-  upsertRecord(c, record).catch((err) =>
-    console.error(`Supabase persistence error for ${c}:`, err)
-  )
+  void apiUpsert(c, record).then((res) => {
+    if (!res.ok) {
+      reportMutationError(res.error || `Failed to save ${c} record to database.`)
+      void refreshCollection(c)
+    } else {
+      if (res.data && res.data.id) {
+        const cur = getAll<T>(c)
+        setMemoryKey(
+          COLLECTIONS[c],
+          cur.map((r) => (r.id === res.data!.id ? res.data! : r))
+        )
+      }
+      broadcastRefresh(c)
+    }
+  })
 
-  return ok
+  return true
 }
 
-/** Insert or update by id and await Supabase persistence. */
+/** Insert or update by id and await confirmed database persistence. */
 export async function upsertAsync<T extends { id: string }>(c: CollectionName, record: T): Promise<boolean> {
+  const res = await apiUpsert(c, record)
+  if (!res.ok) {
+    lastError = res.error || `Failed to save ${c} record.`
+    reportMutationError(lastError)
+    return false
+  }
+  const saved = res.data && res.data.id ? res.data : record
   const all = getAll<T>(c)
-  const exists = all.some((r) => r.id === record.id)
-  const next = exists ? all.map((r) => (r.id === record.id ? record : r)) : [record, ...all]
-  writeKey(COLLECTIONS[c], next)
-
-  return await upsertRecord(c, record)
+  const exists = all.some((r) => r.id === saved.id)
+  const next = exists ? all.map((r) => (r.id === saved.id ? saved : r)) : [saved, ...all]
+  lastError = null
+  setMemoryKey(COLLECTIONS[c], next)
+  broadcastRefresh(c)
+  return true
 }
 
 export function upsertMany<T extends { id: string }>(c: CollectionName, records: T[]): boolean {
+  if (!records.length) return true
   const byId = new Map(getAll<T>(c).map((r) => [r.id, r]))
   const fresh: T[] = []
   for (const r of records) {
@@ -166,17 +303,33 @@ export function upsertMany<T extends { id: string }>(c: CollectionName, records:
     else fresh.push(r)
   }
   const next = [...fresh, ...Array.from(byId.values())]
-  const ok = writeKey(COLLECTIONS[c], next)
+  setMemoryKey(COLLECTIONS[c], next)
 
-  // Supabase PostgreSQL async persistence
-  upsertManyRecords(c, records).catch((err) =>
-    console.error(`Supabase batch persistence error for ${c}:`, err)
-  )
+  void apiUpsertMany(c, records).then((res) => {
+    if (!res.ok) {
+      reportMutationError(res.error || `Failed to batch save ${c} to database.`)
+      void refreshCollection(c)
+    } else {
+      broadcastRefresh(c)
+    }
+  })
 
-  return ok
+  return true
 }
 
-/** Apply `fn` to the record with this id and save it. Persists to Supabase PostgreSQL. */
+export async function upsertManyAsync<T extends { id: string }>(c: CollectionName, records: T[]): Promise<boolean> {
+  if (!records.length) return true
+  const res = await apiUpsertMany(c, records)
+  if (!res.ok) {
+    lastError = res.error || `Failed to batch save ${c}.`
+    reportMutationError(lastError)
+    return false
+  }
+  await refreshCollection(c)
+  broadcastRefresh(c)
+  return true
+}
+
 export function patch<T extends { id: string }>(c: CollectionName, id: string, fn: (r: T) => T): boolean {
   const all = getAll<T>(c)
   let found = false
@@ -188,19 +341,32 @@ export function patch<T extends { id: string }>(c: CollectionName, id: string, f
     return updatedRecord
   })
 
-  if (!found) return false
-  const ok = writeKey(COLLECTIONS[c], next)
+  if (!found || !updatedRecord) return false
+  setMemoryKey(COLLECTIONS[c], next)
 
-  if (updatedRecord) {
-    upsertRecord(c, updatedRecord).catch((err) =>
-      console.error(`Supabase patch error for ${c}:`, err)
-    )
-  }
+  const rec = updatedRecord as T
+  void apiUpsert(c, rec).then((res) => {
+    if (!res.ok) {
+      reportMutationError(res.error || `Failed to update ${c} record in database.`)
+      void refreshCollection(c)
+    } else {
+      broadcastRefresh(c)
+    }
+  })
 
-  return ok
+  return true
 }
 
-/** Apply `fn` to every record whose id is in `ids`, in a single write. */
+export async function patchAsync<T extends { id: string }>(
+  c: CollectionName,
+  id: string,
+  fn: (r: T) => T
+): Promise<boolean> {
+  const current = getById<T>(c, id)
+  if (!current) return false
+  return upsertAsync(c, fn(current))
+}
+
 export function patchMany<T extends { id: string }>(c: CollectionName, ids: string[], fn: (r: T) => T): boolean {
   const set = new Set(ids)
   const updatedRecords: T[] = []
@@ -213,38 +379,53 @@ export function patchMany<T extends { id: string }>(c: CollectionName, ids: stri
     return r
   })
 
-  const ok = writeKey(COLLECTIONS[c], next)
+  setMemoryKey(COLLECTIONS[c], next)
 
   if (updatedRecords.length > 0) {
-    upsertManyRecords(c, updatedRecords).catch((err) =>
-      console.error(`Supabase patchMany error for ${c}:`, err)
-    )
+    void apiUpsertMany(c, updatedRecords).then((res) => {
+      if (!res.ok) {
+        reportMutationError(res.error || `Failed to update ${c} records in database.`)
+        void refreshCollection(c)
+      } else {
+        broadcastRefresh(c)
+      }
+    })
   }
 
-  return ok
+  return true
 }
 
 export function remove(c: CollectionName, id: string): boolean {
-  const ok = writeKey(
+  setMemoryKey(
     COLLECTIONS[c],
     getAll<{ id: string }>(c).filter((r) => r.id !== id)
   )
 
-  // Delete from Supabase PostgreSQL
-  deleteRecord(c, id).catch((err) =>
-    console.error(`Supabase delete error for ${c}:`, err)
-  )
+  void apiDelete(c, id).then((res) => {
+    if (!res.ok) {
+      reportMutationError(res.error || `Failed to delete ${c} record from database.`)
+      void refreshCollection(c)
+    } else {
+      broadcastRefresh(c)
+    }
+  })
 
-  return ok
+  return true
 }
 
 export async function removeAsync(c: CollectionName, id: string): Promise<boolean> {
-  writeKey(
+  const res = await apiDelete(c, id)
+  if (!res.ok) {
+    lastError = res.error || `Failed to delete ${c} record.`
+    reportMutationError(lastError)
+    return false
+  }
+  setMemoryKey(
     COLLECTIONS[c],
     getAll<{ id: string }>(c).filter((r) => r.id !== id)
   )
-
-  return await deleteRecord(c, id)
+  broadcastRefresh(c)
+  return true
 }
 
 export function removeWhere<T extends { id: string }>(c: CollectionName, pred: (r: T) => boolean): boolean {
@@ -252,25 +433,30 @@ export function removeWhere<T extends { id: string }>(c: CollectionName, pred: (
   const toDelete = all.filter(pred)
   const toKeep = all.filter((r) => !pred(r))
 
-  const ok = writeKey(COLLECTIONS[c], toKeep)
+  setMemoryKey(COLLECTIONS[c], toKeep)
 
-  // Delete removed records from Supabase
-  toDelete.forEach((r) => {
-    deleteRecord(c, r.id).catch((err) =>
-      console.error(`Supabase removeWhere error for ${c}:`, err)
-    )
-  })
+  if (toDelete.length > 0) {
+    void Promise.all(toDelete.map((r) => apiDelete(c, r.id))).then((results) => {
+      const failed = results.find((r) => !r.ok)
+      if (failed) {
+        reportMutationError(failed.error || `Failed to delete some ${c} records from database.`)
+        void refreshCollection(c)
+      } else {
+        broadcastRefresh(c)
+      }
+    })
+  }
 
-  return ok
+  return true
 }
 
-/** Unique id: prefix + time + random suffix (never array positions). */
+// ---------------- IDs & React Hooks ----------------
+
 export function newId(prefix: string) {
   const rand = Math.random().toString(36).slice(2, 7).toUpperCase()
   return `${prefix}-${Date.now().toString(36).toUpperCase()}${rand}`
 }
 
-/** Human-readable running number, e.g. WO-0007, based on existing records. */
 export function nextNumber(existing: string[], prefix: string, width = 4) {
   let max = 0
   for (const s of existing) {
@@ -280,7 +466,6 @@ export function nextNumber(existing: string[], prefix: string, width = 4) {
   return `${prefix}-${String(max + 1).padStart(width, '0')}`
 }
 
-/** Subscribe a component to a collection. Server render returns []. */
 export function useCollection<T extends { id: string }>(c: CollectionName): T[] {
   return useSyncExternalStore(
     subscribe,
@@ -289,7 +474,6 @@ export function useCollection<T extends { id: string }>(c: CollectionName): T[] 
   )
 }
 
-/** Subscribe to an arbitrary key (used for settings). */
 export function useKey<T>(name: string, fallback: T): T {
   return useSyncExternalStore(
     subscribe,
@@ -298,7 +482,6 @@ export function useKey<T>(name: string, fallback: T): T {
   )
 }
 
-/** True after hydration; use to avoid flashing empty states during SSR. */
 export function useHydrated() {
   return useSyncExternalStore(
     subscribe,
@@ -307,7 +490,6 @@ export function useHydrated() {
   )
 }
 
-/** Notify subscribers about changes made outside writeKey (e.g. the legacy contracts store). */
 export function notifyChange() {
   emit()
 }
@@ -315,159 +497,176 @@ export function notifyChange() {
 export function logActivity(by: string, entity: string, entityId: string, action: string) {
   const all = getAll<{ id: string }>('activity')
   const entry = { id: newId('ACT'), at: new Date().toISOString(), by, entity, entityId, action }
-  // keep the log bounded locally
-  writeKey(COLLECTIONS.activity, [entry, ...all].slice(0, 2000))
+  setMemoryKey(COLLECTIONS.activity, [entry, ...all].slice(0, 500))
 
-  // Persist to Supabase
-  upsertRecord('activity', entry).catch((err) =>
-    console.error('Supabase activity log error:', err)
-  )
+  void apiUpsert('activity', entry).then((res) => {
+    if (!res.ok) {
+      console.error('Activity log API error:', res.error)
+    }
+  })
 }
 
-/** Remove every ULA key (used by Settings > reset). Files in IndexedDB are cleared separately. */
 export function clearAllUlaData() {
-  try {
-    const keys: string[] = []
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i)
-      if (k && k.startsWith(PREFIX)) keys.push(k)
-    }
-    keys.forEach((k) => localStorage.removeItem(k))
-    cache.clear()
-    emit()
-  } catch (e) {
-    console.error('Error clearing ULA data', e)
+  memoryStore.clear()
+  dbStatus = {
+    isLoaded: false,
+    isSyncing: false,
+    error: null,
+    lastSyncedAt: null,
+    connected: true,
   }
-}
-
-export function exportAllUlaData(): Record<string, unknown> {
-  const out: Record<string, unknown> = {}
-  try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i)
-      if (k && k.startsWith(PREFIX)) out[k] = JSON.parse(localStorage.getItem(k) || 'null')
-    }
-  } catch (e) {
-    console.error('Export failed', e)
-  }
-  return out
-}
-
-export function storageUsageKb(): number {
-  let total = 0
-  try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i) || ''
-      total += k.length + (localStorage.getItem(k) || '').length
-    }
-  } catch {
-    /* ignore */
-  }
-  return Math.round((total * 2) / 1024)
-}
-
-// -------------------------------------------------------------
-// Automatic Synchronization with Supabase Database
-// -------------------------------------------------------------
-let syncInitiated = false
-
-export function purgeLocalDummyData() {
-  if (typeof window === 'undefined') return
-  try {
-    localStorage.removeItem('surya-setu-registered-users')
-  } catch (e) {
-    console.warn('Purge notice:', e)
-  }
-}
-
-export async function syncWithSupabase(force = false) {
-  if (typeof window === 'undefined') return
-  if (syncInitiated && !force) return
-  syncInitiated = true
-
-  // 1. Fetch & sync Settings
-  try {
-    const dbSettings = await fetchSettings()
-    if (dbSettings) {
-      writeKey('settings', dbSettings)
-    }
-  } catch (err) {
-    console.warn('Supabase settings sync error:', err)
-  }
-
-  // 2. Fetch & sync all 20 collections from Supabase Database
-  const collectionKeys = Object.keys(COLLECTIONS) as CollectionName[]
-  for (const c of collectionKeys) {
-    try {
-      const remoteRecords = await fetchCollection<{ id: string }>(c)
-      // Supabase is authoritative: mirror database records in state if non-empty
-      if (Array.isArray(remoteRecords) && remoteRecords.length > 0) {
-        writeKey(COLLECTIONS[c], remoteRecords)
-      }
-    } catch (err) {
-      console.warn(`Supabase sync warning for collection ${c}:`, err)
-    }
-  }
-
+  lastError = null
   emit()
 }
 
-/** Push all local data (settings, 20 collections, and contracts) up to Supabase PostgreSQL Database */
-export async function pushAllLocalDataToSupabase(): Promise<{ success: boolean; details: string }> {
-  if (typeof window === 'undefined') return { success: false, details: 'Window not available' }
+// ---------------- Live Database Synchronization ----------------
 
-  let savedCount = 0
-  let failedCount = 0
+let syncInFlight: Promise<boolean> | null = null
+let pollTimer: ReturnType<typeof setInterval> | null = null
+let listenersAttached = false
 
-  // 1. Settings
+export async function refreshSettings(): Promise<boolean> {
+  if (typeof window === 'undefined') return false
   try {
-    const s = readKey<any>('settings', null)
-    if (s && typeof s === 'object') {
-      const ok = await saveSettingsToDb(s)
-      if (ok) savedCount++
-      else failedCount++
+    const res = await fetch('/api/settings', { credentials: 'include', cache: 'no-store' })
+    if (!res.ok) return false
+    const json = await res.json()
+    if (json.data) {
+      setMemoryKey('settings', json.data)
     }
-  } catch (err) {
-    failedCount++
-    console.error('Push settings error:', err)
-  }
-
-  // 2. All Collections
-  const collectionKeys = Object.keys(COLLECTIONS) as CollectionName[]
-  for (const c of collectionKeys) {
-    try {
-      const items = getAll<{ id: string }>(c)
-      if (items.length > 0) {
-        const ok = await upsertManyRecords(c, items)
-        if (ok) savedCount += items.length
-        else failedCount += items.length
-      }
-    } catch (err) {
-      console.error(`Push collection error for ${c}:`, err)
-      failedCount++
-    }
-  }
-
-  // 3. Contracts
-  try {
-    const contracts = JSON.parse(localStorage.getItem('surya-setu-contracts') || '[]')
-    for (const c of contracts) {
-      const ok = await saveContract(c)
-      if (ok) savedCount++
-      else failedCount++
-    }
-  } catch (err) {
-    console.error('Push contracts error:', err)
-  }
-
-  return {
-    success: failedCount === 0,
-    details: `${savedCount} records pushed to Supabase${failedCount > 0 ? ` (${failedCount} failed)` : ''}`,
+    return true
+  } catch {
+    return false
   }
 }
 
-// Trigger initial sync and purge on client mount
-if (typeof window !== 'undefined') {
-  purgeLocalDummyData()
-  syncWithSupabase()
+export async function refreshCollection(c: CollectionName): Promise<boolean> {
+  if (typeof window === 'undefined') return false
+  try {
+    const res = await fetch(`/api/data/${encodeURIComponent(c)}`, {
+      credentials: 'include',
+      cache: 'no-store',
+    })
+    if (!res.ok) return false
+    const json = await res.json()
+    if (Array.isArray(json.data)) {
+      setMemoryKey(COLLECTIONS[c], json.data)
+      return true
+    }
+    return false
+  } catch {
+    return false
+  }
+}
+
+export async function syncWithSupabase(force = false): Promise<boolean> {
+  if (typeof window === 'undefined') return false
+  if (syncInFlight && !force) return syncInFlight
+  if (dbStatus.isLoaded && !force && !dbStatus.error) return true
+
+  dbStatus = { ...dbStatus, isSyncing: true }
+  emit()
+
+  const task = (async () => {
+    try {
+      const res = await fetch('/api/data/bootstrap', {
+        credentials: 'include',
+        cache: 'no-store',
+      })
+
+      if (res.status === 401) {
+        dbStatus = { ...dbStatus, isSyncing: false, connected: true, error: null }
+        emit()
+        return false
+      }
+
+      const json = await res.json().catch(() => null)
+      if (!res.ok || !json) {
+        dbStatus = {
+          ...dbStatus,
+          isSyncing: false,
+          connected: false,
+          error: json?.error || `Database connection error (HTTP ${res.status})`,
+        }
+        emit()
+        return false
+      }
+
+      // Database is the single source of truth — always mirror exact server state (including empty arrays)
+      if (json.settings) {
+        memoryStore.set('settings', json.settings)
+      }
+      if (json.collections && typeof json.collections === 'object') {
+        for (const c of Object.keys(COLLECTIONS) as CollectionName[]) {
+          if (Array.isArray(json.collections[c])) {
+            memoryStore.set(COLLECTIONS[c], json.collections[c])
+          }
+        }
+      }
+
+      dbStatus = {
+        isLoaded: true,
+        isSyncing: false,
+        connected: true,
+        error: json.errors ? `Partial sync issues: ${Object.keys(json.errors).join(', ')}` : null,
+        lastSyncedAt: json.syncedAt || new Date().toISOString(),
+      }
+      lastError = null
+      emit()
+      return true
+    } catch (err: any) {
+      dbStatus = {
+        ...dbStatus,
+        isSyncing: false,
+        connected: false,
+        error: err?.message || 'Unable to connect to the server database.',
+      }
+      emit()
+      return false
+    } finally {
+      syncInFlight = null
+    }
+  })()
+
+  syncInFlight = task
+  return task
+}
+
+function handleVisibilityOrFocus() {
+  if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+    void syncWithSupabase(true)
+  }
+}
+
+export function startRealtimeSync(intervalMs = 15_000) {
+  if (typeof window === 'undefined') return
+  getChannel()
+  void syncWithSupabase(true)
+
+  if (!pollTimer) {
+    pollTimer = setInterval(() => {
+      if (document.visibilityState === 'visible' && !syncInFlight) {
+        void syncWithSupabase(true)
+      }
+    }, intervalMs)
+  }
+
+  if (!listenersAttached) {
+    window.addEventListener('focus', handleVisibilityOrFocus)
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus)
+    listenersAttached = true
+  }
+}
+
+export function stopRealtimeSync() {
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+  if (typeof window !== 'undefined' && listenersAttached) {
+    window.removeEventListener('focus', handleVisibilityOrFocus)
+    document.removeEventListener('visibilitychange', handleVisibilityOrFocus)
+    listenersAttached = false
+  }
+  clearAllUlaData()
 }

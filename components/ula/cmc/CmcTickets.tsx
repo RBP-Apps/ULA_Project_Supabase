@@ -2,8 +2,8 @@
 
 import React, { useMemo, useState } from 'react'
 import { Plus, Search, Save, CheckCircle2, PlayCircle } from 'lucide-react'
-import { Modal, SelectField, TextArea, EmptyBlock, Chip, usePaged, Pager, reportSave, toast, useUserName } from '../ui'
-import { useBeneficiaries } from '@/lib/ula/data'
+import { Modal, SelectField, TextArea, EmptyBlock, Chip, usePaged, Pager, reportSave, toast, useUserName, SerialBadge, RegDateCell, RegDateRangeFilter, matchesRegDate } from '../ui'
+import { useBeneficiaries, useContractSerial } from '@/lib/ula/data'
 import { useCollection, upsert, patch, newId, nextNumber, logActivity } from '@/lib/ula/storage'
 import { fmtDateTime, hoursSince, nowIso, useSettings } from '@/lib/ula/workflow'
 import type { Beneficiary, ComplaintTicket } from '@/lib/ula/types'
@@ -15,9 +15,12 @@ export function CmcTickets({ sites }: { sites: Beneficiary[] }) {
   const tickets = useCollection<ComplaintTicket>('tickets')
   const bens = useBeneficiaries()
   const settings = useSettings()
+  const cSerial = useContractSerial()
   const user = useUserName()
   const [q, setQ] = useState('')
   const [status, setStatus] = useState<(typeof STATUSES)[number]>('All')
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
   const [creating, setCreating] = useState<ComplaintTicket | null>(null)
   const [closing, setClosing] = useState<ComplaintTicket | null>(null)
   const benMap = useMemo(() => new Map(bens.map((b) => [b.id, b])), [bens])
@@ -27,9 +30,9 @@ export function CmcTickets({ sites }: { sites: Beneficiary[] }) {
     .filter((t) => {
       const b = benMap.get(t.beneficiaryId)
       const s = q.toLowerCase()
-      return (!s || [t.ticketNo, t.description, b?.appNo, b?.name].some((x) => x?.toLowerCase().includes(s))) && (status === 'All' || t.status === status)
+      return (!s || [b ? cSerial.forLot(b.lotId) : undefined, t.serialNo, t.id, t.ticketNo, t.description, b?.appNo, b?.name].some((x) => x?.toLowerCase().includes(s))) && (status === 'All' || t.status === status) && matchesRegDate(t.createdAt || t.openedAt, fromDate, toDate)
     })
-    .sort((a, b) => (a.status === 'Closed' ? 1 : 0) - (b.status === 'Closed' ? 1 : 0) || a.openedAt.localeCompare(b.openedAt))
+    .sort((a, b) => (a.status === 'Closed' ? 1 : 0) - (b.status === 'Closed' ? 1 : 0) || (b.createdAt || b.openedAt).localeCompare(a.createdAt || a.openedAt))
   const paged = usePaged(rows, 25)
 
   const create = (t: ComplaintTicket) => {
@@ -65,6 +68,7 @@ export function CmcTickets({ sites }: { sites: Beneficiary[] }) {
               <option key={s}>{s}</option>
             ))}
           </select>
+          <RegDateRangeFilter fromDate={fromDate} toDate={toDate} onFrom={setFromDate} onTo={setToDate} onClear={() => { setFromDate(''); setToDate('') }} />
           <button type="button" className="primary-btn" disabled={!sites.length} onClick={() => setCreating({ id: '', ticketNo: '', beneficiaryId: '', source: 'Consumer', description: '', openedAt: '', status: 'Open', resolution: '' })}>
             <Plus className="w-4 h-4" /> New complaint
           </button>
@@ -78,6 +82,8 @@ export function CmcTickets({ sites }: { sites: Beneficiary[] }) {
             <table>
               <thead>
                 <tr>
+                  <th>Serial No.</th>
+                  <th>Register Date</th>
                   <th>Ticket</th>
                   <th>Site</th>
                   <th>Source</th>
@@ -95,6 +101,8 @@ export function CmcTickets({ sites }: { sites: Beneficiary[] }) {
                   const late = age > limit
                   return (
                     <tr key={t.id}>
+                      <td><SerialBadge value={(b ? cSerial.forLot(b.lotId) : undefined) || t.serialNo} fallback={t.id} /></td>
+                      <td><RegDateCell value={t.createdAt || t.openedAt} /></td>
                       <td className="strong-cell">{t.ticketNo}</td>
                       <td>
                         <div className="cell-title">

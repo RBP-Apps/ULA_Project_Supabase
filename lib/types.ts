@@ -28,7 +28,11 @@ export interface User {
   entity: string
   mobile?: string
   avatar?: string
+  active?: boolean
+  ulaRole?: string
+  ipId?: string
   allowedPages?: string[]
+  isAdmin?: boolean
 }
 
 export interface Contract {
@@ -88,6 +92,7 @@ export interface Contract {
   inspectionStatus: Status
   inspectionRemarks: string
   // Meta
+  serialNo?: string
   overallStatus: Status
   createdAt: string
   updatedAt: string

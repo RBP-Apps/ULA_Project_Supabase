@@ -2,8 +2,8 @@
 
 import React, { useMemo, useState } from 'react'
 import { Truck, Save, Send, Printer, Lock } from 'lucide-react'
-import { Modal, TextField, NumberField, FormSection, EmptyBlock, Chip, GateBox, NoteBanner, usePaged, Pager, confirmAction, reportSave, toast, useUserName } from '../ui'
-import { useDispatches, useLots, useBeneficiaries, useIps, useWarehouses, useBomTemplates, useItems, useStockMoves, usePurchaseOrders, updateBeneficiaries } from '@/lib/ula/data'
+import { Modal, TextField, NumberField, FormSection, EmptyBlock, Chip, GateBox, NoteBanner, usePaged, Pager, confirmAction, reportSave, toast, useUserName, SerialBadge, RegDateCell } from '../ui'
+import { useDispatches, useLots, useBeneficiaries, useIps, useWarehouses, useBomTemplates, useItems, useStockMoves, usePurchaseOrders, useContractSerial, updateBeneficiaries } from '@/lib/ula/data'
 import { upsert, upsertMany, newId, logActivity } from '@/lib/ula/storage'
 import { fmtDate, fmtDateTime, nowIso, today } from '@/lib/ula/workflow'
 import type { Beneficiary, Dispatch, StockMove } from '@/lib/ula/types'
@@ -14,6 +14,7 @@ export function DispatchTab() {
   const dispatches = useDispatches()
   const lots = useLots()
   const ips = useIps()
+  const cSerial = useContractSerial()
   const [open, setOpen] = useState<Dispatch | null>(null)
   const [show, setShow] = useState<'Approved' | 'Dispatched'>('Approved')
   const list = dispatches.filter((d) => (show === 'Approved' ? d.status === 'Approved' : d.status === 'Dispatched' || d.status === 'Received'))
@@ -36,6 +37,8 @@ export function DispatchTab() {
             <table>
               <thead>
                 <tr>
+                  <th>Serial No.</th>
+                  <th>Register Date</th>
                   <th>Plan</th>
                   <th>Lot / IP</th>
                   <th>Sites</th>
@@ -49,6 +52,8 @@ export function DispatchTab() {
               <tbody>
                 {paged.slice.map((d) => (
                   <tr key={d.id}>
+                    <td><SerialBadge value={cSerial.forLot(d.lotId) || d.serialNo} fallback={d.id} /></td>
+                    <td><RegDateCell value={d.createdAt || d.plannedDate} /></td>
                     <td className="strong-cell">
                       {d.dispatchNo}
                       <br />

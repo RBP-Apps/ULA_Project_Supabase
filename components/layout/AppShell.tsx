@@ -5,14 +5,20 @@ import { useRouter, usePathname } from 'next/navigation'
 import { Sidebar } from './Sidebar'
 import { Topbar } from './Topbar'
 import { useAuth } from '@/lib/auth-context'
-import { Loader2 } from 'lucide-react'
+import { useDbStatus, syncWithSupabase } from '@/lib/ula/storage'
+import { useMyRole } from '@/components/ula/users/roles'
+import { isPagePermitted } from '@/lib/permissions'
+import { Loader2, AlertTriangle, RefreshCw, ShieldAlert } from 'lucide-react'
 import { Toaster } from '@/components/ula/ui'
+import { SmartWorkflowOverlay } from '@/components/guidance/SmartWorkflowOverlay'
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter()
   const pathname = usePathname()
   const contentRef = useRef<HTMLElement>(null)
-  const { isAuthenticated, isLoading } = useAuth()
+  const { isAuthenticated, isLoading, user } = useAuth()
+  const dbStatus = useDbStatus()
+  const myRole = useMyRole()
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
 
@@ -62,7 +68,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="flex items-center justify-center min-h-screen bg-[#f4f7f9]">
         <div className="flex flex-col items-center gap-3 text-slate-600">
           <Loader2 className="w-8 h-8 animate-spin text-teal-600" />
-          <p className="text-sm font-medium">Loading SuryaSetu workspace...</p>
+          <p className="text-sm font-medium">Verifying session with server...</p>
         </div>
       </div>
     )
@@ -71,6 +77,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   if (!isAuthenticated) {
     return null
   }
+
+  // Enforce allowedPages (page-level & tab-level) route restriction using backend-verified permissions
+  const allowed = myRole?.allowedPages || user?.allowedPages
+  const isRouteAllowed = isPagePermitted(pathname, allowed, user?.isAdmin)
 
   return (
     <div className="app-shell">
@@ -87,8 +97,60 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           onOpenMobile={() => setMobileOpen(true)}
         />
 
+        {dbStatus.error && (
+          <div
+            role="alert"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              padding: '8px 20px',
+              background: '#fef2f2',
+              borderBottom: '1px solid #fecaca',
+              color: '#991b1b',
+              fontSize: 12,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>{dbStatus.error}</span>
+            </div>
+            <button
+              type="button"
+              className="outline-btn btn-sm"
+              onClick={() => void syncWithSupabase(true)}
+              style={{ borderColor: '#fca5a5', color: '#991b1b' }}
+            >
+              <RefreshCw className="w-3.5 h-3.5" /> Retry
+            </button>
+          </div>
+        )}
+
         <main ref={contentRef} className="content-scroll">
-          {children}
+          {!dbStatus.isLoaded && dbStatus.isSyncing ? (
+            <div className="flex items-center justify-center min-h-[360px]">
+              <div className="flex flex-col items-center gap-2 text-slate-500">
+                <Loader2 className="w-7 h-7 animate-spin text-teal-600" />
+                <p className="text-sm font-medium">Loading live data from database...</p>
+              </div>
+            </div>
+          ) : !isRouteAllowed ? (
+            <div className="page-wrap">
+              <div className="card p-12 text-center max-w-lg mx-auto">
+                <ShieldAlert className="w-12 h-12 text-amber-500 mx-auto mb-3" />
+                <h2 className="text-lg font-bold text-slate-800">Access Restricted</h2>
+                <p className="text-sm text-slate-500 mt-1">
+                  Your account does not have permission to open <strong>{pathname}</strong>. Contact your administrator to request access.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <>
+              <SmartWorkflowOverlay />
+              {children}
+            </>
+          )}
         </main>
       </div>
       <Toaster />

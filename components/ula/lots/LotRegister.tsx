@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { Plus, Search, Eye, Pencil, Trash2, BriefcaseBusiness, Lock, Download } from 'lucide-react'
-import { PageHeader, MiniStat, EmptyBlock, DaysChip, ProgressBar, Chip, usePaged, Pager, useSort, confirmAction, reportSave, useUserName } from '../ui'
+import { PageHeader, MiniStat, EmptyBlock, DaysChip, ProgressBar, Chip, usePaged, Pager, useSort, confirmAction, reportSave, useUserName, SerialBadge, RegDateCell, RegDateRangeFilter, matchesRegDate } from '../ui'
 import { LotFormModal } from './LotFormModal'
 import { useContracts, useLotSummaries, useBeneficiaries, useWorkOrders } from '@/lib/ula/data'
 import { removeWhere, remove, logActivity } from '@/lib/ula/storage'
@@ -24,17 +24,23 @@ export function LotRegister() {
   const [status, setStatus] = useState<(typeof STATUS_FILTERS)[number]>('All')
   const [pkg, setPkg] = useState('')
   const [district, setDistrict] = useState('')
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
   const [editing, setEditing] = useState<Lot | null | 'new'>(null)
 
   const districts = useMemo(() => Array.from(new Set(summaries.map((s) => s.lot.district).filter(Boolean))).sort(), [summaries])
+  const cSerial = (contractId?: string) => {
+    const c = contracts.find((x) => x.id === contractId)
+    return c ? c.serialNo || c.id : undefined
+  }
 
   const filtered = summaries.filter((s) => {
     const t = q.toLowerCase()
-    const hit = !t || [s.lot.lotNo, s.lot.allotmentLetterNo, s.lot.district, s.lot.division, s.lot.circle].some((x) => x?.toLowerCase().includes(t))
-    return hit && (status === 'All' || s.status === status) && (!pkg || s.lot.contractId === pkg) && (!district || s.lot.district === district)
+    const hit = !t || [cSerial(s.lot.contractId), s.lot.serialNo, s.lot.id, s.lot.lotNo, s.lot.allotmentLetterNo, s.lot.district, s.lot.division, s.lot.circle].some((x) => x?.toLowerCase().includes(t))
+    return hit && (status === 'All' || s.status === status) && (!pkg || s.lot.contractId === pkg) && (!district || s.lot.district === district) && matchesRegDate(s.lot.createdAt, fromDate, toDate)
   })
-  const { sorted, header } = useSort(filtered, { key: 'due', dir: 1 }, (s, k) =>
-    k === 'lot' ? s.lot.lotNo : k === 'd0' ? s.lot.allotmentDate : k === 'kw' ? s.kw : k === 'ld' ? s.ldAmount : s.dueDate
+  const { sorted, header } = useSort(filtered, { key: 'created', dir: -1 }, (s, k) =>
+    k === 'lot' ? s.lot.lotNo : k === 'created' ? s.lot.createdAt : k === 'd0' ? s.lot.allotmentDate : k === 'kw' ? s.kw : k === 'ld' ? s.ldAmount : s.dueDate
   )
   const paged = usePaged(sorted, 20)
 
@@ -133,6 +139,7 @@ export function LotRegister() {
                 <option key={d}>{d}</option>
               ))}
             </select>
+            <RegDateRangeFilter fromDate={fromDate} toDate={toDate} onFrom={setFromDate} onTo={setToDate} onClear={() => { setFromDate(''); setToDate('') }} />
             <select className="filter-select" value={status} onChange={(e) => setStatus(e.target.value as typeof status)} aria-label="Status">
               {STATUS_FILTERS.map((s) => (
                 <option key={s}>{s}</option>
@@ -158,6 +165,8 @@ export function LotRegister() {
               <table>
                 <thead>
                   <tr>
+                    <th>Serial No.</th>
+                    {header('created', 'Register Date')}
                     {header('lot', 'Lot')}
                     <th>Package / Area</th>
                     {header('d0', 'D0')}
@@ -178,6 +187,8 @@ export function LotRegister() {
                     const woCount = wos.filter((w) => w.lotId === s.lot.id).length
                     return (
                       <tr key={s.lot.id}>
+                        <td><SerialBadge value={c?.serialNo || c?.id || s.lot.serialNo} fallback={s.lot.id} /></td>
+                        <td><RegDateCell value={s.lot.createdAt} /></td>
                         <td>
                           <Link href={`/lots/${s.lot.id}`} className="cell-title">
                             <strong>{s.lot.lotNo}</strong>

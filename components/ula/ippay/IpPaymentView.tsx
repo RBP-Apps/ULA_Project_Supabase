@@ -23,9 +23,13 @@ import {
   reportSave,
   confirmAction,
   useUserName,
+  SerialBadge,
+  RegDateCell,
+  RegDateRangeFilter,
+  matchesRegDate,
 } from '../ui'
 import { StatusPill } from '@/components/contracts/StatusPill'
-import { useBeneficiaries, useIps, useIpMap, useLotMap } from '@/lib/ula/data'
+import { useBeneficiaries, useIps, useIpMap, useLotMap, useContractSerial } from '@/lib/ula/data'
 import { useCollection, upsert, patch, remove, newId, nextNumber, logActivity, getAll } from '@/lib/ula/storage'
 import { stageOf, fmtDate, fmtInr, fmtInrShort, today, nowIso, daysBetween, downloadCsv } from '@/lib/ula/workflow'
 import type { IpBill, Beneficiary, InstallationPartner } from '@/lib/ula/types'
@@ -48,11 +52,18 @@ export function IpPaymentView() {
   const ips = useIps()
   const ipMap = useIpMap()
   const lotMap = useLotMap()
+  const cSerial = useContractSerial()
+  const billSerial = (bill: IpBill) => {
+    const first = bens.find((x) => bill.beneficiaryIds.includes(x.id))
+    return (first ? cSerial.forLot(first.lotId) : undefined) || bill.serialNo
+  }
   const user = useUserName()
   const [tab, setTab] = useState<Tab>('Bills')
   const [q, setQ] = useState('')
   const [ipF, setIpF] = useState('')
   const [statusF, setStatusF] = useState('')
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
   const [edit, setEdit] = useState<IpBill | 'new' | null>(null)
   const [act, setAct] = useState<{ bill: IpBill; kind: 'reject' | 'pay' } | null>(null)
 
@@ -65,14 +76,27 @@ export function IpPaymentView() {
   const approvedUnpaid = bills.filter((b) => b.status === 'Approved')
   const paidTotal = bills.filter((b) => b.status === 'Paid').reduce((a, b) => a + billNet(b), 0)
 
-  const filteredBills = bills.filter((b) => {
-    const t = q.toLowerCase()
-    return (!t || [b.billNo, ipMap.get(b.ipId)?.name, b.paymentRef].some((x) => x?.toLowerCase().includes(t))) && (!ipF || b.ipId === ipF) && (!statusF || b.status === statusF)
-  })
-  const filteredElig = eligible.filter((b) => {
-    const t = q.toLowerCase()
-    return (!t || [b.appNo, b.name].some((x) => x.toLowerCase().includes(t))) && (!ipF || b.ipId === ipF)
-  })
+  const filteredBills = bills
+    .filter((b) => {
+      const t = q.toLowerCase()
+      return (
+        (!t || [billSerial(b), b.serialNo, b.id, b.billNo, ipMap.get(b.ipId)?.name, b.paymentRef].some((x) => x?.toLowerCase().includes(t))) &&
+        (!ipF || b.ipId === ipF) &&
+        (!statusF || b.status === statusF) &&
+        matchesRegDate(b.createdAt || b.billDate, fromDate, toDate)
+      )
+    })
+    .sort((a, b) => (b.createdAt || b.billDate || '').localeCompare(a.createdAt || a.billDate || ''))
+  const filteredElig = eligible
+    .filter((b) => {
+      const t = q.toLowerCase()
+      return (
+        (!t || [b.serialNo, b.referenceNo, b.id, b.appNo, b.name].some((x) => x?.toLowerCase().includes(t))) &&
+        (!ipF || b.ipId === ipF) &&
+        matchesRegDate(b.createdAt, fromDate, toDate)
+      )
+    })
+    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
   const pBills = usePaged(filteredBills, 20)
   const pElig = usePaged(filteredElig, 25)
 
@@ -157,6 +181,7 @@ export function IpPaymentView() {
                 ))}
               </select>
             )}
+            <RegDateRangeFilter fromDate={fromDate} toDate={toDate} onFrom={setFromDate} onTo={setToDate} onClear={() => { setFromDate(''); setToDate('') }} />
           </div>
         </div>
 
@@ -171,6 +196,8 @@ export function IpPaymentView() {
                 <table>
                   <thead>
                     <tr>
+                      <th>Serial No.</th>
+                      <th>Register Date</th>
                       <th>Bill</th>
                       <th>IP</th>
                       <th>Sites</th>
@@ -187,6 +214,8 @@ export function IpPaymentView() {
                       const late = b.status === 'Submitted' && b.submittedAt && daysBetween(b.submittedAt, today()) > APPROVAL_LIMIT_DAYS
                       return (
                         <tr key={b.id}>
+                          <td><SerialBadge value={billSerial(b)} fallback={b.id} /></td>
+                          <td><RegDateCell value={b.createdAt || b.billDate} /></td>
                           <td>
                             <div className="cell-title">
                               <strong>{b.billNo}</strong>
@@ -273,6 +302,8 @@ export function IpPaymentView() {
                 <table>
                   <thead>
                     <tr>
+                      <th>Serial No.</th>
+                      <th>Register Date</th>
                       <th>Beneficiary</th>
                       <th>Lot</th>
                       <th>IP</th>
@@ -286,6 +317,8 @@ export function IpPaymentView() {
                       const ip = b.ipId ? ipMap.get(b.ipId) : undefined
                       return (
                         <tr key={b.id}>
+                          <td><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
+                          <td><RegDateCell value={b.createdAt} /></td>
                           <td>
                             <div className="cell-title">
                               <strong>{b.name}</strong>

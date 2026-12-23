@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { ArrowLeft, Upload, Plus, Lock, Pencil, Trash2, Eye, Search, Download, Users } from 'lucide-react'
-import { MiniStat, EmptyBlock, DaysChip, Chip, ProgressBar, FileChip, usePaged, Pager, confirmAction, reportSave, useUserName, NoteBanner } from '../ui'
+import { MiniStat, EmptyBlock, DaysChip, Chip, ProgressBar, FileChip, usePaged, Pager, confirmAction, reportSave, useUserName, NoteBanner, SerialBadge, RegDateCell } from '../ui'
 import { StatusPill } from '@/components/contracts/StatusPill'
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
 import { BeneficiaryImport } from './BeneficiaryImport'
@@ -59,7 +59,12 @@ export function LotDetail({ lot }: { lot: Lot }) {
   const [importing, setImporting] = useState(false)
   const [editLot, setEditLot] = useState(false)
 
-  const list = useMemo(() => all.filter((b) => b.lotId === lot.id), [all, lot.id])
+  // Newest imported or created workflow records appear first; queue screens
+  // retain SLA ordering where action priority matters.
+  const list = useMemo(
+    () => all.filter((b) => b.lotId === lot.id).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')),
+    [all, lot.id]
+  )
   const summary = summarizeLot(lot, all, settings)
   const contract = contracts.find((c) => c.id === lot.contractId)
   const lotPos = pos.filter((p) => p.lotId === lot.id && p.status === 'Received')
@@ -76,7 +81,7 @@ export function LotDetail({ lot }: { lot: Lot }) {
 
   const filtered = rows.filter((r) => {
     const t = q.toLowerCase()
-    return (!t || [r.b.appNo, r.b.name, r.b.consumerNo, r.b.mobile, r.b.subDivision].some((x) => x?.toLowerCase().includes(t))) && (!stage || r.stage === stage)
+    return (!t || [r.b.referenceNo, r.b.appNo, r.b.name, r.b.consumerNo, r.b.mobile, r.b.subDivision].some((x) => x?.toLowerCase().includes(t))) && (!stage || r.stage === stage)
   })
   const paged = usePaged(filtered, 25)
 
@@ -95,8 +100,8 @@ export function LotDetail({ lot }: { lot: Lot }) {
 
   const exportCsv = () =>
     downloadCsv(`${lot.lotNo}-beneficiaries.csv`, [
-      ['Application No', 'Name', 'Mobile', 'Consumer No', 'kW', 'District', 'Division', 'Sub-division', 'AE', 'IP', 'Stage', 'Checklist %'],
-      ...rows.map((r) => [r.b.appNo, r.b.name, r.b.mobile, r.b.consumerNo, r.b.sanctionedKw, r.b.district, r.b.division, r.b.subDivision, r.b.aeName, r.b.ipId ? ips.get(r.b.ipId)?.name : '', r.stage, r.pct]),
+      ['Workflow Reference', 'Application No', 'Name', 'Mobile', 'Consumer No', 'kW', 'District', 'Division', 'Sub-division', 'AE', 'IP', 'Stage', 'Checklist %'],
+      ...rows.map((r) => [r.b.referenceNo || '', r.b.appNo, r.b.name, r.b.mobile, r.b.consumerNo, r.b.sanctionedKw, r.b.district, r.b.division, r.b.subDivision, r.b.aeName, r.b.ipId ? ips.get(r.b.ipId)?.name : '', r.stage, r.pct]),
     ])
 
   return (
@@ -183,7 +188,7 @@ export function LotDetail({ lot }: { lot: Lot }) {
         <div className="toolbar-row">
           <div className="search-box table-search grow">
             <Search className="w-4 h-4 text-slate-400" />
-            <input placeholder="Search application no., name, consumer no., mobile…" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input placeholder="Search workflow reference, application no., name…" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
           <div className="row">
             <select className="filter-select" value={stage} onChange={(e) => setStage(e.target.value as Stage)} aria-label="Stage">
@@ -219,7 +224,9 @@ export function LotDetail({ lot }: { lot: Lot }) {
               <table>
                 <thead>
                   <tr>
-                    <th>Application / Name</th>
+                    <th>Serial No.</th>
+                    <th>Register Date</th>
+                    <th>Reference / Application / Name</th>
                     <th>Consumer no.</th>
                     <th>kW</th>
                     <th>Sub-division / AE</th>
@@ -234,11 +241,13 @@ export function LotDetail({ lot }: { lot: Lot }) {
                     const wo = wos.find((w) => w.id === b.workOrderId)
                     return (
                       <tr key={b.id}>
+                        <td><SerialBadge value={contract?.serialNo || contract?.id || b.serialNo || b.referenceNo} fallback={b.id} /></td>
+                        <td><RegDateCell value={b.createdAt} /></td>
                         <td>
                           <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left' }} onClick={() => setView(b.id)}>
                             <strong>{b.name}</strong>
                             <small>
-                              {b.appNo} · {b.mobile}
+                              {b.referenceNo ? `${b.referenceNo} · ` : ''}{b.appNo} · {b.mobile}
                             </small>
                           </button>
                         </td>

@@ -2,11 +2,11 @@
 
 import React, { useMemo, useState } from 'react'
 import { Plus, Search, Eye, Pencil, CheckCircle2, XCircle, Lock, Trash2, ClipboardList, Download, AlertTriangle } from 'lucide-react'
-import { PageHeader, MiniStat, EmptyBlock, Chip, DaysChip, ProgressBar, Modal, usePaged, Pager, confirmAction, reportSave, useUserName, toast } from '../ui'
+import { PageHeader, MiniStat, EmptyBlock, Chip, DaysChip, ProgressBar, Modal, usePaged, Pager, confirmAction, reportSave, useUserName, toast, SerialBadge, RegDateCell, RegDateRangeFilter, matchesRegDate, sortLatestFirst } from '../ui'
 import { StatusPill } from '@/components/contracts/StatusPill'
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
 import { WorkOrderFormModal } from './WorkOrderFormModal'
-import { useWorkOrders, useBeneficiaries, useLotMap, useIpMap, updateBeneficiaries } from '@/lib/ula/data'
+import { useWorkOrders, useBeneficiaries, useLotMap, useIpMap, useContractSerial, updateBeneficiaries } from '@/lib/ula/data'
 import { patch, remove, logActivity } from '@/lib/ula/storage'
 import { useSettings, stageOf, STAGE_TONE, fmtDate, fmtDateTime, daysBetween, today, hoursSince, nowIso, downloadCsv } from '@/lib/ula/workflow'
 import type { WorkOrder, Beneficiary } from '@/lib/ula/types'
@@ -18,12 +18,15 @@ export function WorkOrdersView() {
   const bens = useBeneficiaries()
   const lots = useLotMap()
   const ips = useIpMap()
+  const cSerial = useContractSerial()
   const settings = useSettings()
   const user = useUserName()
   const [q, setQ] = useState('')
   const [status, setStatus] = useState<(typeof STATUS)[number]>('All')
   const [lotId, setLotId] = useState('')
   const [ipId, setIpId] = useState('')
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
   const [editing, setEditing] = useState<WorkOrder | 'new' | null>(null)
   const [detail, setDetail] = useState<string | null>(null)
   const [viewBen, setViewBen] = useState<string | null>(null)
@@ -45,16 +48,19 @@ export function WorkOrdersView() {
     [wos, benMap, settings]
   )
 
-  const filtered = rows.filter((r) => {
-    const t = q.toLowerCase()
-    const lot = lots.get(r.w.lotId)
-    return (
-      (!t || [r.w.woNo, r.w.cluster, lot?.lotNo, ips.get(r.w.ipId)?.name].some((x) => x?.toLowerCase().includes(t))) &&
-      (status === 'All' || r.w.status === status) &&
-      (!lotId || r.w.lotId === lotId) &&
-      (!ipId || r.w.ipId === ipId)
-    )
-  })
+  const filtered = rows
+    .filter((r) => {
+      const t = q.toLowerCase()
+      const lot = lots.get(r.w.lotId)
+      return (
+        (!t || [cSerial.forLot(r.w.lotId), r.w.serialNo, r.w.id, r.w.woNo, r.w.cluster, lot?.lotNo, ips.get(r.w.ipId)?.name].some((x) => x?.toLowerCase().includes(t))) &&
+        (status === 'All' || r.w.status === status) &&
+        (!lotId || r.w.lotId === lotId) &&
+        (!ipId || r.w.ipId === ipId) &&
+        matchesRegDate(r.w.createdAt || r.w.issuedAt, fromDate, toDate)
+      )
+    })
+    .sort((a, b) => (b.w.createdAt || b.w.issuedAt || '').localeCompare(a.w.createdAt || a.w.issuedAt || ''))
   const paged = usePaged(filtered, 20)
   const lotOptions = Array.from(new Set(wos.map((w) => w.lotId))).map((id) => lots.get(id)).filter(Boolean)
   const ipOptions = Array.from(new Set(wos.map((w) => w.ipId))).map((id) => ips.get(id)).filter(Boolean)
@@ -149,6 +155,7 @@ export function WorkOrdersView() {
                 <option key={s}>{s}</option>
               ))}
             </select>
+            <RegDateRangeFilter fromDate={fromDate} toDate={toDate} onFrom={setFromDate} onTo={setToDate} onClear={() => { setFromDate(''); setToDate('') }} />
           </div>
         </div>
         {wos.length === 0 ? (
@@ -168,6 +175,8 @@ export function WorkOrdersView() {
               <table>
                 <thead>
                   <tr>
+                    <th>Serial No.</th>
+                    <th>Register Date</th>
                     <th>Work order</th>
                     <th>Lot</th>
                     <th>IP</th>
@@ -182,6 +191,8 @@ export function WorkOrdersView() {
                 <tbody>
                   {paged.slice.map(({ w, sites, done, commissioned, kw, lateAccept }) => (
                     <tr key={w.id}>
+                      <td><SerialBadge value={cSerial.forLot(w.lotId) || w.serialNo} fallback={w.id} /></td>
+                      <td><RegDateCell value={w.createdAt || w.issuedAt} /></td>
                       <td>
                         <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left' }} onClick={() => setDetail(w.id)}>
                           <strong>{w.woNo}</strong>

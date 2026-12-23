@@ -20,9 +20,7 @@ import {
   useUserName,
 } from '../ui'
 import { useIps, useWarehouses, useItems, useBomTemplates, useBeneficiaries, useWorkOrders, useDispatches, useStockMoves } from '@/lib/ula/data'
-import { upsert, upsertAsync, upsertMany, remove, removeAsync, newId, logActivity, clearAllUlaData, exportAllUlaData, storageUsageKb, writeKey, syncWithSupabase, pushAllLocalDataToSupabase } from '@/lib/ula/storage'
-import { clearAllFiles } from '@/lib/ula/files'
-import { saveContract, upsertManyRecords } from '@/lib/supabase/repository'
+import { upsert, upsertAsync, upsertMany, upsertManyAsync, remove, removeAsync, newId, logActivity, syncWithSupabase, useDbStatus } from '@/lib/ula/storage'
 import { useSettings, saveSettings, saveSettingsAsync, DEFAULT_SETTINGS, fmtInr, nowIso } from '@/lib/ula/workflow'
 import type { Settings, SlaConfig, InstallationPartner, Warehouse, ItemMaster, BomTemplate } from '@/lib/ula/types'
 
@@ -95,7 +93,7 @@ function GeneralTab() {
         toast('Settings saved successfully to database!', 'success')
         logActivity(user, 'Settings', 'settings', 'General settings updated')
       } else {
-        toast('Settings saved locally, but database sync returned an error.', 'error')
+        toast('Failed to save settings to database.', 'error')
       }
     } catch (e: any) {
       toast(`Save error: ${e?.message || 'Unknown error'}`, 'error')
@@ -211,7 +209,7 @@ function AreasTab() {
         toast('Area masters saved to database!', 'success')
         logActivity(user, 'Settings', 'areas', 'Area masters updated')
       } else {
-        toast('Saved locally, but failed to persist to database.', 'error')
+        toast('Failed to save to database.', 'error')
       }
     } catch (e: any) {
       toast(`Save error: ${e?.message || 'Unknown error'}`, 'error')
@@ -257,7 +255,7 @@ function IpTab() {
         logActivity(user, 'IP', saved.id, ip.id ? 'IP updated' : 'IP onboarded')
         setEdit(null)
       } else {
-        toast(`${saved.name} saved locally, but database sync failed.`, 'error')
+        toast(`Failed to save ${saved.name} to database.`, 'error')
         setEdit(null)
       }
     } catch (e: any) {
@@ -407,7 +405,7 @@ function WarehouseTab() {
         logActivity(user, 'Warehouse', saved.id, w.id ? 'Warehouse updated' : 'Warehouse created')
         setEdit(null)
       } else {
-        toast(`${saved.name} saved locally, but database sync failed.`, 'error')
+        toast(`Failed to save ${saved.name} to database.`, 'error')
         setEdit(null)
       }
     } catch (e: any) {
@@ -554,13 +552,12 @@ function ItemsTab() {
     setSaving(true)
     try {
       const newItems = add.map((i) => ({ ...i, id: i.code }))
-      upsertMany('items', newItems)
-      const ok = await upsertManyRecords('items', newItems)
+      const ok = await upsertManyAsync('items', newItems)
       if (ok) {
         toast(`${add.length} standard items added and saved to database!`, 'success')
         logActivity(user, 'Settings', 'items', `Loaded ${add.length} standard items`)
       } else {
-        toast(`${add.length} standard items added locally, but database save failed.`, 'error')
+        toast('Failed to save standard items to database.', 'error')
       }
     } catch (e: any) {
       toast(`Error loading standard items: ${e?.message || 'Unknown error'}`, 'error')
@@ -582,7 +579,7 @@ function ItemsTab() {
         toast(`${code} saved to database!`, 'success')
         setEditItem(null)
       } else {
-        toast(`${code} saved locally, but database save failed.`, 'error')
+        toast(`Failed to save ${code} to database.`, 'error')
         setEditItem(null)
       }
     } catch (e: any) {
@@ -624,7 +621,7 @@ function ItemsTab() {
         logActivity(user, 'Settings', saved.id, `BOM template ${b.kw} kW saved`)
         setEditBom(null)
       } else {
-        toast(`BOM template saved locally, but database save failed.`, 'error')
+        toast('Failed to save BOM template to database.', 'error')
         setEditBom(null)
       }
     } catch (e: any) {
@@ -830,129 +827,134 @@ function ItemsTab() {
 
 function DataTab() {
   const user = useUserName()
-  const [kb, setKb] = useState(0)
-  const [syncing, setSyncing] = useState(false)
+  const dbStatus = useDbStatus()
   const [pulling, setPulling] = useState(false)
-  useEffect(() => setKb(storageUsageKb()), [])
-
-  const pushToSupabase = async () => {
-    setSyncing(true)
-    try {
-      const res = await pushAllLocalDataToSupabase()
-      if (res.success) {
-        toast(`Supabase sync complete! ${res.details}`, 'success')
-      } else {
-        toast(`Sync completed with some warnings: ${res.details}`, 'error')
-      }
-    } catch (e: any) {
-      toast(`Sync failed: ${e?.message || 'Unknown error'}`, 'error')
-    } finally {
-      setSyncing(false)
-    }
-  }
+  const [exporting, setExporting] = useState(false)
+  const [restoring, setRestoring] = useState(false)
 
   const pullFromSupabase = async () => {
     setPulling(true)
     try {
-      await syncWithSupabase(true)
-      toast('Latest data pulled from Supabase database successfully!', 'success')
-      setKb(storageUsageKb())
+      const ok = await syncWithSupabase(true)
+      if (ok) {
+        toast('Latest data refreshed from database successfully!', 'success')
+      } else {
+        toast('Could not refresh data from database.', 'error')
+      }
     } catch (e: any) {
-      toast(`Pull failed: ${e?.message || 'Unknown error'}`, 'error')
+      toast(`Refresh failed: ${e?.message || 'Unknown error'}`, 'error')
     } finally {
       setPulling(false)
     }
   }
 
-  const exportBackup = () => {
-    const data = { exportedAt: nowIso(), exportedBy: user, ula: exportAllUlaData(), contracts: JSON.parse(localStorage.getItem('surya-setu-contracts') || '[]') }
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `suryasetu-ula-backup-${new Date().toISOString().slice(0, 10)}.json`
-    a.click()
-    setTimeout(() => URL.revokeObjectURL(url), 5000)
+  const exportBackup = async () => {
+    setExporting(true)
+    try {
+      const res = await fetch('/api/backup', { credentials: 'include', cache: 'no-store' })
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data) {
+        toast(data?.error || 'Failed to export database backup.', 'error')
+        return
+      }
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `suryasetu-ula-backup-${new Date().toISOString().slice(0, 10)}.json`
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(url), 5000)
+      toast('Database backup exported successfully.', 'success')
+    } catch (e: any) {
+      toast(`Export failed: ${e?.message || 'Unknown error'}`, 'error')
+    } finally {
+      setExporting(false)
+    }
   }
 
   const importBackup = async (f?: File) => {
     if (!f) return
+    setRestoring(true)
     try {
       const data = JSON.parse(await f.text())
-      if (!data || typeof data.ula !== 'object') throw new Error('Not a SuryaSetu backup file')
-      if (!confirmAction('Restoring replaces all current ULA records in this browser with the backup. Continue?')) return
-      clearAllUlaData()
-      Object.entries(data.ula as Record<string, unknown>).forEach(([k, v]) => {
-        if (k.startsWith('surya-setu-ula-')) writeKey(k.replace('surya-setu-ula-', ''), v)
+      if (!data || typeof data !== 'object' || (!data.collections && !data.settings)) {
+        throw new Error('Not a valid SuryaSetu server backup file')
+      }
+      if (!confirmAction('Restoring will upsert records from this backup file into the live database. Continue?')) {
+        return
+      }
+      const res = await fetch('/api/backup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(data),
       })
-      if (Array.isArray(data.contracts)) localStorage.setItem('surya-setu-contracts', JSON.stringify(data.contracts))
-      toast('Backup restored. Uploaded files are not part of the backup.', 'success')
-      setKb(storageUsageKb())
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast(json.error || 'Backup restore failed.', 'error')
+        return
+      }
+      await syncWithSupabase(true)
+      logActivity(user, 'Settings', 'data', `Database backup restored (${json.restored || 0} records)`)
+      toast(`Backup restored to database (${json.restored || 0} records).`, json.success ? 'success' : 'info')
     } catch (e) {
       toast(`Restore failed: ${(e as Error).message}`, 'error')
+    } finally {
+      setRestoring(false)
     }
-  }
-
-  const reset = async () => {
-    if (!confirmAction('Delete ALL ULA execution data (lots, beneficiaries, work orders, purchase, dispatch, billing, CMC) and uploaded files from this browser? Contracts and user accounts are kept.')) return
-    if (!confirmAction('This cannot be undone. Are you absolutely sure?')) return
-    clearAllUlaData()
-    await clearAllFiles()
-    logActivity(user, 'Settings', 'data', 'All ULA data reset')
-    toast('All ULA data removed', 'success')
-    setKb(storageUsageKb())
   }
 
   return (
     <div className="stack">
       <NoteBanner>
-        Software is connected to Supabase PostgreSQL Database and Cloud Storage (bucket: ula-files). Mutations automatically sync with the cloud database.
+        This application is fully database-driven. Every record is read from and written directly to the Supabase PostgreSQL database through authenticated backend APIs with zero browser localStorage persistence.
       </NoteBanner>
-      <FormSection title="Supabase Database & Cloud Storage" icon={Database}>
+      <FormSection title="Live Database Status & Synchronization" icon={Database}>
         <p style={{ fontSize: 12 }}>
-          Your system is configured to save all settings (rate card, SLAs, areas), installation partners, warehouses, items & BOM, lots, beneficiaries, work orders, purchase orders, dispatches, dockets, payments, CMC visits, and uploaded files to Supabase.
+          Status:{' '}
+          <Chip tone={dbStatus.connected && !dbStatus.error ? 'good' : 'bad'}>
+            {dbStatus.connected && !dbStatus.error ? 'Connected' : 'Issue Detected'}
+          </Chip>{' '}
+          {dbStatus.lastSyncedAt && (
+            <span className="muted" style={{ marginLeft: 8 }}>
+              Last synced: {new Date(dbStatus.lastSyncedAt).toLocaleString('en-IN')}
+            </span>
+          )}
+        </p>
+        <p className="muted" style={{ fontSize: 11, marginTop: 6 }}>
+          Data automatically refreshes in the background across tabs and authorized users. Use the button below to force an immediate refresh.
         </p>
         <div className="row" style={{ marginTop: 10 }}>
           <button
             type="button"
             className="primary-btn"
-            disabled={syncing || pulling}
-            onClick={pushToSupabase}
-          >
-            {syncing ? <Loader2 className="w-4 h-4 animate-spin" /> : <CloudUpload className="w-4 h-4" />}
-            {syncing ? 'Pushing to Supabase...' : 'Push All Local Data to Supabase'}
-          </button>
-          <button
-            type="button"
-            className="outline-btn"
-            disabled={syncing || pulling}
+            disabled={pulling}
             onClick={pullFromSupabase}
           >
             {pulling ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
-            {pulling ? 'Pulling from Supabase...' : 'Pull Latest from Supabase'}
+            {pulling ? 'Refreshing...' : 'Refresh Live Data from Database'}
           </button>
         </div>
       </FormSection>
-      <FormSection title="Local Storage Cache" icon={Database}>
-        <p style={{ fontSize: 12 }}>
-          Local records currently use about <strong>{kb} KB</strong> of browser storage for instant offline previews. Photos and documents are uploaded to Supabase Storage.
-        </p>
-      </FormSection>
-      <FormSection title="Backup and restore">
+      <FormSection title="Database Backup and Restore (Admin Only)">
         <div className="row">
-          <button type="button" className="outline-btn" onClick={exportBackup}>
-            <Download className="w-4 h-4" /> Export backup (JSON)
+          <button type="button" className="outline-btn" disabled={exporting} onClick={exportBackup}>
+            <Download className="w-4 h-4" /> {exporting ? 'Exporting...' : 'Export Database Backup (JSON)'}
           </button>
           <label className="outline-btn" style={{ position: 'relative' }}>
-            <Upload className="w-4 h-4" /> Restore from backup
-            <input type="file" accept=".json,application/json" style={{ position: 'absolute', inset: 0, opacity: 0 }} onChange={(e) => importBackup(e.target.files?.[0])} />
+            <Upload className="w-4 h-4" /> {restoring ? 'Restoring...' : 'Restore Backup to Database'}
+            <input
+              type="file"
+              accept=".json,application/json"
+              disabled={restoring}
+              style={{ position: 'absolute', inset: 0, opacity: 0 }}
+              onChange={(e) => {
+                void importBackup(e.target.files?.[0])
+                e.target.value = ''
+              }}
+            />
           </label>
         </div>
-      </FormSection>
-      <FormSection title="Danger zone">
-        <button type="button" className="danger-btn" onClick={reset}>
-          <Trash2 className="w-4 h-4" /> Reset all local ULA data
-        </button>
       </FormSection>
     </div>
   )

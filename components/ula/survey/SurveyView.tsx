@@ -20,11 +20,13 @@ import {
   reportSave,
   toast,
   useUserName,
+  SerialBadge,
+  RegDateCell,
 } from '../ui'
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
 import { SurveyFormModal } from './SurveyFormModal'
 import { QueueFilters, applyQueueFilter, EMPTY_FILTER } from './QueueFilters'
-import { useBeneficiaries, useLots, useIps, useIpMap, useLotMap, useWorkOrders, updateBeneficiary } from '@/lib/ula/data'
+import { useBeneficiaries, useLots, useIps, useIpMap, useLotMap, useWorkOrders, useContractSerial, updateBeneficiary } from '@/lib/ula/data'
 import { patch, logActivity } from '@/lib/ula/storage'
 import { stageOf, useSettings, addDays, daysBetween, today, fmtDate, fmtDateTime, siteDueDate, downloadCsv, summarizeLot } from '@/lib/ula/workflow'
 import type { Beneficiary, Lot } from '@/lib/ula/types'
@@ -36,6 +38,7 @@ export function SurveyView() {
   const all = useBeneficiaries()
   const lots = useLots()
   const lotMap = useLotMap()
+  const cSerial = useContractSerial()
   const ips = useIps()
   const ipMap = useIpMap()
   const wos = useWorkOrders()
@@ -119,6 +122,8 @@ export function SurveyView() {
                 <table>
                   <thead>
                     <tr>
+                      <th>Serial No.</th>
+                      <th>Register Date</th>
                       <th>Application / Name</th>
                       <th>Lot</th>
                       <th>kW</th>
@@ -134,6 +139,8 @@ export function SurveyView() {
                       const ok = assigned(b)
                       return (
                         <tr key={b.id}>
+                          <td><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
+                          <td><RegDateCell value={b.createdAt} /></td>
                           <td>
                             <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left' }} onClick={() => setView(b.id)}>
                               <strong>{b.name}</strong>

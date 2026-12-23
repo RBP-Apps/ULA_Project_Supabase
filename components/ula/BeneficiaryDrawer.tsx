@@ -2,9 +2,10 @@
 
 import React, { useMemo } from 'react'
 import Link from 'next/link'
-import { CheckCircle2, Circle, ArrowRight, Ban } from 'lucide-react'
+import { CheckCircle2, Circle, ArrowRight, Ban, Copy } from 'lucide-react'
 import { Modal, FileChip, Chip, ProgressBar, NoteBanner } from './ui'
 import { StatusPill } from '@/components/contracts/StatusPill'
+import { RecordWorkflowPanel } from './RecordWorkflowPanel'
 import { useBeneficiaries, useLotMap, useIpMap, usePurchaseOrders, useDispatches } from '@/lib/ula/data'
 import { useCollection } from '@/lib/ula/storage'
 import type { ActivityLog, FileRef } from '@/lib/ula/types'
@@ -71,10 +72,14 @@ export function BeneficiaryDrawer({ id, onClose }: { id: string; onClose: () => 
     ['Warranty certificate', b.commissioning.warrantyCertificate],
   ]
 
+  const copyReference = async () => {
+    if (b.referenceNo) await navigator.clipboard.writeText(b.referenceNo)
+  }
+
   return (
     <Modal
       drawer
-      eyebrow={`Application ${b.appNo}`}
+      eyebrow={b.referenceNo ? `Workflow reference ${b.referenceNo}` : `Application ${b.appNo}`}
       title={b.name}
       subtitle={`${lot?.lotNo || 'Unknown lot'} · ${b.sanctionedKw} kW · ${b.district || '—'}`}
       onClose={onClose}
@@ -93,6 +98,20 @@ export function BeneficiaryDrawer({ id, onClose }: { id: string; onClose: () => 
         </div>
         {due && stage !== 'Commissioned' && stage !== 'Dropped' && <Chip tone={daysBetween(today(), due) < 0 ? 'bad' : 'info'}>Due {fmtDate(due)}</Chip>}
       </div>
+
+      <div className="record-reference" aria-label="Workflow reference number">
+        <span>Permanent workflow reference</span>
+        {b.referenceNo ? (
+          <button type="button" onClick={() => void copyReference()} title="Copy workflow reference">
+            <strong>{b.referenceNo}</strong>
+            <Copy className="w-3.5 h-3.5" />
+          </button>
+        ) : (
+          <small>Will appear after the reference-number database migration is applied.</small>
+        )}
+      </div>
+
+      <RecordWorkflowPanel beneficiary={b} />
 
       <NoteBanner>
         <Ban className="w-3.5 h-3.5 inline mr-1" />
