@@ -314,27 +314,126 @@ export function buildWorkItems(x: WorkItemInputs, asOf = today()): WorkItem[] {
       out.push({ id: `sim-${m.id}`, role: 'O&M team', module: 'Monitoring', title: 'SIM recharge due', detail: `Expires ${m.simExpiry}`, href: '/system-info', arrivedAt: addDays(m.simExpiry, -15), dueDate: m.simExpiry, severity: 'low', alertOnly: true })
   }
 
-  // ---- contract: BG / insurance expiry 60 and 30 days ahead ----
+  // ---- contract: BG / Insurance expiry (60 & 30 days ahead) + LOA/PBG/Inspection deadlines ----
+  const requiredCoverages = ['Transit', 'Storage', 'Erection', 'Third Party'] as const
   for (const c of x.contracts) {
-    const check = (label: string, date: string) => {
+    const refLabel = c.packageCode || c.contractName
+    const checkExpiry = (idSuffix: string, label: string, date: string) => {
       if (!date) return
       const left = daysBetween(asOf, date)
       if (left > 60) return
       out.push({
-        id: `exp-${label}-${c.id}`,
+        id: `exp-${idSuffix}-${c.id}`,
         role: 'Project Head',
         module: 'Contract',
-        title: `${label} ${left < 0 ? 'expired' : `expires in ${left} days`}: ${c.packageCode || c.contractName}`,
-        detail: `Expiry ${date}${left <= 30 ? ' · renew now' : ' · 60-day notice'}`,
+        title: `${label} ${left < 0 ? 'expired' : `expires in ${left} days`}: ${refLabel}`,
+        detail: `Expiry ${date}${left <= 30 ? ' · renew now (30-day critical)' : ' · 60-day notice'}`,
         href: `/contract-compliance/${c.id}`,
         arrivedAt: addDays(date, -60),
-        dueDate: addDays(date, -30),
+        dueDate: left < 0 ? date : addDays(date, -30),
         severity: left <= 30 ? 'high' : 'medium',
         alertOnly: true,
       })
     }
-    check('PBG', c.pbgExpiryDate)
-    check('Insurance policy', c.insuranceExpiryDate)
+
+    // All Bank Guarantees (multi-BG register with legacy PBG fallback)
+    const bgs = Array.isArray(c.bankGuarantees) && c.bankGuarantees.length > 0
+      ? c.bankGuarantees
+      : c.pbgExpiryDate
+      ? [{ id: 'legacy-pbg', bgType: 'PBG', bgNumber: c.pbgNumber || 'PBG', expiryDate: c.pbgExpiryDate, status: c.pbgStatus }]
+      : []
+    for (const bg of bgs) {
+      if (bg.expiryDate) {
+        checkExpiry(`bg-${bg.id}`, `${bg.bgType} ${bg.bgNumber || ''}`.trim(), bg.expiryDate)
+      }
+    }
+
+    // All Insurance Policies (multi-policy register with legacy fallback)
+    const policies = Array.isArray(c.insurancePolicies) && c.insurancePolicies.length > 0
+      ? c.insurancePolicies
+      : c.insuranceExpiryDate || c.insurancePolicyNumber
+      ? [{
+          id: 'legacy-ins',
+          policyNumber: c.insurancePolicyNumber || 'Policy',
+          coverages: [...requiredCoverages],
+          expiryDate: c.insuranceExpiryDate,
+          status: c.insuranceStatus,
+        }]
+      : []
+    const covered = new Set<string>()
+    for (const pol of policies) {
+      if (pol.expiryDate) {
+        checkExpiry(`ins-${pol.id}`, `Insurance ${pol.policyNumber || ''}`.trim(), pol.expiryDate)
+      }
+      if (pol.status === 'Active' && (!pol.expiryDate || pol.expiryDate >= asOf)) {
+        for (const cov of pol.coverages || []) covered.add(cov)
+      }
+    }
+    const missingCov = requiredCoverages.filter((cov) => !covered.has(cov))
+    if (missingCov.length > 0) {
+      out.push({
+        id: `ins-missing-${c.id}`,
+        role: 'Project Head',
+        module: 'Contract',
+        title: `Insurance coverage incomplete: ${refLabel}`,
+        detail: `Missing active cover: ${missingCov.join(', ')}`,
+        href: `/contract-compliance/${c.id}`,
+        arrivedAt: c.loaDate || asOf,
+        dueDate: c.loaDate ? addDays(c.loaDate, 15) : asOf,
+        severity: 'high',
+        alertOnly: true,
+      })
+    }
+
+    // Mandatory PDF deadlines: LOA acceptance (3d), PBG submission (10d), Inspection call (21d)
+    if (c.loaDate) {
+      if (c.loaAcceptanceStatus !== 'Accepted') {
+        const due = addDays(c.loaDate, 3)
+        out.push({
+          id: `ctr-loa-${c.id}`,
+          role: 'Project Head',
+          module: 'Contract',
+          title: `LOA acceptance due (3 days): ${refLabel}`,
+          detail: `LOA date ${c.loaDate} · status ${c.loaAcceptanceStatus || 'Pending'}`,
+          href: `/contract-compliance/${c.id}`,
+          arrivedAt: c.loaDate,
+          dueDate: due,
+          severity: daysBetween(asOf, due) < 0 ? 'high' : 'medium',
+        })
+      }
+      const pbgDone = bgs.some((bg) => bg.bgType === 'PBG' && ['Submitted', 'Approved', 'Active'].includes(String(bg.status || ''))) ||
+        ['Submitted', 'Approved', 'Active'].includes(String(c.pbgStatus || ''))
+      if (!pbgDone) {
+        const due = addDays(c.loaDate, 10)
+        out.push({
+          id: `ctr-pbg-${c.id}`,
+          role: 'Project Head',
+          module: 'Contract',
+          title: `PBG submission due (10 days): ${refLabel}`,
+          detail: `10% of contract value · 5 yr validity + 1 yr claim period`,
+          href: `/contract-compliance/${c.id}`,
+          arrivedAt: c.loaDate,
+          dueDate: due,
+          severity: daysBetween(asOf, due) < 0 ? 'high' : 'medium',
+        })
+      }
+      const inspDone = ['Submitted', 'Scheduled', 'Completed'].includes(String(c.inspectionStatus || '')) &&
+        Boolean(c.inspectionSubmittedDate || c.inspectionDate || c.inspectionStatus === 'Completed')
+      if (!inspDone) {
+        const due = c.inspectionDueDate || addDays(c.loaDate, 21)
+        out.push({
+          id: `ctr-insp-${c.id}`,
+          role: 'Project Head',
+          module: 'Contract',
+          title: `Inspection call due (21 days): ${refLabel}`,
+          detail: `15-day advance notice required before dispatch`,
+          href: `/contract-compliance/${c.id}`,
+          arrivedAt: c.loaDate,
+          dueDate: due,
+          severity: daysBetween(asOf, due) < 0 ? 'high' : 'medium',
+        })
+      }
+    }
   }
 
   return out

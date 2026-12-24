@@ -240,6 +240,17 @@ export function Tabs<T extends string>({
     [pathname, tabs, allowedPages, user?.isAdmin]
   )
 
+  // Automatically switch to ?tab=... deep-link tab when permitted (e.g. from red ProcessActionButton)
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const qTab = new URLSearchParams(window.location.search).get('tab')
+    if (qTab && visibleTabs.includes(qTab as T) && value !== qTab) {
+      onChange(qTab as T)
+    }
+    // Run only when pathname or visibleTabs changes so manual user tab clicks always win
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname, visibleTabs.join('|')])
+
   // Automatically switch to the first authorized tab if current tab is restricted
   useEffect(() => {
     if (visibleTabs.length > 0 && !visibleTabs.includes(value)) {

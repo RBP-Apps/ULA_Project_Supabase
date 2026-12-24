@@ -2,31 +2,71 @@
 
 import React, { useMemo, useState } from 'react'
 import Link from 'next/link'
-import { ArrowLeft, Upload, Plus, Lock, Pencil, Trash2, Eye, Search, Download, Users } from 'lucide-react'
-import { MiniStat, EmptyBlock, DaysChip, Chip, ProgressBar, FileChip, usePaged, Pager, confirmAction, reportSave, useUserName, NoteBanner, SerialBadge, RegDateCell } from '../ui'
+import {
+  ArrowLeft,
+  Upload,
+  Plus,
+  Lock,
+  Pencil,
+  Trash2,
+  Eye,
+  Search,
+  Download,
+  Users,
+  AlertTriangle,
+  CheckCircle2,
+  XCircle,
+  ShieldAlert,
+} from 'lucide-react'
+import {
+  MiniStat,
+  EmptyBlock,
+  DaysChip,
+  Chip,
+  ProgressBar,
+  FileChip,
+  usePaged,
+  Pager,
+  confirmAction,
+  toast,
+  useUserName,
+  NoteBanner,
+  SerialBadge,
+  RegDateCell,
+} from '../ui'
 import { StatusPill } from '@/components/contracts/StatusPill'
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
 import { BeneficiaryImport } from './BeneficiaryImport'
 import { BeneficiaryFormModal } from './BeneficiaryFormModal'
 import { LotFormModal } from './LotFormModal'
-import { useBeneficiaries, useContracts, useIpMap, usePurchaseOrders, useDispatches, useWorkOrders } from '@/lib/ula/data'
-import { patch, remove, logActivity } from '@/lib/ula/storage'
+import {
+  useBeneficiaries,
+  useContracts,
+  useIpMap,
+  usePurchaseOrders,
+  useDispatches,
+  useWorkOrders,
+} from '@/lib/ula/data'
+import { patchAsync, removeAsync, upsertAsync, newId, logActivity } from '@/lib/ula/storage'
+import { useAuth } from '@/lib/auth-context'
 import {
   summarizeLot,
+  lotDistrictShareTotals,
   useSettings,
   stageOf,
   STAGES,
-  STAGE_TONE,
   completeness,
   completenessPct,
   fmtDate,
+  fmtDateTime,
   fmtInr,
   fmtInrShort,
   nowIso,
   downloadCsv,
+  blankBeneficiary,
   type Stage,
 } from '@/lib/ula/workflow'
-import type { Beneficiary, Lot } from '@/lib/ula/types'
+import type { Beneficiary, Lot, LotCorrectionRequest } from '@/lib/ula/types'
 
 const STAGE_COLORS: Partial<Record<Stage, string>> = {
   Survey: '#d6a03a',
@@ -44,6 +84,7 @@ const STAGE_COLORS: Partial<Record<Stage, string>> = {
 }
 
 export function LotDetail({ lot }: { lot: Lot }) {
+  const { user: authUser } = useAuth()
   const all = useBeneficiaries()
   const contracts = useContracts()
   const ips = useIpMap()
@@ -55,24 +96,38 @@ export function LotDetail({ lot }: { lot: Lot }) {
   const [q, setQ] = useState('')
   const [stage, setStage] = useState<Stage | ''>('')
   const [view, setView] = useState<string | null>(null)
-  const [editBen, setEditBen] = useState<Beneficiary | null | 'new'>(null)
+  const [editBen, setEditBen] = useState<{ ben?: Beneficiary; correction?: boolean } | null>(null)
   const [importing, setImporting] = useState(false)
   const [editLot, setEditLot] = useState(false)
 
-  // Newest imported or created workflow records appear first; queue screens
-  // retain SLA ordering where action priority matters.
+  const canApproveCorrections = Boolean(
+    authUser?.isAdmin ||
+      authUser?.ulaRole === 'Director / Management' ||
+      authUser?.ulaRole === 'Project Head'
+  )
+
   const list = useMemo(
-    () => all.filter((b) => b.lotId === lot.id).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')),
+    () =>
+      all
+        .filter((b) => b.lotId === lot.id)
+        .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')),
     [all, lot.id]
   )
-  const summary = summarizeLot(lot, all, settings)
   const contract = contracts.find((c) => c.id === lot.contractId)
+  const summary = summarizeLot(lot, all, settings, undefined, contract)
+  const dsTotals = useMemo(() => lotDistrictShareTotals(lot.id, all), [lot.id, all])
   const lotPos = pos.filter((p) => p.lotId === lot.id && p.status === 'Received')
+  const correctionRequests = lot.correctionRequests || []
+  const pendingCorrections = correctionRequests.filter((r) => r.status === 'Pending')
 
   const rows = useMemo(
     () =>
       list.map((b) => {
-        const items = completeness(b, { lotPos, dispatch: dispatches.find((d) => d.id === b.dispatchId) }, settings)
+        const items = completeness(
+          b,
+          { lotPos, dispatch: dispatches.find((d) => d.id === b.dispatchId) },
+          settings
+        )
         return { b, stage: stageOf(b), pct: completenessPct(items) }
       }),
     [list, lotPos, dispatches, settings]
@@ -81,28 +136,161 @@ export function LotDetail({ lot }: { lot: Lot }) {
 
   const filtered = rows.filter((r) => {
     const t = q.toLowerCase()
-    return (!t || [r.b.referenceNo, r.b.appNo, r.b.name, r.b.consumerNo, r.b.mobile, r.b.subDivision].some((x) => x?.toLowerCase().includes(t))) && (!stage || r.stage === stage)
+    return (
+      (!t ||
+        [
+          contract?.serialNo,
+          lot.serialNo,
+          r.b.referenceNo,
+          r.b.appNo,
+          r.b.name,
+          r.b.consumerNo,
+          r.b.mobile,
+          r.b.subDivision,
+        ].some((x) => x?.toLowerCase().includes(t))) &&
+      (!stage || r.stage === stage)
+    )
   })
   const paged = usePaged(filtered, 25)
 
-  const lockList = () => {
+  const lockList = async () => {
     if (!list.length) return
-    if (!confirmAction(`Lock the beneficiary list of ${lot.lotNo}? ${list.length} beneficiaries will be frozen — no additions, deletions or identity changes (Sec-1 cl. 2.4).`)) return
-    if (reportSave(patch<Lot>('lots', lot.id, (l) => ({ ...l, listLocked: true, lockedAt: nowIso() })), `Beneficiary list of ${lot.lotNo} locked`))
+    if (
+      !confirmAction(
+        `Lock the beneficiary list of ${lot.lotNo}? ${list.length} beneficiaries will be frozen — additions, imports, deletions, and identity edits will require authorized approval (Sec-1 cl. 2.4).`
+      )
+    )
+      return
+    const ok = await patchAsync<Lot>('lots', lot.id, (l) => ({
+      ...l,
+      listLocked: true,
+      lockedAt: nowIso(),
+    }))
+    if (ok) {
+      toast(`Beneficiary list of ${lot.lotNo} locked`, 'success')
       logActivity(user, 'Lot', lot.id, `Beneficiary list locked (${list.length} records)`)
+    }
   }
 
-  const deleteBen = (b: Beneficiary) => {
-    if (lot.listLocked) return
+  const deleteBen = async (b: Beneficiary) => {
+    if (lot.listLocked) {
+      toast('Locked beneficiary list cannot be deleted directly (Sec-1 cl. 2.4).', 'error')
+      return
+    }
     if (!confirmAction(`Remove ${b.name} (${b.appNo}) from ${lot.lotNo}?`)) return
-    if (reportSave(remove('beneficiaries', b.id), `${b.name} removed`)) logActivity(user, 'Lot', lot.id, `Removed beneficiary ${b.appNo}`)
+    const ok = await removeAsync('beneficiaries', b.id)
+    if (ok) {
+      toast(`${b.name} removed`, 'success')
+      logActivity(user, 'Lot', lot.id, `Removed beneficiary ${b.appNo}`)
+    }
+  }
+
+  const reviewCorrection = async (reqItem: LotCorrectionRequest, decision: 'Approved' | 'Rejected') => {
+    if (!canApproveCorrections) return
+    if (
+      !confirmAction(
+        `${decision === 'Approved' ? 'Approve' : 'Reject'} correction request for ${reqItem.beneficiaryLabel}?`
+      )
+    )
+      return
+
+    if (decision === 'Approved') {
+      if (reqItem.type === 'add') {
+        const fc = reqItem.fieldChanges
+        const newBen = blankBeneficiary({
+          id: newId('BEN'),
+          lotId: lot.id,
+          appNo: fc.appNo?.newValue || '',
+          name: fc.name?.newValue || '',
+          mobile: fc.mobile?.newValue || '',
+          consumerNo: fc.consumerNo?.newValue || '',
+          sanctionedKw: Number(fc.sanctionedKw?.newValue || 0),
+          address: fc.address?.newValue || '',
+          district: fc.district?.newValue || lot.district,
+          division: fc.division?.newValue || lot.division,
+          subDivision: fc.subDivision?.newValue || '',
+          aeName: fc.aeName?.newValue || '',
+        })
+        const okAdd = await upsertAsync('beneficiaries', newBen)
+        if (!okAdd) return
+      } else if (reqItem.type === 'edit' && reqItem.beneficiaryId) {
+        const existing = all.find((x) => x.id === reqItem.beneficiaryId)
+        if (existing) {
+          const updated: Beneficiary = { ...existing, updatedAt: nowIso() }
+          for (const [k, v] of Object.entries(reqItem.fieldChanges)) {
+            if (k === 'sanctionedKw') {
+              updated.sanctionedKw = Number(v.newValue) || updated.sanctionedKw
+            } else {
+              ;(updated as any)[k] = v.newValue
+            }
+          }
+          const okEdit = await upsertAsync('beneficiaries', updated)
+          if (!okEdit) return
+        }
+      }
+    }
+
+    const ok = await patchAsync<Lot>('lots', lot.id, (l) => ({
+      ...l,
+      correctionRequests: (l.correctionRequests || []).map((r) =>
+        r.id === reqItem.id
+          ? { ...r, status: decision, reviewedBy: user, reviewedAt: nowIso() }
+          : r
+      ),
+    }))
+    if (ok) {
+      toast(`Correction request ${decision.toLowerCase()}.`, 'success')
+      logActivity(user, 'Lot', lot.id, `Correction request ${reqItem.id} ${decision} (${reqItem.beneficiaryLabel})`)
+    }
   }
 
   const exportCsv = () =>
     downloadCsv(`${lot.lotNo}-beneficiaries.csv`, [
-      ['Workflow Reference', 'Application No', 'Name', 'Mobile', 'Consumer No', 'kW', 'District', 'Division', 'Sub-division', 'AE', 'IP', 'Stage', 'Checklist %'],
-      ...rows.map((r) => [r.b.referenceNo || '', r.b.appNo, r.b.name, r.b.mobile, r.b.consumerNo, r.b.sanctionedKw, r.b.district, r.b.division, r.b.subDivision, r.b.aeName, r.b.ipId ? ips.get(r.b.ipId)?.name : '', r.stage, r.pct]),
+      [
+        'Contract Serial No.',
+        'Lot Serial No.',
+        'Workflow Reference',
+        'Application No',
+        'Name',
+        'Mobile',
+        'Consumer No',
+        'kW',
+        'District',
+        'Division',
+        'Sub-division',
+        'AE',
+        'IP',
+        'Stage',
+        'Checklist %',
+        'DS Applicable',
+        'DS Received',
+        'DS Pending',
+        'DS Status',
+      ],
+      ...rows.map((r) => [
+        contract?.serialNo || contract?.id || '',
+        lot.serialNo && !lot.serialNo.startsWith('CTR-') ? lot.serialNo : lot.id,
+        r.b.referenceNo || '',
+        r.b.appNo,
+        r.b.name,
+        r.b.mobile,
+        r.b.consumerNo,
+        r.b.sanctionedKw,
+        r.b.district,
+        r.b.division,
+        r.b.subDivision,
+        r.b.aeName,
+        r.b.ipId ? ips.get(r.b.ipId)?.name : '',
+        r.stage,
+        r.pct,
+        r.b.districtShare?.applicableAmount || 0,
+        r.b.districtShare?.receivedAmount || 0,
+        r.b.districtShare?.pendingAmount || 0,
+        r.b.districtShare?.status || 'Pending',
+      ]),
     ])
+
+  const mixEntries = Object.entries(lot.capacityMix || {}).filter(([, c]) => Number(c) > 0)
 
   return (
     <div className="page-wrap">
@@ -112,23 +300,56 @@ export function LotDetail({ lot }: { lot: Lot }) {
             <ArrowLeft className="w-4 h-4" /> Back to lot register
           </Link>
           <h1 className="mt-2">Lot {lot.lotNo}</h1>
-          <p>
-            {contract ? `${contract.packageCode} · ${contract.contractName}` : 'Package not found'} · Letter {lot.allotmentLetterNo} · {lot.district}
-            {lot.circle ? ` · ${lot.circle}` : ''}
-            {lot.division ? ` · ${lot.division}` : ''}
+          <p className="flex flex-wrap items-center gap-2">
+            <span>
+              Contract: <strong>{contract?.serialNo || contract?.id || '—'}</strong> · Lot Serial:{' '}
+              <strong>{lot.serialNo && !lot.serialNo.startsWith('CTR-') ? lot.serialNo : lot.id}</strong>
+            </span>
+            <span>
+              · Letter {lot.allotmentLetterNo} · {lot.district}
+              {lot.circle ? ` · ${lot.circle}` : ''}
+              {lot.division ? ` · ${lot.division}` : ''}
+            </span>
           </p>
         </div>
         <div className="heading-actions">
-          <StatusPill value={summary.status === 'Commissioned' ? 'Completed' : summary.status === 'Overdue' ? 'Overdue' : summary.status === 'In Execution' ? 'In Progress' : 'Pending'} />
+          <StatusPill
+            value={
+              summary.status === 'Commissioned'
+                ? 'Completed'
+                : summary.status === 'Overdue'
+                ? 'Overdue'
+                : summary.status === 'In Execution'
+                ? 'In Progress'
+                : 'Pending'
+            }
+          />
           <button type="button" className="outline-btn" onClick={() => setEditLot(true)}>
             <Pencil className="w-3.5 h-3.5" /> Edit lot
           </button>
-          <button type="button" className="outline-btn" onClick={() => setImporting(true)}>
-            <Upload className="w-3.5 h-3.5" /> Import list
-          </button>
-          {!lot.listLocked && (
-            <button type="button" className="primary-btn" onClick={lockList} disabled={!list.length} title={list.length ? '' : 'Import the beneficiary list first'}>
-              <Lock className="w-3.5 h-3.5" /> Lock list
+          {!lot.listLocked ? (
+            <>
+              <button type="button" className="outline-btn" onClick={() => setImporting(true)}>
+                <Upload className="w-3.5 h-3.5" /> Import Excel/CSV
+              </button>
+              <button
+                type="button"
+                className="primary-btn"
+                onClick={() => void lockList()}
+                disabled={!list.length}
+                title={list.length ? '' : 'Import the beneficiary list first'}
+              >
+                <Lock className="w-3.5 h-3.5" /> Lock list
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="outline-btn"
+              onClick={() => setEditBen({ correction: true })}
+              title="Submit authorized correction request for adding a beneficiary"
+            >
+              <ShieldAlert className="w-3.5 h-3.5" /> Request addition
             </button>
           )}
         </div>
@@ -142,18 +363,76 @@ export function LotDetail({ lot }: { lot: Lot }) {
           hint={lot.feasibilityReportDate ? 'Sent to CSPDCL' : `${summary.surveyPending} survey(s) pending`}
           tone={lot.feasibilityReportDate ? 'good' : undefined}
         />
-        <MiniStat label="Commissioning due" value={fmtDate(summary.dueDate)} hint={lot.feasibilityReportDate ? 'Report date + 25 days' : 'Provisional: D0 + 30'} tone={summary.overdue ? 'bad' : summary.daysLeft <= 5 ? 'warn' : undefined} />
-        <MiniStat label="Sites / kW" value={`${summary.activeSites} / ${summary.kw}`} hint={summary.stageCounts.Dropped ? `${summary.stageCounts.Dropped} dropped` : undefined} />
-        <MiniStat label="Lot value (excl. GST)" value={fmtInrShort(summary.value)} hint={`${fmtInrShort(summary.unfinishedValue)} unfinished`} />
-        <MiniStat label="LD exposure" value={summary.ldAmount ? fmtInr(summary.ldAmount) : '—'} tone={summary.ldAmount ? 'bad' : 'good'} hint={summary.ldWeeks ? `${summary.ldWeeks} week(s) late` : 'Not late'} />
+        <MiniStat
+          label="Commissioning due"
+          value={fmtDate(summary.dueDate)}
+          hint={lot.feasibilityReportDate ? 'Report date + 25 days' : 'Provisional: D0 + 30'}
+          tone={summary.overdue ? 'bad' : summary.daysLeft <= 5 ? 'warn' : undefined}
+        />
+        <MiniStat
+          label="Active sites / kW"
+          value={`${summary.activeSites} / ${summary.kw}`}
+          hint={
+            mixEntries.length
+              ? `D0 mix: ${mixEntries.map(([k, v]) => `${v}×${k}kW`).join(', ')}`
+              : summary.stageCounts.Dropped
+              ? `${summary.stageCounts.Dropped} dropped`
+              : undefined
+          }
+        />
+        <MiniStat
+          label="Lot value (excl. GST)"
+          value={fmtInrShort(summary.value)}
+          hint={`${fmtInrShort(summary.unfinishedValue)} unfinished`}
+        />
+        <MiniStat
+          label="LD (unfinished / accrued)"
+          value={summary.ldAmount ? fmtInr(summary.ldAmount) : '—'}
+          tone={summary.ldAmount ? 'bad' : 'good'}
+          hint={
+            summary.ldAccrued > summary.ldAmount
+              ? `Total accrued ${fmtInrShort(summary.ldAccrued)}`
+              : summary.ldWeeks
+              ? `${summary.ldWeeks} wk late`
+              : 'Not late'
+          }
+        />
       </div>
 
-      <section className="card section-card">
+      {/* Unsupported Capacity Warning */}
+      {summary.unsupportedSites > 0 && (
+        <div className="mt-3 p-3 rounded-lg border border-amber-300 bg-amber-50 text-xs text-amber-900 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+          <span>
+            <strong>{summary.unsupportedSites} site(s)</strong> have unsupported capacity ({summary.unsupportedKwList.join(', ')} kW) not found in the approved contract rate card. No rate is assumed (counted as ₹0 in lot value).
+          </span>
+        </div>
+      )}
+
+      {/* Government District Share Sync Summary */}
+      <section className="card section-card" style={{ marginTop: 14 }}>
+        <div className="section-title">
+          <div>
+            <h3>District Share Tracker (Govt / CSPDCL — Synced with Payment Tracker)</h3>
+            <p>
+              Applicable: <strong>{fmtInr(dsTotals.applicable)}</strong> · Received:{' '}
+              <strong>{fmtInr(dsTotals.received)}</strong> · Pending:{' '}
+              <strong>{fmtInr(dsTotals.pending)}</strong> · Tracked Sites: {dsTotals.count} (no beneficiary payment allowed — Sec-1 cl. 2.4)
+            </p>
+          </div>
+          <Link href="/payment-tracker" className="outline-btn btn-sm">
+            Open Payment Tracker
+          </Link>
+        </div>
+      </section>
+
+      <section className="card section-card" style={{ marginTop: 14 }}>
         <div className="section-title">
           <div>
             <h3>Stage distribution</h3>
             <p>
-              {summary.commissioned} of {summary.activeSites} sites commissioned · average billing checklist {avgPct}% · <DaysChip days={summary.daysLeft} doneText={summary.allCommissioned ? 'All commissioned' : undefined} />
+              {summary.commissioned} of {summary.activeSites} sites commissioned · average billing checklist {avgPct}% ·{' '}
+              <DaysChip days={summary.daysLeft} doneText={summary.allCommissioned ? 'All commissioned' : undefined} />
             </p>
           </div>
           {lot.allotmentLetter && <FileChip file={lot.allotmentLetter} />}
@@ -162,12 +441,22 @@ export function LotDetail({ lot }: { lot: Lot }) {
           <>
             <div className="stage-bar">
               {STAGES.filter((s) => summary.stageCounts[s]).map((s) => (
-                <span key={s} title={`${s}: ${summary.stageCounts[s]}`} style={{ width: `${(summary.stageCounts[s] / list.length) * 100}%`, background: STAGE_COLORS[s] }} />
+                <span
+                  key={s}
+                  title={`${s}: ${summary.stageCounts[s]}`}
+                  style={{ width: `${(summary.stageCounts[s] / list.length) * 100}%`, background: STAGE_COLORS[s] }}
+                />
               ))}
             </div>
             <div className="row" style={{ marginTop: 10 }}>
               {STAGES.filter((s) => summary.stageCounts[s]).map((s) => (
-                <button key={s} type="button" className={`chip ${stage === s ? 'info' : ''}`} style={{ border: 0, cursor: 'pointer' }} onClick={() => setStage(stage === s ? '' : s)}>
+                <button
+                  key={s}
+                  type="button"
+                  className={`chip ${stage === s ? 'info' : ''}`}
+                  style={{ border: 0, cursor: 'pointer' }}
+                  onClick={() => setStage(stage === s ? '' : s)}
+                >
                   <span style={{ width: 7, height: 7, borderRadius: 4, background: STAGE_COLORS[s], display: 'inline-block' }} /> {s}: {summary.stageCounts[s]}
                 </button>
               ))}
@@ -178,15 +467,118 @@ export function LotDetail({ lot }: { lot: Lot }) {
 
       {!lot.listLocked && list.length > 0 && (
         <div style={{ margin: '14px 0' }}>
-          <NoteBanner>The list is not locked yet. Check it against the CSPDCL allotment letter, then lock it — field teams work only on locked lists.</NoteBanner>
+          <NoteBanner>
+            The list is not locked yet. Verify it against the CSPDCL allotment letter, then lock it — once locked, additions/edits require authorized approval.
+          </NoteBanner>
         </div>
+      )}
+
+      {lot.listLocked && (
+        <div style={{ margin: '14px 0' }}>
+          <NoteBanner>
+            <Lock className="w-3.5 h-3.5 inline mr-1" />
+            Official beneficiary list is <strong>LOCKED</strong> (Sec-1 cl. 2.4). Direct additions, imports, deletions, and identity edits are disabled.
+            {pendingCorrections.length > 0 && ` ${pendingCorrections.length} correction request(s) awaiting approval below.`}
+          </NoteBanner>
+        </div>
+      )}
+
+      {/* Authorized Correction Requests & Audit History */}
+      {correctionRequests.length > 0 && (
+        <section className="card table-card" style={{ marginTop: 14 }}>
+          <div className="toolbar-row">
+            <div>
+              <strong style={{ fontSize: 13 }}>Correction Requests &amp; Audit History</strong>
+              <p className="muted" style={{ fontSize: 10, margin: '2px 0 0' }}>
+                Director / Project Head approval required to modify a locked beneficiary list.
+              </p>
+            </div>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Type</th>
+                  <th>Beneficiary</th>
+                  <th>Changes</th>
+                  <th>Reason</th>
+                  <th>Requested By</th>
+                  <th>Status</th>
+                  <th>Reviewed By</th>
+                  <th className="text-right sticky-action-header">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {correctionRequests.map((req) => (
+                  <tr key={req.id}>
+                    <td data-label="Type" className="capitalize font-semibold">{req.type}</td>
+                    <td data-label="Beneficiary">{req.beneficiaryLabel}</td>
+                    <td data-label="Changes" style={{ maxWidth: 260, whiteSpace: 'normal', fontSize: 11 }}>
+                      {Object.entries(req.fieldChanges)
+                        .map(([k, v]) => `${k}: ${v.oldValue || '—'} → ${v.newValue || '—'}`)
+                        .join('; ') || '—'}
+                    </td>
+                    <td data-label="Reason" style={{ maxWidth: 220, whiteSpace: 'normal' }}>{req.reason}</td>
+                    <td data-label="Requested By">
+                      {req.requestedBy}
+                      <div className="text-[10px] text-slate-400">{fmtDateTime(req.requestedAt)}</div>
+                    </td>
+                    <td data-label="Status">
+                      <Chip tone={req.status === 'Approved' ? 'good' : req.status === 'Rejected' ? 'bad' : 'warn'}>
+                        {req.status}
+                      </Chip>
+                    </td>
+                    <td data-label="Reviewed By">
+                      {req.reviewedBy ? (
+                        <>
+                          {req.reviewedBy}
+                          <div className="text-[10px] text-slate-400">{fmtDateTime(req.reviewedAt)}</div>
+                        </>
+                      ) : (
+                        '—'
+                      )}
+                    </td>
+                    <td data-label="Action" className="text-right sticky-action-cell">
+                      {req.status === 'Pending' && canApproveCorrections ? (
+                        <div className="row-actions">
+                          <button
+                            type="button"
+                            className="action-icon-btn"
+                            title="Approve correction"
+                            onClick={() => void reviewCorrection(req, 'Approved')}
+                          >
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                          </button>
+                          <button
+                            type="button"
+                            className="action-icon-btn danger"
+                            title="Reject correction"
+                            onClick={() => void reviewCorrection(req, 'Rejected')}
+                          >
+                            <XCircle className="w-4 h-4 text-rose-600" />
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="muted text-xs">{req.status === 'Pending' ? 'Awaiting approval' : 'Closed'}</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
 
       <section className="card table-card" style={{ marginTop: 14 }}>
         <div className="toolbar-row">
           <div className="search-box table-search grow">
             <Search className="w-4 h-4 text-slate-400" />
-            <input placeholder="Search workflow reference, application no., name…" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input
+              placeholder="Search contract/lot serial, workflow ref, app no., name…"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
           </div>
           <div className="row">
             <select className="filter-select" value={stage} onChange={(e) => setStage(e.target.value as Stage)} aria-label="Stage">
@@ -198,20 +590,24 @@ export function LotDetail({ lot }: { lot: Lot }) {
             <button type="button" className="outline-btn" onClick={exportCsv} disabled={!list.length}>
               <Download className="w-3.5 h-3.5" /> CSV
             </button>
-            <button type="button" className="outline-btn" onClick={() => setEditBen('new')}>
-              <Plus className="w-3.5 h-3.5" /> Add one
-            </button>
+            {!lot.listLocked && (
+              <button type="button" className="outline-btn" onClick={() => setEditBen({})}>
+                <Plus className="w-3.5 h-3.5" /> Add one
+              </button>
+            )}
           </div>
         </div>
         {list.length === 0 ? (
           <EmptyBlock
             icon={Users}
             title="No beneficiaries in this lot"
-            text="Import the list received from CSPDCL / district administration."
+            text="Import the Excel/CSV list received from CSPDCL / district administration."
             action={
-              <button type="button" className="primary-btn" onClick={() => setImporting(true)}>
-                <Upload className="w-4 h-4" /> Import beneficiary list
-              </button>
+              !lot.listLocked ? (
+                <button type="button" className="primary-btn" onClick={() => setImporting(true)}>
+                  <Upload className="w-4 h-4" /> Import beneficiary list
+                </button>
+              ) : undefined
             }
           />
         ) : (
@@ -220,7 +616,8 @@ export function LotDetail({ lot }: { lot: Lot }) {
               <table>
                 <thead>
                   <tr>
-                    <th>Serial No.</th>
+                    <th>Contract Serial No.</th>
+                    <th>Lot Serial No.</th>
                     <th>Register Date</th>
                     <th>Beneficiary Name</th>
                     <th>Reference No.</th>
@@ -234,18 +631,29 @@ export function LotDetail({ lot }: { lot: Lot }) {
                     <th>Work Order</th>
                     <th>Stage</th>
                     <th>Billing Checklist</th>
+                    <th>DS Applicable</th>
+                    <th>DS Received</th>
+                    <th>DS Pending</th>
+                    <th>DS Status</th>
                     <th className="text-right sticky-action-header">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {paged.slice.map(({ b, stage: st, pct }) => {
                     const wo = wos.find((w) => w.id === b.workOrderId)
+                    const ds = b.districtShare
                     return (
                       <tr key={b.id}>
-                        <td data-label="Serial No."><SerialBadge value={contract?.serialNo || contract?.id || b.serialNo || b.referenceNo} fallback={b.id} /></td>
+                        <td data-label="Contract Serial No."><SerialBadge value={contract?.serialNo || contract?.id} fallback="—" /></td>
+                        <td data-label="Lot Serial No."><SerialBadge value={lot.serialNo && !lot.serialNo.startsWith('CTR-') ? lot.serialNo : lot.id} fallback={lot.id} /></td>
                         <td data-label="Register Date"><RegDateCell value={b.createdAt} /></td>
                         <td data-label="Beneficiary Name">
-                          <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left', cursor: 'pointer' }} onClick={() => setView(b.id)}>
+                          <button
+                            type="button"
+                            className="cell-title"
+                            style={{ background: 'none', border: 0, padding: 0, textAlign: 'left', cursor: 'pointer' }}
+                            onClick={() => setView(b.id)}
+                          >
                             <strong>{b.name}</strong>
                           </button>
                         </td>
@@ -264,16 +672,47 @@ export function LotDetail({ lot }: { lot: Lot }) {
                         <td data-label="Billing Checklist">
                           <ProgressBar pct={pct} />
                         </td>
+                        <td data-label="DS Applicable" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{ds?.applicableAmount ? fmtInr(ds.applicableAmount) : '—'}</td>
+                        <td data-label="DS Received" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{ds?.receivedAmount ? fmtInr(ds.receivedAmount) : '—'}</td>
+                        <td data-label="DS Pending" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{ds?.applicableAmount ? fmtInr(ds.pendingAmount) : '—'}</td>
+                        <td data-label="DS Status">
+                          {ds ? (
+                            <Chip tone={ds.status === 'Received' ? 'good' : ds.status === 'Partial' ? 'info' : ds.status === 'Not Applicable' ? undefined : 'warn'}>
+                              {ds.status}
+                            </Chip>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
                         <td data-label="Actions" className="text-right sticky-action-cell">
                           <div className="row-actions">
                             <button type="button" className="action-icon-btn" title="View record" onClick={() => setView(b.id)}>
                               <Eye className="w-3.5 h-3.5" />
                             </button>
-                            <button type="button" className="action-icon-btn" title={lot.listLocked ? 'Edit mapping' : 'Edit'} onClick={() => setEditBen(b)}>
+                            <button
+                              type="button"
+                              className="action-icon-btn"
+                              title={lot.listLocked ? 'Edit mapping / District Share' : 'Edit'}
+                              onClick={() => setEditBen({ ben: b })}
+                            >
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
-                            {!lot.listLocked && (
-                              <button type="button" className="action-icon-btn danger" title="Remove" onClick={() => deleteBen(b)}>
+                            {lot.listLocked ? (
+                              <button
+                                type="button"
+                                className="action-icon-btn"
+                                title="Request identity correction (requires approval)"
+                                onClick={() => setEditBen({ ben: b, correction: true })}
+                              >
+                                <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="action-icon-btn danger"
+                                title="Remove"
+                                onClick={() => void deleteBen(b)}
+                              >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             )}
@@ -291,8 +730,15 @@ export function LotDetail({ lot }: { lot: Lot }) {
         )}
       </section>
 
-      {importing && <BeneficiaryImport lot={lot} onClose={() => setImporting(false)} />}
-      {editBen && <BeneficiaryFormModal lot={lot} initial={editBen === 'new' ? undefined : editBen} onClose={() => setEditBen(null)} />}
+      {importing && !lot.listLocked && <BeneficiaryImport lot={lot} onClose={() => setImporting(false)} />}
+      {editBen && (
+        <BeneficiaryFormModal
+          lot={lot}
+          initial={editBen.ben}
+          requestCorrectionMode={Boolean(editBen.correction)}
+          onClose={() => setEditBen(null)}
+        />
+      )}
       {editLot && <LotFormModal initial={lot} onClose={() => setEditLot(false)} />}
       {view && <BeneficiaryDrawer id={view} onClose={() => setView(null)} />}
     </div>

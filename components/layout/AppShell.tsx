@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect, useRef } from 'react'
+import React, { useState, useEffect, useRef, Suspense } from 'react'
 import { useRouter, usePathname } from 'next/navigation'
 import { Sidebar } from './Sidebar'
 import { Topbar } from './Topbar'
@@ -11,6 +11,7 @@ import { isPagePermitted } from '@/lib/permissions'
 import { Loader2, AlertTriangle, RefreshCw, ShieldAlert } from 'lucide-react'
 import { Toaster } from '@/components/ula/ui'
 import { SmartWorkflowOverlay } from '@/components/guidance/SmartWorkflowOverlay'
+import { ProcessFocusBanner } from '@/components/ula/ProcessAction'
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter()
@@ -148,6 +149,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           ) : (
             <>
               <SmartWorkflowOverlay />
+              <Suspense fallback={null}>
+                <ProcessFocusBanner />
+              </Suspense>
               {children}
             </>
           )}

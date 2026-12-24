@@ -35,6 +35,36 @@ export interface User {
   isAdmin?: boolean
 }
 
+export type InsuranceCoverage = 'Transit' | 'Storage' | 'Erection' | 'Third Party'
+
+export interface BankGuaranteeRecord {
+  id: string
+  bgType: 'PBG' | 'EMD' | 'Advance BG' | 'Security BG' | 'Other'
+  bgNumber: string
+  bankName: string
+  amount: number
+  issueDate: string
+  submittedDate?: string
+  expiryDate: string
+  claimExpiryDate: string
+  status: Status
+  document?: string
+  remarks?: string
+}
+
+export interface InsurancePolicyRecord {
+  id: string
+  provider: string
+  policyNumber: string
+  coverages: InsuranceCoverage[]
+  sumInsured: number
+  startDate: string
+  expiryDate: string
+  status: Status
+  document?: string
+  remarks?: string
+}
+
 export interface Contract {
   id: string
   contractName: string
@@ -42,6 +72,8 @@ export interface Contract {
   entity: string
   contractValue: number
   kwp: number
+  rate1kw?: number
+  rate2kw?: number
   packageName: string
   circle: string
   division: string
@@ -51,13 +83,17 @@ export interface Contract {
   loaAcceptanceDate: string
   loaAcceptanceStatus: Status
   loaDocument: string
-  // PBG
+  // PBG (primary / legacy single record synced with bankGuarantees[0] when present)
   pbgNumber: string
   pbgAmount: number
   pbgIssueDate: string
+  pbgSubmittedDate?: string
   pbgExpiryDate: string
+  pbgClaimExpiryDate?: string
   pbgStatus: Status
   pbgDocument?: string
+  // Multiple Bank Guarantees under one contract
+  bankGuarantees?: BankGuaranteeRecord[]
   // Agreement
   agreementNumber: string
   agreementDate: string
@@ -78,15 +114,17 @@ export interface Contract {
   drawingApprovedBy: string
   drawingRemarks: string
   drawingDocument: string
-  // Insurance
+  // Insurance (primary / legacy single record + full multi-policy register)
   insurancePolicyNumber: string
   insuranceProvider: string
   insuranceStartDate: string
   insuranceExpiryDate: string
   insuranceStatus: Status
   insuranceDocument: string
-  // Inspection
+  insurancePolicies?: InsurancePolicyRecord[]
+  // Inspection Call
   inspectionReference: string
+  inspectionSubmittedDate?: string
   inspectionDate: string
   inspectionDueDate: string
   inspectionStatus: Status
@@ -113,4 +151,6 @@ export interface ComplianceMilestone {
   date: string
   doc?: string
   responsible?: string
+  status?: Status
+  note?: string
 }

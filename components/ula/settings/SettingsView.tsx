@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useEffect, useState } from 'react'
-import { Save, Plus, Pencil, Trash2, Download, Upload, AlertTriangle, Database, Wand2, CloudUpload, Loader2, RefreshCw } from 'lucide-react'
+import { Save, Plus, Pencil, Trash2, Download, Upload, AlertTriangle, Database, Wand2, CloudUpload, Loader2, RefreshCw, HelpCircle } from 'lucide-react'
 import {
   PageHeader,
   Tabs,
@@ -25,16 +25,48 @@ import { useSettings, saveSettings, saveSettingsAsync, DEFAULT_SETTINGS, fmtInr,
 import type { Settings, SlaConfig, InstallationPartner, Warehouse, ItemMaster, BomTemplate } from '@/lib/ula/types'
 import { DynamicSelect } from '../DynamicSelect'
 import { DropdownManagementTab } from './DropdownManagementTab'
+import { SettingsTabHelpModal, type SettingsTabName } from './SettingsTabHelpModal'
 
 const TABS = ['General & SLA', 'Areas', 'Dropdown Management', 'Installation Partners', 'Warehouses', 'Items & BOM', 'Data & Backup'] as const
-type Tab = (typeof TABS)[number]
+type Tab = SettingsTabName
+
+// Session-only in-memory tracker (no localStorage/sessionStorage used).
+const seenSettingsHelpTabs = new Set<Tab>()
 
 export function SettingsView() {
   const [tab, setTab] = useState<Tab>('General & SLA')
+  const [helpTab, setHelpTab] = useState<Tab | null>(null)
+
+  useEffect(() => {
+    if (!seenSettingsHelpTabs.has(tab)) {
+      seenSettingsHelpTabs.add(tab)
+      setHelpTab(tab)
+    }
+  }, [tab])
+
+  const handleTabChange = (next: Tab) => {
+    setTab(next)
+  }
+
   return (
     <div className="page-wrap">
-      <PageHeader eyebrow="Administration" title="Settings" description="Masters used across every module: rate card, SLA days per stage, districts, installation partners, warehouses and BOM templates." />
-      <Tabs tabs={TABS} value={tab} onChange={setTab} />
+      <PageHeader
+        eyebrow="Administration"
+        title="Settings"
+        description="Masters used across every module: rate card, SLA days per stage, districts, installation partners, warehouses and BOM templates."
+        actions={
+          <button
+            type="button"
+            className="outline-btn"
+            title={`Show help guide for "${tab}"`}
+            onClick={() => setHelpTab(tab)}
+          >
+            <HelpCircle className="w-4 h-4 text-teal-700" />
+            <span>Help (?)</span>
+          </button>
+        }
+      />
+      <Tabs tabs={TABS} value={tab} onChange={handleTabChange} />
       {tab === 'General & SLA' && <GeneralTab />}
       {tab === 'Areas' && <AreasTab />}
       {tab === 'Dropdown Management' && <DropdownManagementTab />}
@@ -42,6 +74,7 @@ export function SettingsView() {
       {tab === 'Warehouses' && <WarehouseTab />}
       {tab === 'Items & BOM' && <ItemsTab />}
       {tab === 'Data & Backup' && <DataTab />}
+      {helpTab && <SettingsTabHelpModal tab={helpTab} onClose={() => setHelpTab(null)} />}
     </div>
   )
 }

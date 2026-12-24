@@ -3,9 +3,9 @@
 import React, { useMemo, useState } from 'react'
 import { WalletCards, Search, Download, FolderOpen, Ban } from 'lucide-react'
 import { PageHeader, MiniStat, Tabs, EmptyBlock, Chip, NoteBanner, usePaged, Pager, SerialBadge, RegDateCell, RegDateRangeFilter, matchesRegDate } from '../ui'
-import { useLots, useContracts } from '@/lib/ula/data'
+import { useBeneficiaries, useLots, useContracts } from '@/lib/ula/data'
 import { useCollection } from '@/lib/ula/storage'
-import { useSettings, fmtDate, fmtInr, fmtInrShort, downloadCsv, today } from '@/lib/ula/workflow'
+import { useSettings, lotDistrictShareTotals, fmtDate, fmtInr, fmtInrShort, downloadCsv, today } from '@/lib/ula/workflow'
 import type { PaymentFollowUp, Docket } from '@/lib/ula/types'
 import { paymentStats } from './payment-logic'
 import { PaymentModal } from './PaymentModal'
@@ -17,6 +17,7 @@ export function PaymentTrackerView() {
   const payments = useCollection<PaymentFollowUp>('payments')
   const dockets = useCollection<Docket>('dockets')
   const lots = useLots()
+  const bens = useBeneficiaries()
   const contracts = useContracts()
   const settings = useSettings()
   const [tab, setTab] = useState<Tab>('Open files')
@@ -30,9 +31,10 @@ export function PaymentTrackerView() {
       payments.map((p) => {
         const lot = lots.find((l) => l.id === p.lotId)
         const docket = dockets.find((d) => d.lotId === p.lotId)
-        return { p, lot, docket, s: paymentStats(p, docket, settings.sla.paymentIdleDays) }
+        const ds = lot ? lotDistrictShareTotals(lot.id, bens) : { applicable: 0, received: 0, pending: 0, count: 0, receivedCount: 0, partialCount: 0, pendingCount: 0 }
+        return { p, lot, docket, ds, s: paymentStats(p, docket, settings.sla.paymentIdleDays) }
       }),
-    [payments, lots, dockets, settings.sla.paymentIdleDays]
+    [payments, lots, bens, dockets, settings.sla.paymentIdleDays]
   )
   const openRows = rows.filter((r) => !r.p.closed)
   const idle = openRows.filter((r) => r.s.idle)
@@ -134,6 +136,7 @@ export function PaymentTrackerView() {
                     <th>Received (gross)</th>
                     <th>Latest UTR</th>
                     <th>Deductions</th>
+                    <th>District Share (Tracked)</th>
                     <th>Outstanding</th>
                     <th>Current Desk</th>
                     <th>Open Queries</th>
@@ -143,7 +146,7 @@ export function PaymentTrackerView() {
                   </tr>
                 </thead>
                 <tbody>
-                  {paged.slice.map(({ p, lot, docket, s }) => (
+                  {paged.slice.map(({ p, lot, docket, ds, s }) => (
                     <tr key={p.id}>
                       <td data-label="Serial No."><SerialBadge value={contracts.find((c) => c.id === lot?.contractId)?.serialNo || contracts.find((c) => c.id === lot?.contractId)?.id || p.serialNo} fallback={p.id} /></td>
                       <td data-label="Register Date"><RegDateCell value={p.createdAt || lot?.createdAt} /></td>
@@ -154,6 +157,9 @@ export function PaymentTrackerView() {
                       <td data-label="Received (gross)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{fmtInr(s.gross)}</td>
                       <td data-label="Latest UTR">{p.receipts.length > 0 && p.receipts[p.receipts.length - 1].utr ? p.receipts[p.receipts.length - 1].utr : '—'}</td>
                       <td data-label="Deductions" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{s.deductions ? fmtInr(s.deductions) : '—'}</td>
+                      <td data-label="District Share (Tracked)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }} title="Sub-breakdown synced from beneficiary records (NOT double-counted in lot expected/received totals)">
+                        {ds.count > 0 ? `${fmtInrShort(ds.received)} / ${fmtInrShort(ds.applicable)}` : '—'}
+                      </td>
                       <td data-label="Outstanding">{p.closed ? <Chip tone="good">Closed</Chip> : <Chip tone={s.outstanding > 0 ? 'warn' : 'good'}>{fmtInr(s.outstanding)}</Chip>}</td>
                       <td data-label="Current Desk">{s.desk || '—'}</td>
                       <td data-label="Open Queries">{s.openQueries > 0 ? <Chip tone="warn">{s.openQueries}</Chip> : '0'}</td>

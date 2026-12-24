@@ -18,8 +18,8 @@ export default function ContractDetailPage() {
 
   const contract = contracts.find((c) => c.id === id) || null
 
-  const handleUpdate = async (updated: Contract) => {
-    await saveStoredContractAsync(updated)
+  const handleUpdate = async (updated: Contract): Promise<boolean> => {
+    return saveStoredContractAsync(updated)
   }
 
   if (!dbStatus.isLoaded && dbStatus.isSyncing) {

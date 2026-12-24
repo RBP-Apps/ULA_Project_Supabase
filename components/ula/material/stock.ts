@@ -1,5 +1,5 @@
 // Pure rules shared with the server-side AI assistant (no 'use client').
-import type { Beneficiary, BomTemplate, Dispatch, ItemMaster, PurchaseOrder, StockMove } from '@/lib/ula/types'
+import type { Beneficiary, BomTemplate, Dispatch, ItemMaster, Lot, PurchaseOrder, StockMove } from '@/lib/ula/types'
 import type { Contract } from '@/lib/types'
 import { stageOf } from '@/lib/ula/workflow-core'
 
@@ -76,7 +76,7 @@ export interface BomRow {
   shortfall: number
 }
 
-/** Lot BOM vs stock: shortfall = remaining need − stock − open POs (this lot's + general stock POs). */
+/** Lot BOM vs stock: uses imported beneficiaries, or falls back to D0 allotted capacityMix when no beneficiaries are imported yet. */
 export function lotBomRows(
   lotId: string,
   bens: Beneficiary[],
@@ -84,10 +84,42 @@ export function lotBomRows(
   moves: StockMove[],
   dispatches: Dispatch[],
   pos: PurchaseOrder[],
-  warehouseId?: string
-): { rows: BomRow[]; missingKw: number[]; sites: number } {
+  warehouseId?: string,
+  lot?: Lot
+): { rows: BomRow[]; missingKw: number[]; sites: number; fromCapacityMix: boolean } {
   const sites = activeSites(bens, lotId)
-  const bom = bomForSites(sites, boms)
+  let bom: { lines: { itemCode: string; qty: number }[]; missingKw: number[] }
+  let siteCount = sites.length
+  let fromCapacityMix = false
+
+  if (sites.length > 0) {
+    bom = bomForSites(sites, boms)
+  } else if (lot?.capacityMix && Object.values(lot.capacityMix).some((n) => Number(n) > 0)) {
+    const qty = new Map<string, number>()
+    const missing = new Set<number>()
+    let mixSites = 0
+    for (const [kwStr, countRaw] of Object.entries(lot.capacityMix)) {
+      const kw = Number(kwStr)
+      const count = Number(countRaw) || 0
+      if (!kw || count <= 0) continue
+      mixSites += count
+      const t = boms.find((b) => b.kw === kw)
+      if (!t) {
+        missing.add(kw)
+        continue
+      }
+      for (const l of t.lines) qty.set(l.itemCode, (qty.get(l.itemCode) || 0) + l.qty * count)
+    }
+    bom = {
+      lines: Array.from(qty.entries()).map(([itemCode, q]) => ({ itemCode, qty: q })),
+      missingKw: Array.from(missing).sort((a, b) => a - b),
+    }
+    siteCount = mixSites
+    fromCapacityMix = true
+  } else {
+    bom = { lines: [], missingKw: [] }
+  }
+
   const sent = dispatchedQtyForLot(moves, dispatches, lotId)
   const rows = bom.lines.map((l) => {
     const dispatched = sent.get(l.itemCode) || 0
@@ -96,7 +128,7 @@ export function lotBomRows(
     const onOrder = openPoQty(pos, l.itemCode, lotId)
     return { itemCode: l.itemCode, required: l.qty, dispatched, remaining, stock, onOrder, shortfall: Math.max(0, remaining - stock - onOrder) }
   })
-  return { rows, missingKw: bom.missingKw, sites: sites.length }
+  return { rows, missingKw: bom.missingKw, sites: siteCount, fromCapacityMix }
 }
 
 export function moduleQtyPerSite(kw: number, boms: BomTemplate[], items: ItemMaster[]): number {
@@ -105,11 +137,72 @@ export function moduleQtyPerSite(kw: number, boms: BomTemplate[], items: ItemMas
   return t.lines.filter((l) => items.find((i) => i.code === l.itemCode)?.category === 'Module').reduce((a, l) => a + l.qty, 0)
 }
 
+const REQUIRED_INSURANCE_COVERAGES = ['Transit', 'Storage', 'Erection', 'Third Party'] as const
+
 export function contractDispatchGate(contract: Contract | undefined, today: string): string[] {
   if (!contract) return ['Lot is not linked to a contract package']
   const out: string[] = []
-  if (contract.gtpStatus !== 'Approved') out.push(`GTP not approved (status: ${contract.gtpStatus})`)
-  if (contract.insuranceStatus !== 'Active') out.push(`Insurance not active (status: ${contract.insuranceStatus})`)
-  else if (contract.insuranceExpiryDate && contract.insuranceExpiryDate < today) out.push(`Insurance expired on ${contract.insuranceExpiryDate}`)
+
+  // 1. GTP & Drawings approvals (Sec-5 cl. 12.11.4-12.11.5; PDF p.2 & p.5)
+  if (contract.gtpStatus !== 'Approved') {
+    out.push(`GTP not approved (status: ${contract.gtpStatus || 'Not Submitted'})`)
+  }
+  if (contract.drawingStatus !== 'Approved') {
+    out.push(`Engineering drawings not approved (status: ${contract.drawingStatus || 'Not Submitted'})`)
+  }
+
+  // 2. PBG submitted & not expired (Sec-3 cl. 3.10)
+  const bgs = Array.isArray(contract.bankGuarantees) && contract.bankGuarantees.length > 0
+    ? contract.bankGuarantees
+    : contract.pbgNumber || contract.pbgIssueDate || contract.pbgExpiryDate
+    ? [{ bgType: 'PBG', status: contract.pbgStatus, expiryDate: contract.pbgExpiryDate }]
+    : []
+  const primaryPbg = bgs.find((bg) => bg.bgType === 'PBG') || bgs[0]
+  if (!primaryPbg) {
+    out.push('PBG (10%) not recorded yet')
+  } else if (primaryPbg.expiryDate && primaryPbg.expiryDate < today) {
+    out.push(`PBG expired on ${primaryPbg.expiryDate}`)
+  } else if (!['Submitted', 'Approved', 'Active'].includes(String(primaryPbg.status || ''))) {
+    out.push(`PBG not submitted/approved (status: ${primaryPbg.status || 'Pending'})`)
+  }
+
+  // 3. Valid non-expired Insurance covering all 4 mandatory coverages (Sec-1 cl. 2.0; Sec-4 cl. 11; Sec-5 cl. 12.2.7-12.2.8)
+  const policies = Array.isArray(contract.insurancePolicies) && contract.insurancePolicies.length > 0
+    ? contract.insurancePolicies
+    : contract.insurancePolicyNumber || contract.insuranceProvider || contract.insuranceExpiryDate
+    ? [{
+        coverages: [...REQUIRED_INSURANCE_COVERAGES],
+        status: contract.insuranceStatus,
+        expiryDate: contract.insuranceExpiryDate,
+      }]
+    : []
+
+  if (policies.length === 0) {
+    out.push('Insurance policy missing (Transit, Storage, Erection, Third Party required)')
+  } else {
+    const activeCoverages = new Set<string>()
+    for (const p of policies) {
+      const isValid = p.status === 'Active' && (!p.expiryDate || p.expiryDate >= today)
+      if (!isValid) continue
+      for (const cov of p.coverages || []) activeCoverages.add(cov)
+    }
+    const missing = REQUIRED_INSURANCE_COVERAGES.filter((cov) => !activeCoverages.has(cov))
+    if (missing.length > 0) {
+      const anyExpired = policies.some((p) => p.expiryDate && p.expiryDate < today)
+      if (anyExpired && activeCoverages.size === 0) {
+        out.push('All insurance policies are expired — renew before dispatch')
+      } else {
+        out.push(`Active insurance missing coverage for: ${missing.join(', ')}`)
+      }
+    }
+  }
+
+  // 4. Pre-dispatch Inspection call submitted (Sec-5 cl. 12.11.4-12.11.5, 12.17.1)
+  const inspDone = ['Submitted', 'Scheduled', 'Completed'].includes(String(contract.inspectionStatus || '')) &&
+    Boolean(contract.inspectionSubmittedDate || contract.inspectionDate || contract.inspectionStatus === 'Completed')
+  if (!inspDone) {
+    out.push(`Pre-dispatch inspection call not submitted (status: ${contract.inspectionStatus || 'Pending'})`)
+  }
+
   return out
 }

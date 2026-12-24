@@ -6,6 +6,7 @@ import { PageHeader, MiniStat, EmptyBlock, Chip, DaysChip, ProgressBar, Modal, u
 import { StatusPill } from '@/components/contracts/StatusPill'
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
 import { WorkOrderFormModal } from './WorkOrderFormModal'
+import { ProcessActionButton } from '../ProcessAction'
 import { useWorkOrders, useBeneficiaries, useLotMap, useIpMap, useContractSerial, updateBeneficiariesAsync } from '@/lib/ula/data'
 import { patch, patchAsync, removeAsync, logActivity } from '@/lib/ula/storage'
 import { useSettings, stageOf, STAGE_TONE, fmtDate, fmtDateTime, daysBetween, today, hoursSince, nowIso, downloadCsv } from '@/lib/ula/workflow'
@@ -250,6 +251,16 @@ export function WorkOrdersView() {
                       </td>
                       <td data-label="Actions" className="text-right sticky-action-cell">
                         <div className="row-actions">
+                          {w.status === 'Issued' && (
+                            <ProcessActionButton
+                              status={lateAccept ? 'overdue' : 'action-required'}
+                              basePath="/work-orders"
+                              responsibleRole="IP (Installation Partner)"
+                              reason={lateAccept ? `Unaccepted > ${settings.sla.workOrderAcceptHours}h` : 'Awaiting IP acceptance'}
+                              onClick={() => accept(w)}
+                              compact
+                            />
+                          )}
                           <button type="button" className="action-icon-btn" title="View sites" onClick={() => setDetail(w.id)}>
                             <Eye className="w-3.5 h-3.5" />
                           </button>

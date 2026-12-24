@@ -23,11 +23,20 @@ import {
   deleteStoredContractAsync,
   blankContract,
   complianceItems,
+  addDays,
+  computeContractStatus,
+  getCoveredInsuranceTypes,
+  getEffectiveBgs,
+  getEffectivePolicies,
+  LOA_ACCEPT_DAYS,
+  DEFAULT_RATE_1KW,
+  DEFAULT_RATE_2KW,
 } from '@/lib/contracts-store'
 import { useContracts } from '@/lib/ula/data'
 import { StatusPill } from './StatusPill'
 import { ContractFormModal } from './ContractFormModal'
 import { ComplianceDrawer } from './ComplianceDrawer'
+import { ProcessActionButton } from '@/components/ula/ProcessAction'
 
 function fmtInr(n: number | undefined): string {
   if (typeof n !== 'number' || isNaN(n) || n === 0) return '—'
@@ -104,8 +113,13 @@ export function ContractList() {
         (c.pbgNumber && c.pbgNumber.toLowerCase().includes(q)) ||
         (c.agreementNumber && c.agreementNumber.toLowerCase().includes(q))
 
+      const liveStatus = computeContractStatus(c)
       const matchesStatus =
-        statusFilter === 'All' || c.overallStatus.toLowerCase() === statusFilter.toLowerCase()
+        statusFilter === 'All' ||
+        (statusFilter === 'Overdue/Expired'
+          ? liveStatus === 'Overdue' || liveStatus === 'Expired'
+          : liveStatus.toLowerCase() === statusFilter.toLowerCase() ||
+            c.overallStatus.toLowerCase() === statusFilter.toLowerCase())
 
       const regDate = isoDateOnly(c.createdAt)
       const matchesFrom = !fromDate || (regDate && regDate >= fromDate)
@@ -115,21 +129,17 @@ export function ContractList() {
     })
     .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
 
-  // Metric counts
+  // Metric counts (strictly computed from actual records and deadlines)
   const totalCount = contracts.length
-  const compliantCount = contracts.filter((c) => c.overallStatus === 'Compliant').length
-  const pendingCount = contracts.filter((c) =>
-    complianceItems(c).some((item) => !item.done)
-  ).length
-  const atRiskCount = contracts.filter(
-    (c) => c.overallStatus === 'At Risk' || c.overallStatus === 'Overdue'
-  ).length
+  const compliantCount = contracts.filter((c) => computeContractStatus(c) === 'Completed').length
+  const pendingCount = contracts.filter((c) => computeContractStatus(c) === 'Pending').length
+  const atRiskCount = contracts.filter((c) => {
+    const s = computeContractStatus(c)
+    return s === 'Overdue' || s === 'Expired'
+  }).length
 
-  const handleSaveContract = async (saved: Contract) => {
-    const ok = await saveStoredContractAsync(saved)
-    if (ok) {
-      setFormModalOpen(false)
-    }
+  const handleSaveContract = async (saved: Contract): Promise<boolean> => {
+    return saveStoredContractAsync(saved)
   }
 
   const handleDeleteContract = async (id: string, name: string) => {
@@ -330,6 +340,28 @@ export function ContractList() {
         </span>
       ),
     },
+    {
+      key: 'rate1kw',
+      label: '1 kW Rate (₹)',
+      minWidth: 120,
+      align: 'right',
+      render: (c) => (
+        <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+          {fmtInr(c.rate1kw ?? DEFAULT_RATE_1KW)}
+        </span>
+      ),
+    },
+    {
+      key: 'rate2kw',
+      label: '2 kW Rate (₹)',
+      minWidth: 120,
+      align: 'right',
+      render: (c) => (
+        <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+          {fmtInr(c.rate2kw ?? DEFAULT_RATE_2KW)}
+        </span>
+      ),
+    },
     // LOA
     {
       key: 'loaNumber',
@@ -344,6 +376,12 @@ export function ContractList() {
       label: 'LOA Issue Date',
       minWidth: 125,
       render: (c) => (c.loaDate ? <span>{c.loaDate}</span> : dash),
+    },
+    {
+      key: 'loaDueDate',
+      label: 'LOA Due Date (3d)',
+      minWidth: 135,
+      render: (c) => (c.loaDate ? <span>{addDays(c.loaDate, LOA_ACCEPT_DAYS)}</span> : dash),
     },
     {
       key: 'loaAcceptanceDate',
@@ -390,10 +428,33 @@ export function ContractList() {
       render: (c) => (c.pbgIssueDate ? <span>{c.pbgIssueDate}</span> : dash),
     },
     {
+      key: 'pbgSubmittedDate',
+      label: 'PBG Submitted Date',
+      minWidth: 145,
+      render: (c) => (c.pbgSubmittedDate ? <span>{c.pbgSubmittedDate}</span> : dash),
+    },
+    {
       key: 'pbgExpiryDate',
       label: 'PBG Expiry Date',
       minWidth: 125,
       render: (c) => (c.pbgExpiryDate ? <span>{c.pbgExpiryDate}</span> : dash),
+    },
+    {
+      key: 'pbgClaimExpiryDate',
+      label: 'PBG Claim Expiry',
+      minWidth: 135,
+      render: (c) => (c.pbgClaimExpiryDate ? <span>{c.pbgClaimExpiryDate}</span> : dash),
+    },
+    {
+      key: 'totalBgs',
+      label: 'Total BGs',
+      minWidth: 95,
+      align: 'right',
+      render: (c) => (
+        <span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
+          {getEffectiveBgs(c).length}
+        </span>
+      ),
     },
     {
       key: 'pbgStatus',
@@ -581,6 +642,28 @@ export function ContractList() {
       minWidth: 145,
       render: (c) => <DocPill doc={c.insuranceDocument} label="Policy" />,
     },
+    {
+      key: 'insuranceCoverages',
+      label: 'Insurance Coverages',
+      minWidth: 200,
+      maxWidth: 260,
+      wrap: true,
+      render: (c) => {
+        const cov = getCoveredInsuranceTypes(c)
+        return cov.length ? <span>{cov.join(', ')}</span> : dash
+      },
+    },
+    {
+      key: 'totalPolicies',
+      label: 'Total Policies',
+      minWidth: 110,
+      align: 'right',
+      render: (c) => (
+        <span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
+          {getEffectivePolicies(c).length}
+        </span>
+      ),
+    },
     // Inspection
     {
       key: 'inspectionStatus',
@@ -595,6 +678,12 @@ export function ContractList() {
       maxWidth: 210,
       wrap: true,
       render: (c) => (c.inspectionReference ? <span>{c.inspectionReference}</span> : dash),
+    },
+    {
+      key: 'inspectionSubmittedDate',
+      label: 'Inspection Submitted Date',
+      minWidth: 175,
+      render: (c) => (c.inspectionSubmittedDate ? <span>{c.inspectionSubmittedDate}</span> : dash),
     },
     {
       key: 'inspectionDate',
@@ -642,46 +731,67 @@ export function ContractList() {
       key: 'overallStatus',
       label: 'Overall Status',
       minWidth: 125,
-      render: (c) => <StatusPill value={c.overallStatus} />,
+      render: (c) => <StatusPill value={computeContractStatus(c)} />,
     },
     {
       key: 'actions',
       label: 'Actions',
-      width: 120,
-      minWidth: 120,
+      width: 245,
+      minWidth: 245,
       align: 'right',
       stickyRight: true,
-      render: (c) => (
-        <div className="row-actions" style={{ justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
-          <Link href={`/contract-compliance/${c.id}`} className="action-icon-btn" title="View Full Dashboard">
-            <Eye className="w-3.5 h-3.5" />
-          </Link>
-          <button
-            type="button"
-            className="action-icon-btn"
-            title="Edit Contract Form"
-            onClick={() => openEditModal(c)}
-          >
-            <Pencil className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            className="action-icon-btn"
-            title="View Checklist"
-            onClick={() => openCompliance(c)}
-          >
-            <ClipboardList className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            className="action-icon-btn danger"
-            title="Delete Contract"
-            onClick={() => handleDeleteContract(c.id, c.contractName)}
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      ),
+      render: (c) => {
+        const st = computeContractStatus(c)
+        const paStatus =
+          st === 'Expired'
+            ? 'blocked'
+            : st === 'Overdue'
+            ? 'overdue'
+            : st === 'Pending'
+            ? 'pending'
+            : null
+        return (
+          <div className="row-actions" style={{ justifyContent: 'flex-end', flexWrap: 'nowrap', gap: 4 }}>
+            {paStatus && (
+              <ProcessActionButton
+                status={paStatus}
+                href={`/contract-compliance/${c.id}?focus=${encodeURIComponent(c.id)}`}
+                basePath="/contract-compliance"
+                responsibleRole="Project Head"
+                reason={`Contract status: ${st}`}
+                compact
+              />
+            )}
+            <Link href={`/contract-compliance/${c.id}`} className="action-icon-btn" title="View Full Dashboard">
+              <Eye className="w-3.5 h-3.5" />
+            </Link>
+            <button
+              type="button"
+              className="action-icon-btn"
+              title="Edit Contract Form"
+              onClick={() => openEditModal(c)}
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              className="action-icon-btn"
+              title="View Checklist"
+              onClick={() => openCompliance(c)}
+            >
+              <ClipboardList className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              className="action-icon-btn danger"
+              title="Delete Contract"
+              onClick={() => handleDeleteContract(c.id, c.contractName)}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )
+      },
     },
   ]
 
@@ -777,10 +887,10 @@ export function ContractList() {
         <button
           type="button"
           className="stat-card summary-card accent-blue"
-          onClick={() => setStatusFilter('Compliant')}
+          onClick={() => setStatusFilter('Completed')}
         >
           <div className="stat-top">
-            <span className="stat-label">Fully Compliant</span>
+            <span className="stat-label">Completed</span>
             <div className="stat-icon blue">
               <CheckCircle2 className="w-4 h-4" />
             </div>
@@ -794,10 +904,10 @@ export function ContractList() {
         <button
           type="button"
           className="stat-card summary-card accent-amber"
-          onClick={() => setStatusFilter('At Risk')}
+          onClick={() => setStatusFilter('Pending')}
         >
           <div className="stat-top">
-            <span className="stat-label">Compliance Pending</span>
+            <span className="stat-label">Pending</span>
             <div className="stat-icon amber">
               <AlertTriangle className="w-4 h-4" />
             </div>
@@ -811,10 +921,10 @@ export function ContractList() {
         <button
           type="button"
           className="stat-card summary-card accent-rose"
-          onClick={() => setStatusFilter('Overdue')}
+          onClick={() => setStatusFilter('Overdue/Expired')}
         >
           <div className="stat-top">
-            <span className="stat-label">At Risk / Overdue</span>
+            <span className="stat-label">Overdue / Expired</span>
             <div className="stat-icon rose">
               <Clock3 className="w-4 h-4" />
             </div>
@@ -850,11 +960,11 @@ export function ContractList() {
                 aria-label="Filter contracts by status"
               >
                 <option value="All">All Statuses</option>
-                <option value="Compliant">Compliant</option>
-                <option value="In Progress">In Progress</option>
-                <option value="At Risk">At Risk</option>
+                <option value="Completed">Completed</option>
+                <option value="Pending">Pending</option>
                 <option value="Overdue">Overdue</option>
-                <option value="Not Started">Not Started</option>
+                <option value="Expired">Expired</option>
+                <option value="Overdue/Expired">Overdue / Expired</option>
               </select>
             </div>
 

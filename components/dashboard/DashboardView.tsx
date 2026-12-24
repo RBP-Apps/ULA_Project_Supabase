@@ -47,6 +47,7 @@ import {
   fmtDate,
   fmtInrShort,
   packageLd,
+  portfolioLdSummary,
   stageOf,
   today,
   useSettings,
@@ -64,6 +65,8 @@ import {
   type LineDatum,
   type StackedDatum,
 } from './DashboardCharts'
+import { ContractBeneficiaryAnalytics } from './ContractBeneficiaryAnalytics'
+import { DashboardProcessQueue } from '@/components/ula/ProcessAction'
 
 type StatusBucket = 'completed' | 'inProgress' | 'pending' | 'delayed' | 'rejected'
 type RecordKind = 'Site' | 'Contract' | 'Lot' | 'Alert' | 'Payment'
@@ -431,13 +434,11 @@ export function DashboardView() {
     () => summaries.filter((s) => !s.allCommissioned && s.activeSites > 0 && (s.overdue || s.daysLeft <= 7)).sort((a, b) => a.daysLeft - b.daysLeft),
     [summaries]
   )
-  const totalLd = useMemo(
-    () =>
-      contracts
-        .map((c) => packageLd(c, summaries.filter((s) => s.lot.contractId === c.id), settings.sla).applied)
-        .reduce((a, b) => a + b, 0),
-    [contracts, summaries, settings.sla]
+  const ldPortfolio = useMemo(
+    () => portfolioLdSummary(contracts, summaries, bens, settings),
+    [contracts, summaries, bens, settings]
   )
+  const totalLd = ldPortfolio.applied
   const notReadyLots = summaries.filter((s) => !s.lot.materialReadyAt && !s.allCommissioned && s.activeSites)
   const openPos = pos.filter((p) => p.status !== 'Received' && p.status !== 'Cancelled')
   const annexDelays = useMemo(
@@ -699,6 +700,9 @@ export function DashboardView() {
         </div>
       </div>
 
+      {/* Priority Pending, Overdue & Blocked Process Queue */}
+      <DashboardProcessQueue />
+
       {/* Database Error State */}
       {dbStatus.error && (
         <div className="db-error-banner" role="alert">
@@ -709,6 +713,9 @@ export function DashboardView() {
           </button>
         </div>
       )}
+
+      {/* Contract & Compliance Register Detailed Analytics */}
+      <ContractBeneficiaryAnalytics />
 
       {/* Unified Global Filter Bar */}
       <section className="card db-filter-bar" aria-label="Dashboard global filters">

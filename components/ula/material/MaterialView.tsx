@@ -27,7 +27,7 @@ export function MaterialView() {
   const lotStats = useMemo(
     () =>
       lots.map((l) => {
-        const r = lotBomRows(l.id, bens, boms, moves, dispatches, pos)
+        const r = lotBomRows(l.id, bens, boms, moves, dispatches, pos, undefined, l)
         return { lot: l, short: r.rows.filter((x) => x.shortfall > 0).length, missingKw: r.missingKw.length }
       }),
     [lots, bens, boms, moves, dispatches, pos]
@@ -74,7 +74,7 @@ function LotBomTab() {
   const [request, setRequest] = useState<PurchaseOrder | null>(null)
 
   const lot = lots.find((l) => l.id === lotId) || lots[0]
-  const data = useMemo(() => (lot ? lotBomRows(lot.id, bens, boms, moves, dispatches, pos, wh) : null), [lot, bens, boms, moves, dispatches, pos, wh])
+  const data = useMemo(() => (lot ? lotBomRows(lot.id, bens, boms, moves, dispatches, pos, wh, lot) : null), [lot, bens, boms, moves, dispatches, pos, wh])
 
   if (!lots.length) return <EmptyBlock icon={Boxes} title="No lots yet" text="The lot BOM is built as soon as a lot and its beneficiary list exist (D0)." />
   if (!lot || !data) return null
@@ -118,7 +118,7 @@ function LotBomTab() {
               ))}
             </select>
             <span className="muted" style={{ fontSize: 11 }}>
-              {data.sites} active site(s) · D0 {fmtDate(lot.allotmentDate)}
+              {data.sites} active site(s){data.fromCapacityMix ? ' (from D0 allotted capacity mix)' : ''} · D0 {fmtDate(lot.allotmentDate)}
             </span>
           </div>
           <div className="row">

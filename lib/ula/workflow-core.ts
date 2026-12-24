@@ -157,14 +157,59 @@ export function mergeSettings(s: Partial<Settings> | null): Settings {
 
 // ---------------- rates & values ----------------
 
-/** Site value excl. GST from the rate card; other sizes are prorated from the nearest slab. */
-export function siteValue(kw: number, settings: Settings): number {
-  if (!kw) return 0
-  const exact = settings.rateCard.find((r) => r.kw === kw)
-  if (exact) return exact.rate
-  const sorted = [...settings.rateCard].sort((a, b) => Math.abs(a.kw - kw) - Math.abs(b.kw - kw))
-  const near = sorted[0]
-  return near ? Math.round((near.rate / near.kw) * kw) : 0
+/**
+ * Resolve approved site rate excl. GST strictly from contract rate card (PDF p.5: 1 kW = ₹50,370; 2 kW = ₹88,670)
+ * or exact match in Settings rateCard. Does NOT extrapolate/prorate unsupported capacities.
+ */
+export function getApprovedRateForKw(
+  kw: number,
+  settings: Settings,
+  contract?: Contract
+): { rate: number; supported: boolean } {
+  if (!kw || kw <= 0) return { rate: 0, supported: false }
+  if (contract) {
+    if (kw === 1 && typeof contract.rate1kw === 'number' && contract.rate1kw > 0) {
+      return { rate: contract.rate1kw, supported: true }
+    }
+    if (kw === 2 && typeof contract.rate2kw === 'number' && contract.rate2kw > 0) {
+      return { rate: contract.rate2kw, supported: true }
+    }
+  }
+  const exact = settings.rateCard.find((r) => r.kw === kw && r.rate > 0)
+  if (exact) return { rate: exact.rate, supported: true }
+  return { rate: 0, supported: false }
+}
+
+/** Site value excl. GST from approved rate card only. Returns 0 for unsupported capacities (no assumed proration). */
+export function siteValue(kw: number, settings: Settings, contract?: Contract): number {
+  return getApprovedRateForKw(kw, settings, contract).rate
+}
+
+/** Beneficiary-wise District Share aggregation (government/district share only — zero beneficiary collection). */
+export function lotDistrictShareTotals(lotId: string, bens: Beneficiary[]) {
+  let applicable = 0
+  let received = 0
+  let pending = 0
+  let receivedCount = 0
+  let partialCount = 0
+  let pendingCount = 0
+  let count = 0
+  for (const b of bens) {
+    if (b.lotId !== lotId || stageOf(b) === 'Dropped') continue
+    const ds = b.districtShare
+    if (!ds || ds.status === 'Not Applicable') continue
+    const app = Math.max(0, Number(ds.applicableAmount) || 0)
+    const rec = Math.max(0, Number(ds.receivedAmount) || 0)
+    const pend = Math.max(0, app - rec)
+    applicable += app
+    received += rec
+    pending += pend
+    count++
+    if (app > 0 && rec >= app) receivedCount++
+    else if (rec > 0) partialCount++
+    else pendingCount++
+  }
+  return { applicable, received, pending, count, receivedCount, partialCount, pendingCount }
 }
 
 // ---------------- beneficiary factory ----------------
@@ -522,6 +567,8 @@ export interface LotSummary {
   commissioned: number
   commissionedValue: number
   unfinishedValue: number
+  unsupportedSites: number
+  unsupportedKwList: number[]
   d5: string
   dueDate: string
   daysLeft: number
@@ -529,7 +576,10 @@ export interface LotSummary {
   stageCounts: Record<Stage, number>
   overdue: boolean
   ldWeeks: number
+  /** Current live LD on unfinished lot value (Sec-4 cl. 8.1: 1% of unfinished lot value per week). */
   ldAmount: number
+  /** Historical accrued LD (including late sites subsequently commissioned — used for refund tracking). */
+  ldAccrued: number
   allCommissioned: boolean
   status: 'Allotted' | 'In Execution' | 'Overdue' | 'Commissioned'
 }
@@ -547,7 +597,13 @@ export function siteDueDate(b: Beneficiary, lot: Lot, sla: SlaConfig) {
   return lotDueDate(lot, sla)
 }
 
-export function summarizeLot(lot: Lot, all: Beneficiary[], settings: Settings, asOf = today()): LotSummary {
+export function summarizeLot(
+  lot: Lot,
+  all: Beneficiary[],
+  settings: Settings,
+  asOf = today(),
+  contract?: Contract
+): LotSummary {
   const list = all.filter((b) => b.lotId === lot.id)
   const stageCounts = Object.fromEntries(STAGES.map((s) => [s, 0])) as Record<Stage, number>
   let kw = 0
@@ -555,12 +611,21 @@ export function summarizeLot(lot: Lot, all: Beneficiary[], settings: Settings, a
   let commissioned = 0
   let commissionedValue = 0
   let surveyPending = 0
+  let unsupportedSites = 0
+  const unsupportedKwSet = new Set<number>()
+
   list.forEach((b) => {
     const st = stageOf(b)
     stageCounts[st]++
     if (st === 'Dropped') return
-    kw += b.sanctionedKw || 0
-    const v = siteValue(b.sanctionedKw, settings)
+    const siteKw = Number(b.sanctionedKw) || 0
+    kw += siteKw
+    const rateInfo = getApprovedRateForKw(siteKw, settings, contract)
+    if (!rateInfo.supported) {
+      unsupportedSites++
+      if (siteKw > 0) unsupportedKwSet.add(siteKw)
+    }
+    const v = rateInfo.rate
     value += v
     if (st === 'Commissioned') {
       commissioned++
@@ -568,28 +633,45 @@ export function summarizeLot(lot: Lot, all: Beneficiary[], settings: Settings, a
     }
     if (st === 'Survey') surveyPending++
   })
+
   const activeSites = list.length - stageCounts.Dropped
   const sla = settings.sla
   const d5 = addDays(lot.allotmentDate, sla.surveyDays)
   const dueDate = lotDueDate(lot, sla)
   const daysLeft = daysBetween(asOf, dueDate)
   const allCommissioned = activeSites > 0 && commissioned === activeSites
-  const unfinishedValue = value - commissionedValue
+  const unfinishedValue = Math.max(0, value - commissionedValue)
   const overdue = !allCommissioned && daysLeft < 0
-  // LD: 1% of the value still unfinished, for every week (part week = a week) past the due date.
-  // Computed per site so that LD already accrued stays when a late site is later commissioned.
+
+  // Sec-4 cl. 8.1:
+  // - ldAmount (live): strictly 1% of UNFINISHED lot value per started week past due
+  // - ldAccrued (historical): includes late sites that finished later so refund eligibility can be tracked
   let ldAmount = 0
+  let ldAccrued = 0
   let ldWeeks = 0
   list.forEach((b) => {
     if (stageOf(b) === 'Dropped') return
     const due = siteDueDate(b, lot, sla)
-    const end = isCommissioned(b, settings) ? b.commissioning.commissionedDate : asOf
+    const comm = isCommissioned(b, settings)
+    const end = comm ? b.commissioning.commissionedDate : asOf
     const late = daysBetween(due, end)
     if (late <= 0) return
     const weeks = Math.ceil(late / 7)
-    ldWeeks = Math.max(ldWeeks, weeks)
-    ldAmount += (siteValue(b.sanctionedKw, settings) * sla.ldPercentPerWeek * weeks) / 100
+    const v = getApprovedRateForKw(Number(b.sanctionedKw) || 0, settings, contract).rate
+    const siteLd = (v * sla.ldPercentPerWeek * weeks) / 100
+    ldAccrued += siteLd
+    if (!comm) {
+      ldWeeks = Math.max(ldWeeks, weeks)
+      ldAmount += siteLd
+    }
   })
+
+  // Also ensure lot-level overdue week reflects unfinished value rule
+  if (overdue && ldWeeks === 0) {
+    ldWeeks = Math.ceil(-daysLeft / 7)
+    ldAmount = (unfinishedValue * sla.ldPercentPerWeek * ldWeeks) / 100
+  }
+
   const status: LotSummary['status'] = allCommissioned
     ? 'Commissioned'
     : overdue
@@ -597,6 +679,7 @@ export function summarizeLot(lot: Lot, all: Beneficiary[], settings: Settings, a
       : list.length && stageCounts.Survey < list.length
         ? 'In Execution'
         : 'Allotted'
+
   return {
     lot,
     sites: list.length,
@@ -606,6 +689,8 @@ export function summarizeLot(lot: Lot, all: Beneficiary[], settings: Settings, a
     commissioned,
     commissionedValue,
     unfinishedValue,
+    unsupportedSites,
+    unsupportedKwList: Array.from(unsupportedKwSet).sort((a, b) => a - b),
     d5,
     dueDate,
     daysLeft,
@@ -614,16 +699,65 @@ export function summarizeLot(lot: Lot, all: Beneficiary[], settings: Settings, a
     overdue,
     ldWeeks,
     ldAmount,
+    ldAccrued,
     allCommissioned,
     status,
   }
 }
 
-/** Total LD for a package, capped at ldCapPercent of contract value. */
-export function packageLd(contract: Contract | undefined, lots: LotSummary[], sla: SlaConfig) {
+/** Total LD for a package, capped at ldCapPercent of contract value, separating accrued, refund-eligible, and net LD. */
+export function packageLd(
+  contract: Contract | undefined,
+  lots: LotSummary[],
+  sla: SlaConfig,
+  refundRows: LdRefundRow[] = []
+) {
   const raw = lots.reduce((s, l) => s + l.ldAmount, 0)
+  const accrued = lots.reduce((s, l) => s + l.ldAccrued, 0)
   const cap = contract ? (contract.contractValue * sla.ldCapPercent) / 100 : Infinity
-  return { raw, cap, applied: Math.min(raw, cap) }
+  const applied = Math.min(raw, cap)
+  const accruedCapped = Math.min(accrued, cap)
+  const lotIds = new Set(lots.map((l) => l.lot.id))
+  const refundEligible = refundRows
+    .filter((r) => lotIds.has(r.lot.lot.id) && r.status === 'Refund eligible')
+    .reduce((s, r) => s + r.lot.ldAccrued, 0)
+  const cappedRefund = Math.min(refundEligible, accruedCapped)
+  const net = Math.max(0, accruedCapped - cappedRefund)
+  return { raw, accrued, cap, applied, accruedCapped, refundEligible: cappedRefund, net }
+}
+
+/** Single source of truth for portfolio-wide LD across Dashboard, Lot Register, Reports, and Refund Tracker. */
+export function portfolioLdSummary(
+  contracts: Contract[],
+  summaries: LotSummary[],
+  all: Beneficiary[],
+  settings: Settings
+) {
+  const refundRows = ldRefundTracker(summaries, all, settings)
+  const byContract = new Map<string, LotSummary[]>()
+  for (const s of summaries) {
+    const key = s.lot.contractId || '__unlinked__'
+    const arr = byContract.get(key) || []
+    arr.push(s)
+    byContract.set(key, arr)
+  }
+  let raw = 0
+  let accrued = 0
+  let applied = 0
+  let refundEligible = 0
+  let net = 0
+  const contractBreakdown: { contract?: Contract; lots: LotSummary[]; ld: ReturnType<typeof packageLd> }[] = []
+  for (const [cid, ls] of byContract.entries()) {
+    const c = contracts.find((x) => x.id === cid)
+    const ld = packageLd(c, ls, settings.sla, refundRows)
+    raw += ld.raw
+    accrued += ld.accrued
+    applied += ld.applied
+    refundEligible += ld.refundEligible
+    net += ld.net
+    contractBreakdown.push({ contract: c, lots: ls, ld })
+  }
+  return { raw, accrued, applied, refundEligible, net, refundRows, contractBreakdown }
 }
 
 /**

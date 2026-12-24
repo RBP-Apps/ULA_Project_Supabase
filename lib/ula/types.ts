@@ -92,6 +92,33 @@ export interface Settings {
 
 // ---------- Lots & Beneficiaries ----------
 
+export interface LotCorrectionRequest {
+  id: string
+  type: 'add' | 'edit' | 'delete'
+  beneficiaryId?: string
+  beneficiaryLabel: string
+  fieldChanges: Record<string, { oldValue: string; newValue: string }>
+  reason: string
+  requestedBy: string
+  requestedAt: string
+  status: 'Pending' | 'Approved' | 'Rejected'
+  reviewedBy?: string
+  reviewedAt?: string
+  reviewRemarks?: string
+}
+
+export interface DistrictShareRecord {
+  applicableAmount: number
+  receivedAmount: number
+  pendingAmount: number
+  status: 'Pending' | 'Partial' | 'Received' | 'Not Applicable'
+  receiptDate: string
+  referenceNo: string
+  remarks: string
+  updatedAt?: string
+  updatedBy?: string
+}
+
 export interface Lot {
   id: string
   serialNo?: string
@@ -109,6 +136,8 @@ export interface Lot {
   feasibilityReportRef?: string
   materialReadyAt?: string
   materialReadyPartial?: boolean
+  capacityMix?: Record<string, number> // e.g. { "1": 10, "2": 20 } allotted count by kW for D0 planning
+  correctionRequests?: LotCorrectionRequest[]
   remarks: string
   createdAt: string
   createdBy: string
@@ -247,6 +276,7 @@ export interface Beneficiary {
   qc: QcData
   portal: PortalData
   commissioning: CommissioningData
+  districtShare?: DistrictShareRecord
   createdAt: string
   updatedAt: string
 }

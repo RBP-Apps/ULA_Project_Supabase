@@ -25,6 +25,7 @@ import {
 } from '../ui'
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
 import { SurveyFormModal } from './SurveyFormModal'
+import { ProcessActionButton } from '../ProcessAction'
 import { QueueFilters, applyQueueFilter, EMPTY_FILTER } from './QueueFilters'
 import { useBeneficiaries, useLots, useIps, useIpMap, useLotMap, useWorkOrders, useContractSerial, updateBeneficiary } from '@/lib/ula/data'
 import { patch, logActivity } from '@/lib/ula/storage'
@@ -218,19 +219,35 @@ export function SurveyView() {
                                 <Eye className="w-3.5 h-3.5" />
                               </button>
                               {tab === 'CSPDCL review' ? (
-                                <button type="button" className="primary-btn btn-sm" onClick={() => setReview(b)}>
-                                  <Gavel className="w-3 h-3" /> Record decision
-                                </button>
-                              ) : tab === 'Dropped' ? null : (
-                                <button
-                                  type="button"
-                                  className="primary-btn btn-sm"
-                                  disabled={!ok}
-                                  title={ok ? '' : 'Assign this site to an IP work order first'}
-                                  onClick={() => (ok ? setOpen(b.id) : toast('Assign this site to an IP work order first', 'error'))}
-                                >
-                                  <ClipboardCheck className="w-3 h-3" /> {tab === 'Awaiting review' ? 'Review' : b.survey.status === 'Pending' && !b.survey.surveyDate ? 'Start survey' : 'Continue'}
-                                </button>
+                                <ProcessActionButton
+                                  status="action-required"
+                                  basePath="/survey"
+                                  tab="CSPDCL review"
+                                  responsibleRole="Liaison team (district)"
+                                  reason="Awaiting CSPDCL feasibility decision"
+                                  onClick={() => setReview(b)}
+                                  compact
+                                />
+                              ) : tab === 'Dropped' ? null : !ok ? (
+                                <ProcessActionButton
+                                  status="blocked"
+                                  href={`/work-orders?focus=${encodeURIComponent(b.lotId)}`}
+                                  basePath="/work-orders"
+                                  responsibleRole="Project Coordinator"
+                                  reason="No active IP work order assigned"
+                                  compact
+                                />
+                              ) : (
+                                <ProcessActionButton
+                                  status={today() > due ? 'overdue' : b.survey.status === 'Returned' ? 'action-required' : 'pending'}
+                                  basePath="/survey"
+                                  tab={tab}
+                                  responsibleRole="Survey team / IP surveyor"
+                                  reason={today() > due ? 'Survey past D5 deadline' : b.survey.status === 'Returned' ? 'Survey returned for correction' : 'Survey pending'}
+                                  dueDate={due}
+                                  onClick={() => setOpen(b.id)}
+                                  compact
+                                />
                               )}
                             </div>
                           </td>

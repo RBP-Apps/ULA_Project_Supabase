@@ -24,6 +24,7 @@ import { updateBeneficiary, useBeneficiaries, useLotMap, useIpMap } from '@/lib/
 import { INSTALL_CHECKLIST, INSTALL_PHOTOS, installationGate, nowIso, today, useSettings, fmtDate } from '@/lib/ula/workflow'
 import type { Beneficiary, InstallationData } from '@/lib/ula/types'
 import { lastQcEvent } from './QueueFilters'
+import { SerialScannerModal } from './SerialScannerModal'
 
 /** Mobile-first installation checklist for one site. Read-only once submitted to QC. */
 export function InstallationForm({ b, onClose }: { b: Beneficiary; onClose: () => void }) {
@@ -34,6 +35,7 @@ export function InstallationForm({ b, onClose }: { b: Beneficiary; onClose: () =
   const ips = useIpMap()
   const [d, setD] = useState<InstallationData>(() => ({ ...b.installation, checklist: { ...b.installation.checklist }, photos: { ...b.installation.photos } }))
   const [serialText, setSerialText] = useState(b.installation.moduleSerialsScanned.join('\n'))
+  const [scannerOpen, setScannerOpen] = useState(false)
   const readOnly = b.installation.status === 'Submitted'
   const set = <K extends keyof InstallationData>(k: K, v: InstallationData[K]) => setD((x) => ({ ...x, [k]: v }))
 
@@ -191,7 +193,19 @@ export function InstallationForm({ b, onClose }: { b: Beneficiary; onClose: () =
         <FormSection title="Serial re-scan and data logger" icon={ScanLine}>
           <div className="form-grid">
             <label className="field span-2">
-              <span>Module serials scanned at site (one per line) *</span>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                <span>Module serials scanned at site (one per line) *</span>
+                {!readOnly && d.status !== 'Not Started' && (
+                  <button
+                    type="button"
+                    className="outline-btn btn-sm"
+                    onClick={() => setScannerOpen(true)}
+                  >
+                    <Camera className="w-3.5 h-3.5 text-teal-600" />
+                    <span>Scan with Camera</span>
+                  </button>
+                )}
+              </div>
               <textarea rows={4} value={serialText} onChange={(e) => setSerialText(e.target.value)} style={{ fontFamily: 'monospace' }} placeholder={b.moduleSerials.length ? 'Scan or type each module serial' : 'No module serials were dispatched against this site'} />
               <small className="hint">
                 Dispatched: {b.moduleSerials.length} · matched: {matched.length}
@@ -256,6 +270,23 @@ export function InstallationForm({ b, onClose }: { b: Beneficiary; onClose: () =
       <small className="muted">
         <Gauge className="w-3 h-3 inline" /> Site goes to QC only when every field and photo is filled.
       </small>
+      {scannerOpen && (
+        <SerialScannerModal
+          existingSerials={scanned}
+          expectedSerials={b.moduleSerials}
+          onAddSerial={(serial) =>
+            setSerialText((prev) => {
+              const existing = prev
+                .split(/[\s,;]+/)
+                .map((s) => s.trim())
+                .filter(Boolean)
+              if (existing.some((s) => s.toUpperCase() === serial.toUpperCase())) return prev
+              return [...existing, serial].join('\n')
+            })
+          }
+          onClose={() => setScannerOpen(false)}
+        />
+      )}
     </Modal>
   )
 }

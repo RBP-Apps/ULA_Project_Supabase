@@ -43,12 +43,16 @@ export const usePurchaseOrders = () => useCollection<PurchaseOrder>('purchaseOrd
 export const useStockMoves = () => useCollection<StockMove>('stockMoves')
 export const useDispatches = () => useCollection<Dispatch>('dispatches')
 
-/** Lot summaries (clock, value, LD, stage counts) recomputed from live database records. */
+/** Lot summaries (clock, value, LD, stage counts) recomputed from live database records using contract rate card. */
 export function useLotSummaries(): LotSummary[] {
   const lots = useLots()
   const bens = useBeneficiaries()
+  const contracts = useContracts()
   const settings = useSettings()
-  return useMemo(() => lots.map((l) => summarizeLot(l, bens, settings)), [lots, bens, settings])
+  return useMemo(() => {
+    const cMap = new Map(contracts.map((c) => [c.id, c]))
+    return lots.map((l) => summarizeLot(l, bens, settings, undefined, cMap.get(l.contractId)))
+  }, [lots, bens, contracts, settings])
 }
 
 export function useLotMap() {

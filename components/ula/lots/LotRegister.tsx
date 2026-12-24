@@ -5,9 +5,10 @@ import Link from 'next/link'
 import { Plus, Search, Eye, Pencil, Trash2, BriefcaseBusiness, Lock, Download } from 'lucide-react'
 import { PageHeader, MiniStat, EmptyBlock, DaysChip, ProgressBar, Chip, usePaged, Pager, useSort, confirmAction, reportSave, useUserName, SerialBadge, RegDateCell, RegDateRangeFilter, matchesRegDate } from '../ui'
 import { LotFormModal } from './LotFormModal'
+import { ProcessActionButton } from '../ProcessAction'
 import { useContracts, useLotSummaries, useBeneficiaries, useWorkOrders } from '@/lib/ula/data'
 import { removeWhere, remove, logActivity } from '@/lib/ula/storage'
-import { fmtDate, fmtInrShort, downloadCsv, useSettings, ldRefundTracker, LD_REFUND_DEADLINE } from '@/lib/ula/workflow'
+import { fmtDate, fmtInrShort, downloadCsv, useSettings, ldRefundTracker, portfolioLdSummary, LD_REFUND_DEADLINE } from '@/lib/ula/workflow'
 import { deleteFile } from '@/lib/ula/files'
 import type { Lot, Beneficiary, WorkOrder } from '@/lib/ula/types'
 
@@ -34,9 +35,25 @@ export function LotRegister() {
     return c ? c.serialNo || c.id : undefined
   }
 
+  const ldPortfolio = useMemo(
+    () => portfolioLdSummary(contracts, summaries, bens, settings),
+    [contracts, summaries, bens, settings]
+  )
+
   const filtered = summaries.filter((s) => {
     const t = q.toLowerCase()
-    const hit = !t || [cSerial(s.lot.contractId), s.lot.serialNo, s.lot.id, s.lot.lotNo, s.lot.allotmentLetterNo, s.lot.district, s.lot.division, s.lot.circle].some((x) => x?.toLowerCase().includes(t))
+    const hit =
+      !t ||
+      [
+        cSerial(s.lot.contractId),
+        s.lot.serialNo,
+        s.lot.id,
+        s.lot.lotNo,
+        s.lot.allotmentLetterNo,
+        s.lot.district,
+        s.lot.division,
+        s.lot.circle,
+      ].some((x) => x?.toLowerCase().includes(t))
     return hit && (status === 'All' || s.status === status) && (!pkg || s.lot.contractId === pkg) && (!district || s.lot.district === district) && matchesRegDate(s.lot.createdAt, fromDate, toDate)
   })
   const { sorted, header } = useSort(filtered, { key: 'created', dir: -1 }, (s, k) =>
@@ -49,7 +66,10 @@ export function LotRegister() {
     sites: summaries.reduce((a, s) => a + s.activeSites, 0),
     kw: summaries.reduce((a, s) => a + s.kw, 0),
     overdue: summaries.filter((s) => s.overdue).length,
-    ld: summaries.reduce((a, s) => a + s.ldAmount, 0),
+    ldApplied: ldPortfolio.applied,
+    ldAccrued: ldPortfolio.accrued,
+    ldRefund: ldPortfolio.refundEligible,
+    ldNet: ldPortfolio.net,
     commissioned: summaries.reduce((a, s) => a + s.commissioned, 0),
   }
 
@@ -71,8 +91,10 @@ export function LotRegister() {
 
   const exportCsv = () => {
     downloadCsv('lot-register.csv', [
-      ['Lot', 'Package', 'Letter no.', 'D0', 'D5', 'Due', 'District', 'Circle', 'Division', 'Sites', 'kW', 'Value', 'Commissioned', 'Status', 'LD'],
+      ['Contract Serial No.', 'Lot Serial No.', 'Lot', 'Package', 'Letter no.', 'D0', 'D5', 'Due', 'District', 'Circle', 'Division', 'Active Sites', 'kW', 'Value', 'Commissioned', 'Status', 'Unfinished LD', 'Accrued LD'],
       ...sorted.map((s) => [
+        cSerial(s.lot.contractId) || '',
+        s.lot.serialNo || s.lot.id,
         s.lot.lotNo,
         contracts.find((c) => c.id === s.lot.contractId)?.packageCode || '',
         s.lot.allotmentLetterNo,
@@ -88,6 +110,7 @@ export function LotRegister() {
         s.commissioned,
         s.status,
         Math.round(s.ldAmount),
+        Math.round(s.ldAccrued),
       ]),
     ])
   }
@@ -112,10 +135,11 @@ export function LotRegister() {
 
       <div className="mini-stats">
         <MiniStat label="Lots" value={totals.lots} onClick={() => setStatus('All')} active={status === 'All'} />
-        <MiniStat label="Active sites" value={totals.sites} hint={`${totals.kw.toLocaleString('en-IN')} kW`} />
+        <MiniStat label="Active sites" value={totals.sites} hint={`${totals.kw.toLocaleString('en-IN')} kW (excl. dropped)`} />
         <MiniStat label="Commissioned sites" value={totals.commissioned} tone="good" onClick={() => setStatus('Commissioned')} active={status === 'Commissioned'} />
         <MiniStat label="Lots past due" value={totals.overdue} tone={totals.overdue ? 'bad' : undefined} onClick={() => setStatus('Overdue')} active={status === 'Overdue'} />
-        <MiniStat label="LD exposure (live)" value={fmtInrShort(totals.ld)} tone={totals.ld ? 'bad' : undefined} hint={`${settings.sla.ldPercentPerWeek}% of unfinished value / week`} />
+        <MiniStat label="LD (live, capped)" value={fmtInrShort(totals.ldApplied)} tone={totals.ldApplied ? 'bad' : undefined} hint={`${settings.sla.ldPercentPerWeek}% unfinished / wk · ${settings.sla.ldCapPercent}% cap`} />
+        <MiniStat label="Accrued / Net LD" value={fmtInrShort(totals.ldNet)} tone={totals.ldNet ? 'warn' : 'good'} hint={`Accrued ${fmtInrShort(totals.ldAccrued)} · Refund ${fmtInrShort(totals.ldRefund)}`} />
       </div>
 
       <section className="card table-card">
@@ -165,7 +189,8 @@ export function LotRegister() {
               <table>
                 <thead>
                   <tr>
-                    <th>Serial No.</th>
+                    <th>Contract Serial No.</th>
+                    <th>Lot Serial No.</th>
                     {header('created', 'Register Date')}
                     {header('lot', 'Lot No.')}
                     <th>Allotment Letter No.</th>
@@ -197,7 +222,8 @@ export function LotRegister() {
                     const woCount = wos.filter((w) => w.lotId === s.lot.id).length
                     return (
                       <tr key={s.lot.id}>
-                        <td data-label="Serial No."><SerialBadge value={c?.serialNo || c?.id || s.lot.serialNo} fallback={s.lot.id} /></td>
+                        <td data-label="Contract Serial No."><SerialBadge value={c?.serialNo || c?.id} fallback="—" /></td>
+                        <td data-label="Lot Serial No."><SerialBadge value={s.lot.serialNo && !s.lot.serialNo.startsWith('CTR-') ? s.lot.serialNo : s.lot.id} fallback={s.lot.id} /></td>
                         <td data-label="Register Date"><RegDateCell value={s.lot.createdAt} /></td>
                         <td data-label="Lot No.">
                           <Link href={`/lots/${s.lot.id}`} className="cell-title">
@@ -245,6 +271,26 @@ export function LotRegister() {
                         <td data-label="Work Orders" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{woCount}</td>
                         <td data-label="Actions" className="text-right sticky-action-cell">
                           <div className="row-actions">
+                            {!s.lot.listLocked ? (
+                              <ProcessActionButton
+                                status={s.sites === 0 ? 'blocked' : 'action-required'}
+                                href={`/lots/${s.lot.id}?focus=${encodeURIComponent(s.lot.id)}`}
+                                basePath="/lots"
+                                responsibleRole="Project Coordinator"
+                                reason={s.sites === 0 ? 'No beneficiaries imported' : 'Beneficiary list not locked'}
+                                compact
+                              />
+                            ) : s.overdue ? (
+                              <ProcessActionButton
+                                status="overdue"
+                                href={`/lots/${s.lot.id}?focus=${encodeURIComponent(s.lot.id)}`}
+                                basePath="/lots"
+                                responsibleRole="Project Head"
+                                reason="Lot past commissioning due date"
+                                dueDate={s.dueDate}
+                                compact
+                              />
+                            ) : null}
                             <Link href={`/lots/${s.lot.id}`} className="action-icon-btn" title="Open lot">
                               <Eye className="w-3.5 h-3.5" />
                             </Link>
@@ -297,7 +343,8 @@ function LdRefundSection() {
           <thead>
             <tr>
               <th>Delayed Lot</th>
-              <th>LD Accrued</th>
+              <th>Accrued LD</th>
+              <th>Unfinished LD</th>
               <th>Completed</th>
               <th>Next Lot</th>
               <th>Next Lot Due Date</th>
@@ -309,7 +356,8 @@ function LdRefundSection() {
             {rows.map((r) => (
               <tr key={r.lot.lot.id}>
                 <td data-label="Delayed Lot" className="strong-cell">{r.lot.lot.lotNo}</td>
-                <td data-label="LD Accrued">{fmtInrShort(r.lot.ldAmount)}</td>
+                <td data-label="Accrued LD">{fmtInrShort(r.lot.ldAccrued)}</td>
+                <td data-label="Unfinished LD">{fmtInrShort(r.lot.ldAmount)}</td>
                 <td data-label="Completed">{r.completedOn ? fmtDate(r.completedOn) : '—'}</td>
                 <td data-label="Next Lot">{r.nextLot ? r.nextLot.lot.lotNo : '—'}</td>
                 <td data-label="Next Lot Due Date">{r.nextLot ? fmtDate(r.nextLot.dueDate) : '—'}</td>
