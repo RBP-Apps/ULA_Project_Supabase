@@ -1973,3 +1973,543 @@ th.sortable:hover { color: #3b535d; }
 .rpt-entity-Payment { background: #fef3c7; color: #b45309; }
 .rpt-entity-Contract { background: #ffe4e6; color: #be123c; }
 .rpt-entity-default { background: #f1f5f9; color: #475569; }
+
+/* =====================================================================
+   Unified 6-Breakpoint Responsive Optimization System
+   320-375 (Small Mobile) | 376-480 (Mobile) | 481-767 (Large Mobile)
+   768-1024 (Tablet) | 1025-1440 (Laptop) | 1441+ (Desktop)
+   ===================================================================== */
+
+html,
+body {
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+}
+.app-shell,
+.main-content,
+.content-scroll {
+  min-width: 0;
+  overflow-x: clip;
+}
+.content-scroll {
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Smooth modern card & button polish across all viewports */
+.card {
+  transition: box-shadow 0.16s ease, border-color 0.16s ease;
+}
+.primary-btn,
+.outline-btn,
+.secondary-btn,
+.danger-btn {
+  transition: transform 0.12s ease, box-shadow 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+.primary-btn svg,
+.outline-btn svg,
+.secondary-btn svg,
+.danger-btn svg {
+  flex-shrink: 0;
+}
+
+/* Large Desktop (1441px+): balanced max-width, never stretched */
+@media (min-width: 1441px) {
+  .page-wrap {
+    max-width: 1580px;
+    margin-inline: auto;
+    padding: 22px 28px 34px;
+  }
+}
+
+/* Laptop (1025px - 1440px): crisp enterprise proportions */
+@media (min-width: 1025px) and (max-width: 1440px) {
+  .page-wrap {
+    padding: 18px 20px 28px;
+  }
+  .sidebar {
+    width: 238px;
+    flex-basis: 238px;
+  }
+  .topbar {
+    padding: 0 20px;
+  }
+  .page-heading h1 {
+    font-size: 21px;
+  }
+}
+
+/* Tablet (768px - 1024px) */
+@media (min-width: 768px) and (max-width: 1024px) {
+  .page-wrap {
+    padding: 14px 16px 24px;
+  }
+  .topbar {
+    height: 56px;
+    padding: 0 14px;
+  }
+  .page-heading {
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .page-heading h1 {
+    font-size: 19px;
+    line-height: 1.25;
+  }
+  .page-heading p {
+    font-size: 12px;
+  }
+  .mini-stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .rpt-kpi-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .tab-bar {
+    padding: 5px 6px;
+    gap: 5px;
+  }
+  .tab-arrow {
+    display: none;
+  }
+  .tab-btn {
+    padding: 6px 10px;
+    font-size: 11px;
+  }
+  .search-box {
+    max-width: 220px;
+  }
+}
+
+/* All Mobile Viewports (<= 767px): compact, clean, zero horizontal overflow */
+@media (max-width: 767px) {
+  .page-wrap {
+    padding: 11px 11px 22px;
+    gap: 10px;
+  }
+  .page-heading {
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .page-heading .eyebrow {
+    font-size: 9.5px;
+    letter-spacing: 0.06em;
+  }
+  .page-heading h1 {
+    font-size: 18px;
+    line-height: 1.25;
+    margin: 3px 0 3px;
+  }
+  .page-heading p {
+    font-size: 11.5px;
+    line-height: 1.4;
+    margin: 0;
+  }
+  .heading-actions {
+    width: 100%;
+    gap: 6px;
+  }
+  .heading-actions .primary-btn,
+  .heading-actions .outline-btn,
+  .heading-actions .secondary-btn {
+    padding: 7px 11px;
+    font-size: 11px;
+    min-height: 34px;
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  /* Compact topbar */
+  .topbar {
+    height: 52px;
+    padding: 0 10px;
+    gap: 6px;
+  }
+  .topbar-left {
+    gap: 6px;
+    min-width: 0;
+    flex: 1;
+  }
+  .topbar-right {
+    gap: 5px;
+    flex-shrink: 0;
+  }
+  .icon-btn {
+    width: 32px;
+    height: 32px;
+  }
+  .breadcrumbs strong {
+    font-size: 12.5px;
+    max-width: 118px;
+  }
+
+  /* Sleek compact scrollable tabs without noisy arrows */
+  .tab-bar {
+    padding: 4px;
+    gap: 4px;
+    border-radius: 10px;
+    margin-bottom: 11px;
+    scroll-snap-type: x proximity;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .tab-bar::-webkit-scrollbar {
+    display: none;
+  }
+  .tab-arrow {
+    display: none;
+  }
+  .tab-btn,
+  .tab-bar button {
+    padding: 6px 9px;
+    font-size: 10.5px;
+    border-radius: 7px;
+    gap: 5px;
+    scroll-snap-align: start;
+  }
+  .tab-step-num {
+    width: 15px;
+    height: 15px;
+    font-size: 8.5px;
+  }
+  .tab-count {
+    font-size: 9px;
+    padding: 0 5px;
+  }
+
+  /* Compact balanced KPI cards */
+  .stat-grid,
+  .mini-stats,
+  .rpt-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+    margin-bottom: 12px !important;
+  }
+  .stat-card,
+  .mini-stat,
+  .rpt-kpi-card {
+    padding: 10px 11px !important;
+    border-radius: 10px !important;
+    gap: 3px !important;
+  }
+  .stat-label,
+  .mini-stat span,
+  .rpt-kpi-label {
+    font-size: 9.5px !important;
+    line-height: 1.25;
+  }
+  .stat-value,
+  .mini-stat strong,
+  .rpt-kpi-value {
+    font-size: 17px !important;
+    line-height: 1.15;
+  }
+  .stat-foot,
+  .mini-stat small,
+  .rpt-kpi-hint {
+    font-size: 9.5px !important;
+    line-height: 1.25;
+  }
+  .stat-icon,
+  .rpt-kpi-icon {
+    width: 24px !important;
+    height: 24px !important;
+    border-radius: 7px !important;
+  }
+  .stat-icon svg,
+  .rpt-kpi-icon svg {
+    width: 13px !important;
+    height: 13px !important;
+  }
+
+  /* Compact cards & sections */
+  .section-card,
+  .card {
+    border-radius: 10px !important;
+  }
+  .section-card {
+    padding: 12px !important;
+  }
+  .section-title {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .section-title h3 {
+    font-size: 13.5px;
+  }
+  .section-title p {
+    font-size: 11px;
+  }
+  .toolbar-row,
+  .table-toolbar {
+    padding: 10px !important;
+    gap: 7px !important;
+  }
+  .filter-select,
+  .table-filter-group {
+    font-size: 11px !important;
+    padding: 6px 8px !important;
+    min-height: 33px;
+  }
+  .table-filter-group input[type='date'] {
+    min-width: 0;
+    width: 100px !important;
+    font-size: 10.5px !important;
+  }
+
+  /* Compact modals & forms (touch-friendly, never oversized) */
+  .drawer-backdrop {
+    padding: 0 !important;
+    align-items: flex-end !important;
+  }
+  .ula-modal,
+  .ula-modal.wide,
+  .ula-modal.narrow,
+  .drawer-panel.contract-modal-panel {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: 92dvh !important;
+    border-radius: 14px 14px 0 0 !important;
+    margin: 0 !important;
+  }
+  .drawer-header {
+    padding: 11px 13px !important;
+  }
+  .drawer-header h2 {
+    font-size: 15px !important;
+    line-height: 1.25;
+  }
+  .form-scroll {
+    padding: 11px 12px !important;
+    gap: 11px !important;
+  }
+  .form-section {
+    padding: 10px 11px !important;
+    border-radius: 9px !important;
+  }
+  .form-section-title h3 {
+    font-size: 12.5px !important;
+  }
+  .field > span {
+    font-size: 10.5px !important;
+  }
+  .field input,
+  .field select,
+  .field textarea,
+  .text-input {
+    font-size: 13px !important;
+    padding: 7px 9px !important;
+  }
+  .drawer-footer {
+    padding: 10px 12px !important;
+    gap: 6px !important;
+  }
+  .drawer-footer .primary-btn,
+  .drawer-footer .secondary-btn,
+  .drawer-footer .outline-btn {
+    padding: 8px 10px !important;
+    font-size: 11.5px !important;
+    min-height: 36px;
+  }
+
+  /* Compact Report visuals */
+  .rpt-donut-box {
+    width: 170px;
+    height: 170px;
+  }
+  .rpt-donut-box svg {
+    width: 170px;
+    height: 170px;
+  }
+  .rpt-donut-center strong {
+    font-size: 18px;
+  }
+  .rpt-guide-banner {
+    padding: 9px 11px;
+    font-size: 11px;
+    margin-bottom: 10px;
+  }
+  .rpt-source-card {
+    padding: 11px 12px;
+  }
+  .rpt-source-amount {
+    font-size: 17px;
+  }
+
+  /* ContractList & generic mobile table cards — override desktop inline minWidths cleanly */
+  .contract-table-wrap {
+    max-height: none !important;
+    overflow-x: visible !important;
+  }
+  table.contract-register-table {
+    width: 100% !important;
+    min-width: 0 !important;
+    display: block !important;
+  }
+  table.contract-register-table tbody td {
+    min-width: 0 !important;
+    max-width: none !important;
+    width: 100% !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere !important;
+    padding: 5px 0 !important;
+  }
+  .table-wrap table:not(.no-card-view) tbody,
+  .table-scroll table:not(.no-card-view) tbody {
+    gap: 9px !important;
+    padding: 9px 8px !important;
+  }
+  .table-wrap table:not(.no-card-view) tbody tr,
+  .table-scroll table:not(.no-card-view) tbody tr {
+    padding: 10px 11px !important;
+    border-radius: 10px !important;
+  }
+  .table-wrap table:not(.no-card-view) tbody tr td,
+  .table-scroll table:not(.no-card-view) tbody tr td {
+    padding: 5px 0 !important;
+    font-size: 11px !important;
+    align-items: flex-start !important;
+    gap: 8px;
+  }
+  .table-wrap table:not(.no-card-view) tbody tr td::before,
+  .table-scroll table:not(.no-card-view) tbody tr td::before {
+    font-size: 9px !important;
+    letter-spacing: 0.03em;
+    max-width: 44%;
+    padding-top: 1px;
+  }
+  .table-wrap table:not(.no-card-view) tbody tr td .row-actions,
+  .table-scroll table:not(.no-card-view) tbody tr td .row-actions {
+    flex-wrap: wrap !important;
+    gap: 5px !important;
+  }
+
+  /* Process queue & focus banners compact */
+  .pq-head {
+    padding: 10px 12px;
+  }
+  .pq-head h3 {
+    font-size: 13px;
+  }
+  .pq-item {
+    padding: 9px 12px;
+    gap: 8px;
+  }
+  .pq-item-title {
+    font-size: 11.5px;
+    gap: 5px;
+  }
+  .pq-item-reason {
+    font-size: 10.5px;
+  }
+  .pf-meta {
+    gap: 7px;
+    font-size: 10px;
+  }
+  .process-focus-banner {
+    margin: 8px 10px 0 !important;
+    padding: 9px 11px !important;
+    gap: 8px !important;
+  }
+  .pf-head {
+    font-size: 11.5px;
+  }
+  .pf-reason {
+    font-size: 11px;
+  }
+  .swg-topbar-btn {
+    padding: 5px 7px !important;
+    min-width: 32px;
+    justify-content: center;
+  }
+  .swg-topbar-btn-label {
+    display: none;
+  }
+}
+
+/* Mobile (376px - 480px) */
+@media (max-width: 480px) {
+  .page-wrap {
+    padding: 9px 9px 18px;
+  }
+  .page-heading h1 {
+    font-size: 16.5px;
+  }
+  .topbar .search-box {
+    width: 34px !important;
+    padding: 6px 8px !important;
+    justify-content: center;
+  }
+  .topbar .search-box input {
+    width: 0;
+    padding: 0;
+    border: 0;
+    opacity: 0;
+  }
+  .topbar .search-box:focus-within input {
+    width: 100%;
+    opacity: 1;
+  }
+  .stat-value,
+  .mini-stat strong,
+  .rpt-kpi-value {
+    font-size: 15.5px !important;
+  }
+  .rpt-donut-box,
+  .rpt-donut-box svg {
+    width: 155px;
+    height: 155px;
+  }
+}
+
+/* Small Mobile (320px - 375px) */
+@media (max-width: 375px) {
+  .page-wrap {
+    padding: 8px 7px 16px;
+  }
+  .page-heading h1 {
+    font-size: 15.5px;
+  }
+  .breadcrumbs strong {
+    max-width: 96px;
+    font-size: 11.5px;
+  }
+  .stat-grid,
+  .mini-stats,
+  .rpt-kpi-grid {
+    gap: 6px !important;
+  }
+  .stat-card,
+  .mini-stat,
+  .rpt-kpi-card {
+    padding: 8px 9px !important;
+  }
+  .stat-value,
+  .mini-stat strong,
+  .rpt-kpi-value {
+    font-size: 14.5px !important;
+  }
+  .stat-label,
+  .mini-stat span,
+  .rpt-kpi-label {
+    font-size: 9px !important;
+  }
+  .primary-btn,
+  .outline-btn,
+  .secondary-btn {
+    padding: 6px 9px;
+    font-size: 10.5px;
+  }
+  .tab-btn,
+  .tab-bar button {
+    padding: 5px 8px;
+    font-size: 10px;
+  }
+}

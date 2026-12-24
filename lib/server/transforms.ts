@@ -29,11 +29,15 @@ export const ALLOWED_COLLECTIONS = new Set(Object.keys(TABLE_MAP))
 
 export function camelToSnake(str: string): string {
   if (str === 'by') return 'by_user'
+  if (str === 'rate1kw') return 'rate_1kw'
+  if (str === 'rate2kw') return 'rate_2kw'
   return str.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
 }
 
 export function snakeToCamel(str: string): string {
   if (str === 'by_user') return 'by'
+  if (str === 'rate_1kw') return 'rate1kw'
+  if (str === 'rate_2kw') return 'rate2kw'
   return str.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase())
 }
 

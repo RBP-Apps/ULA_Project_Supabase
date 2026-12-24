@@ -797,73 +797,21 @@ export function ContractList() {
 
   return (
     <div className="page-wrap">
-      {/* Header */}
-      {/* <div className="page-header">
+      <div className="page-heading">
         <div>
           <span className="eyebrow">Project Setup · Stage 1</span>
-          <h1>Contract & Compliance Register</h1>
-          <p className="text-sm text-slate-500">
+          <h1>Contract &amp; Compliance Register</h1>
+          <p>
             Comprehensive register of all CSPDCL tender packages, LOA terms, PBG guarantees, agreements, GTP approvals, drawings, and insurance.
           </p>
         </div>
-
-        <button type="button" className="primary-btn" onClick={openAddModal}>
-          <Plus className="w-4 h-4" />
-          <span>Add Contract Package</span>
-        </button>
-      </div> */}
-
-      <div
-  className="page-header"
-  style={{
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    width: '100%',
-    gap: '32px',
-    marginBottom: '28px',
-    padding: '8px 0 12px',
-  }}
->
-  <div style={{ flex: 1, minWidth: 0 }}>
-    <span className="eyebrow">
-      Project Setup · Stage 1
-    </span>
-
-    <h1 style={{
-      margin: '10px 0 6px',
-      lineHeight: '1.3'
-    }}>
-      Contract & Compliance Register
-    </h1>
-
-    <p
-      className="text-sm text-slate-500"
-      style={{
-        margin: 0,
-        lineHeight: '1.6'
-      }}
-    >
-      Comprehensive register of all CSPDCL tender packages, LOA terms, PBG guarantees, agreements, GTP approvals, drawings, and insurance.
-    </p>
-  </div>
-
-  <button
-    type="button"
-    className="primary-btn"
-    onClick={openAddModal}
-    style={{
-      marginLeft: 'auto',
-      flexShrink: 0,
-      whiteSpace: 'nowrap',
-      padding: '12px 20px',
-      alignSelf: 'center'
-    }}
-  >
-    <Plus className="w-4 h-4" />
-    <span>Add Contract Package</span>
-  </button>
-</div>
+        <div className="heading-actions">
+          <button type="button" className="primary-btn" onClick={openAddModal}>
+            <Plus className="w-4 h-4" />
+            <span>Add Contract Package</span>
+          </button>
+        </div>
+      </div>
 
       {/* Summary KPI Cards */}
       <div className="stat-grid contract-stats">
@@ -940,7 +888,7 @@ export function ContractList() {
       <section className="card table-card">
         {/* Table Toolbar */}
         <div className="table-toolbar" style={{ flexWrap: 'wrap', gap: 12 }}>
-          <div className="search-box table-search" style={{ minWidth: 260 }}>
+          <div className="search-box table-search">
             <Search className="w-4 h-4 text-slate-400" />
             <input
               type="text"
@@ -1018,6 +966,7 @@ export function ContractList() {
           }}
         >
           <table
+            className="contract-register-table"
             style={{
               width: 'max-content',
               minWidth: '100%',
