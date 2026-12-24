@@ -224,34 +224,29 @@ function LdReport() {
             <table>
               <thead>
                 <tr>
-                  <th>Lot</th>
+                  <th>Lot No.</th>
+                  <th>District</th>
                   <th>Due</th>
                   <th>Days</th>
                   <th>Progress</th>
-                  <th>Pending sites</th>
-                  <th>Unfinished value</th>
-                  <th>LD (live)</th>
+                  <th>Pending Sites</th>
+                  <th>Unfinished Value</th>
+                  <th>LD Amount</th>
+                  <th>LD Weeks</th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map((s) => (
                   <tr key={s.lot.id}>
-                    <td>
-                      <div className="cell-title">
-                        <strong>{s.lot.lotNo}</strong>
-                        <small>{s.lot.district}</small>
-                      </div>
-                    </td>
-                    <td>{fmtDate(s.dueDate)}</td>
-                    <td>
-                      <DaysChip days={s.daysLeft} />
-                    </td>
-                    <td>
-                      <ProgressBar pct={s.activeSites ? Math.round((s.commissioned / s.activeSites) * 100) : 0} />
-                    </td>
-                    <td>{s.activeSites - s.commissioned}</td>
-                    <td>{fmtInr(s.unfinishedValue)}</td>
-                    <td>{s.ldAmount ? <Chip tone="bad">{fmtInr(s.ldAmount)} · {s.ldWeeks} wk</Chip> : '—'}</td>
+                    <td data-label="Lot No."><strong>{s.lot.lotNo}</strong></td>
+                    <td data-label="District">{s.lot.district || '—'}</td>
+                    <td data-label="Due">{fmtDate(s.dueDate)}</td>
+                    <td data-label="Days"><DaysChip days={s.daysLeft} /></td>
+                    <td data-label="Progress"><ProgressBar pct={s.activeSites ? Math.round((s.commissioned / s.activeSites) * 100) : 0} /></td>
+                    <td data-label="Pending Sites" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{s.activeSites - s.commissioned}</td>
+                    <td data-label="Unfinished Value" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{fmtInr(s.unfinishedValue)}</td>
+                    <td data-label="LD Amount">{s.ldAmount ? <Chip tone="bad">{fmtInr(s.ldAmount)}</Chip> : '—'}</td>
+                    <td data-label="LD Weeks">{s.ldAmount ? `${s.ldWeeks} wk` : '—'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -328,28 +323,23 @@ function CompletenessReport() {
             <table>
               <thead>
                 <tr>
-                  <th>Site</th>
+                  <th>Beneficiary Name</th>
+                  <th>Application No.</th>
                   <th>Lot</th>
                   <th>Stage</th>
                   <th>Complete</th>
-                  <th>Missing items</th>
+                  <th>Missing Items</th>
                 </tr>
               </thead>
               <tbody>
                 {paged.slice.map((r) => (
                   <tr key={r.b.id}>
-                    <td>
-                      <div className="cell-title">
-                        <strong>{r.b.name}</strong>
-                        <small>{r.b.appNo}</small>
-                      </div>
-                    </td>
-                    <td>{lots.get(r.b.lotId)?.lotNo}</td>
-                    <td>{stageOf(r.b)}</td>
-                    <td>
-                      <ProgressBar pct={r.pct} />
-                    </td>
-                    <td style={{ maxWidth: 420 }}>{r.missing.length ? r.missing.map((m) => m.label).join(' · ') : <Chip tone="good">Complete</Chip>}</td>
+                    <td data-label="Beneficiary Name"><strong>{r.b.name}</strong></td>
+                    <td data-label="Application No.">{r.b.appNo || '—'}</td>
+                    <td data-label="Lot">{lots.get(r.b.lotId)?.lotNo || '—'}</td>
+                    <td data-label="Stage">{stageOf(r.b)}</td>
+                    <td data-label="Complete"><ProgressBar pct={r.pct} /></td>
+                    <td data-label="Missing Items" style={{ maxWidth: 420, whiteSpace: 'normal' }}>{r.missing.length ? r.missing.map((m) => m.label).join(' · ') : <Chip tone="good">Complete</Chip>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -401,38 +391,31 @@ function DelayReport() {
             <table>
               <thead>
                 <tr>
-                  <th>Site</th>
+                  <th>Beneficiary Name</th>
+                  <th>Application No.</th>
+                  <th>Lot</th>
                   <th>Step</th>
                   <th>Side</th>
                   <th>Started</th>
                   <th>Completed</th>
-                  <th>Allowed / used</th>
-                  <th>Over by</th>
+                  <th>Allowed WD</th>
+                  <th>Used WD</th>
+                  <th>Over By</th>
                 </tr>
               </thead>
               <tbody>
                 {paged.slice.map(({ b, s }) => (
                   <tr key={b.id + s.step}>
-                    <td>
-                      <div className="cell-title">
-                        <strong>{b.name}</strong>
-                        <small>
-                          {b.appNo} · {lots.get(b.lotId)?.lotNo}
-                        </small>
-                      </div>
-                    </td>
-                    <td>{s.step}</td>
-                    <td>
-                      <Chip tone={s.side === 'CSPDCL' ? 'info' : 'warn'}>{s.side}</Chip>
-                    </td>
-                    <td>{fmtDate(s.start)}</td>
-                    <td>{s.end ? fmtDate(s.end) : <Chip tone="warn">Pending</Chip>}</td>
-                    <td>
-                      {s.allowedWorkingDays} / {s.usedWorkingDays} WD
-                    </td>
-                    <td>
-                      <Chip tone="bad">{s.overBy} WD</Chip>
-                    </td>
+                    <td data-label="Beneficiary Name"><strong>{b.name}</strong></td>
+                    <td data-label="Application No.">{b.appNo || '—'}</td>
+                    <td data-label="Lot">{lots.get(b.lotId)?.lotNo || '—'}</td>
+                    <td data-label="Step">{s.step}</td>
+                    <td data-label="Side"><Chip tone={s.side === 'CSPDCL' ? 'info' : 'warn'}>{s.side}</Chip></td>
+                    <td data-label="Started">{fmtDate(s.start)}</td>
+                    <td data-label="Completed">{s.end ? fmtDate(s.end) : <Chip tone="warn">Pending</Chip>}</td>
+                    <td data-label="Allowed WD" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{s.allowedWorkingDays}</td>
+                    <td data-label="Used WD" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{s.usedWorkingDays}</td>
+                    <td data-label="Over By"><Chip tone="bad">{s.overBy} WD</Chip></td>
                   </tr>
                 ))}
               </tbody>
@@ -504,26 +487,28 @@ function ReceivablesReport() {
               <thead>
                 <tr>
                   <th>Lot</th>
-                  {SOURCES.map((s) => (
-                    <th key={s}>{s} (recv / exp)</th>
-                  ))}
+                  {SOURCES.flatMap((s) => [
+                    <th key={`${s}-recv`}>{s} Received</th>,
+                    <th key={`${s}-exp`}>{s} Expected</th>,
+                  ])}
                   <th>Outstanding</th>
-                  <th>File at desk</th>
+                  <th>Current Desk</th>
+                  <th>Last Movement</th>
                   <th>Status</th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map((r) => (
                   <tr key={r.s.lot.id}>
-                    <td className="strong-cell">{r.s.lot.lotNo}</td>
-                    {r.bySrc.map((x) => (
-                      <td key={x.src}>
-                        {fmtInrShort(x.received)} / {fmtInrShort(x.expected)}
-                      </td>
-                    ))}
-                    <td>{r.totalDue > 0 ? <Chip tone="warn">{fmtInr(r.totalDue)}</Chip> : fmtInr(0)}</td>
-                    <td>{r.lastDesk ? `${r.lastDesk.desk} · ${fmtDate(r.lastDesk.date)}` : '—'}</td>
-                    <td>{r.p ? r.p.closed ? <Chip tone="good">Closed</Chip> : <Chip tone="info">Following up</Chip> : <Chip>No record</Chip>}</td>
+                    <td data-label="Lot" className="strong-cell">{r.s.lot.lotNo}</td>
+                    {r.bySrc.flatMap((x) => [
+                      <td key={`${x.src}-recv`} data-label={`${x.src} Received`} style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{fmtInrShort(x.received)}</td>,
+                      <td key={`${x.src}-exp`} data-label={`${x.src} Expected`} style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{fmtInrShort(x.expected)}</td>,
+                    ])}
+                    <td data-label="Outstanding">{r.totalDue > 0 ? <Chip tone="warn">{fmtInr(r.totalDue)}</Chip> : fmtInr(0)}</td>
+                    <td data-label="Current Desk">{r.lastDesk?.desk || '—'}</td>
+                    <td data-label="Last Movement">{r.lastDesk?.date ? fmtDate(r.lastDesk.date) : '—'}</td>
+                    <td data-label="Status">{r.p ? r.p.closed ? <Chip tone="good">Closed</Chip> : <Chip tone="info">Following up</Chip> : <Chip>No record</Chip>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -564,26 +549,28 @@ function IpReport() {
             <thead>
               <tr>
                 <th>IP</th>
-                <th>Assigned</th>
+                <th>Assigned Sites</th>
+                <th>Capacity (kW)</th>
                 <th>Installed</th>
-                <th>QC passed</th>
-                <th>QC rejections</th>
+                <th>QC Passed</th>
+                <th>QC Rejections</th>
+                <th>Rejection Rate</th>
                 <th>Commissioned</th>
-                <th>Commissioned share</th>
+                <th>Commissioned Share</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.ip.id}>
-                  <td className="strong-cell">{r.ip.name}</td>
-                  <td>
-                    {r.assigned} <small className="muted">({r.kw} kW)</small>
-                  </td>
-                  <td>{r.installed}</td>
-                  <td>{r.passed}</td>
-                  <td>{r.rejections ? <Chip tone={r.installed && r.rejections / r.installed > 0.2 ? 'bad' : 'warn'}>{r.rejections}{r.installed ? ` (${Math.round((r.rejections / r.installed) * 100)}%)` : ''}</Chip> : '0'}</td>
-                  <td>{r.commissioned}</td>
-                  <td style={{ minWidth: 160 }}>
+                  <td data-label="IP" className="strong-cell">{r.ip.name}</td>
+                  <td data-label="Assigned Sites" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{r.assigned}</td>
+                  <td data-label="Capacity (kW)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{r.kw}</td>
+                  <td data-label="Installed" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{r.installed}</td>
+                  <td data-label="QC Passed" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{r.passed}</td>
+                  <td data-label="QC Rejections">{r.rejections ? <Chip tone={r.installed && r.rejections / r.installed > 0.2 ? 'bad' : 'warn'}>{r.rejections}</Chip> : '0'}</td>
+                  <td data-label="Rejection Rate" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{r.installed ? `${Math.round((r.rejections / r.installed) * 100)}%` : '0%'}</td>
+                  <td data-label="Commissioned" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{r.commissioned}</td>
+                  <td data-label="Commissioned Share" style={{ minWidth: 160 }}>
                     <div className="bar-row" style={{ gridTemplateColumns: '1fr 40px' }}>
                       <div className="track">
                         <span style={{ width: `${(r.assigned / max) * 100}%`, background: '#d6e4e8', display: 'flex' }}>
@@ -657,20 +644,18 @@ function ActivityReport() {
                   <th>Time</th>
                   <th>User</th>
                   <th>Entity</th>
+                  <th>Entity ID</th>
                   <th>Action</th>
                 </tr>
               </thead>
               <tbody>
                 {paged.slice.map((l) => (
                   <tr key={l.id}>
-                    <td>{fmtDateTime(l.at)}</td>
-                    <td>{l.by}</td>
-                    <td>
-                      {l.entity}
-                      <br />
-                      <small className="muted">{l.entityId}</small>
-                    </td>
-                    <td>{l.action}</td>
+                    <td data-label="Time">{fmtDateTime(l.at)}</td>
+                    <td data-label="User">{l.by}</td>
+                    <td data-label="Entity">{l.entity}</td>
+                    <td data-label="Entity ID">{l.entityId || '—'}</td>
+                    <td data-label="Action" style={{ maxWidth: 340, whiteSpace: 'normal' }}>{l.action}</td>
                   </tr>
                 ))}
               </tbody>

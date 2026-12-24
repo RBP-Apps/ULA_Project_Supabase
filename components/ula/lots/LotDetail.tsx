@@ -123,15 +123,13 @@ export function LotDetail({ lot }: { lot: Lot }) {
           <button type="button" className="outline-btn" onClick={() => setEditLot(true)}>
             <Pencil className="w-3.5 h-3.5" /> Edit lot
           </button>
+          <button type="button" className="outline-btn" onClick={() => setImporting(true)}>
+            <Upload className="w-3.5 h-3.5" /> Import list
+          </button>
           {!lot.listLocked && (
-            <>
-              <button type="button" className="outline-btn" onClick={() => setImporting(true)}>
-                <Upload className="w-3.5 h-3.5" /> Import list
-              </button>
-              <button type="button" className="primary-btn" onClick={lockList} disabled={!list.length} title={list.length ? '' : 'Import the beneficiary list first'}>
-                <Lock className="w-3.5 h-3.5" /> Lock list
-              </button>
-            </>
+            <button type="button" className="primary-btn" onClick={lockList} disabled={!list.length} title={list.length ? '' : 'Import the beneficiary list first'}>
+              <Lock className="w-3.5 h-3.5" /> Lock list
+            </button>
           )}
         </div>
       </div>
@@ -200,11 +198,9 @@ export function LotDetail({ lot }: { lot: Lot }) {
             <button type="button" className="outline-btn" onClick={exportCsv} disabled={!list.length}>
               <Download className="w-3.5 h-3.5" /> CSV
             </button>
-            {!lot.listLocked && (
-              <button type="button" className="outline-btn" onClick={() => setEditBen('new')}>
-                <Plus className="w-3.5 h-3.5" /> Add one
-              </button>
-            )}
+            <button type="button" className="outline-btn" onClick={() => setEditBen('new')}>
+              <Plus className="w-3.5 h-3.5" /> Add one
+            </button>
           </div>
         </div>
         {list.length === 0 ? (
@@ -226,14 +222,19 @@ export function LotDetail({ lot }: { lot: Lot }) {
                   <tr>
                     <th>Serial No.</th>
                     <th>Register Date</th>
-                    <th>Reference / Application / Name</th>
-                    <th>Consumer no.</th>
-                    <th>kW</th>
-                    <th>Sub-division / AE</th>
-                    <th>IP / Work order</th>
+                    <th>Beneficiary Name</th>
+                    <th>Reference No.</th>
+                    <th>Application No.</th>
+                    <th>Mobile</th>
+                    <th>Consumer No.</th>
+                    <th>Capacity (kW)</th>
+                    <th>Sub-division</th>
+                    <th>AE Name</th>
+                    <th>IP Name</th>
+                    <th>Work Order</th>
                     <th>Stage</th>
-                    <th>Billing checklist</th>
-                    <th className="text-right">Actions</th>
+                    <th>Billing Checklist</th>
+                    <th className="text-right sticky-action-header">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -241,31 +242,29 @@ export function LotDetail({ lot }: { lot: Lot }) {
                     const wo = wos.find((w) => w.id === b.workOrderId)
                     return (
                       <tr key={b.id}>
-                        <td><SerialBadge value={contract?.serialNo || contract?.id || b.serialNo || b.referenceNo} fallback={b.id} /></td>
-                        <td><RegDateCell value={b.createdAt} /></td>
-                        <td>
-                          <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left' }} onClick={() => setView(b.id)}>
+                        <td data-label="Serial No."><SerialBadge value={contract?.serialNo || contract?.id || b.serialNo || b.referenceNo} fallback={b.id} /></td>
+                        <td data-label="Register Date"><RegDateCell value={b.createdAt} /></td>
+                        <td data-label="Beneficiary Name">
+                          <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left', cursor: 'pointer' }} onClick={() => setView(b.id)}>
                             <strong>{b.name}</strong>
-                            <small>
-                              {b.referenceNo ? `${b.referenceNo} · ` : ''}{b.appNo} · {b.mobile}
-                            </small>
                           </button>
                         </td>
-                        <td>{b.consumerNo}</td>
-                        <td>{b.sanctionedKw}</td>
-                        <td>
-                          {b.subDivision || '—'}
-                          <br />
-                          <small className="muted">{b.aeName || 'AE not set'}</small>
+                        <td data-label="Reference No.">{b.referenceNo || '—'}</td>
+                        <td data-label="Application No.">{b.appNo || '—'}</td>
+                        <td data-label="Mobile">{b.mobile || '—'}</td>
+                        <td data-label="Consumer No.">{b.consumerNo || '—'}</td>
+                        <td data-label="Capacity (kW)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{b.sanctionedKw}</td>
+                        <td data-label="Sub-division">{b.subDivision || '—'}</td>
+                        <td data-label="AE Name">{b.aeName || '—'}</td>
+                        <td data-label="IP Name">{b.ipId ? ips.get(b.ipId)?.name || 'Unknown IP' : <Chip>Unassigned</Chip>}</td>
+                        <td data-label="Work Order">{wo?.woNo || '—'}</td>
+                        <td data-label="Stage">
+                          <Chip tone={st === 'Commissioned' ? 'good' : st === 'Dropped' ? 'bad' : st === 'CSPDCL Review' ? 'warn' : 'info'}>{st}</Chip>
                         </td>
-                        <td>{b.ipId ? `${ips.get(b.ipId)?.name || 'Unknown IP'}${wo ? ` · ${wo.woNo}` : ''}` : <Chip>Unassigned</Chip>}</td>
-                        <td>
-                          <StatusPill value={STAGE_TONE[st]} /> <small>{st}</small>
-                        </td>
-                        <td>
+                        <td data-label="Billing Checklist">
                           <ProgressBar pct={pct} />
                         </td>
-                        <td className="text-right">
+                        <td data-label="Actions" className="text-right sticky-action-cell">
                           <div className="row-actions">
                             <button type="button" className="action-icon-btn" title="View record" onClick={() => setView(b.id)}>
                               <Eye className="w-3.5 h-3.5" />

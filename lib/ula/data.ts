@@ -17,7 +17,7 @@ import type {
   StockMove,
   Dispatch,
 } from './types'
-import { useCollection, patch, patchMany, logActivity, getById, getAll } from './storage'
+import { useCollection, patch, patchMany, patchManyAsync, logActivity, getById, getAll } from './storage'
 import { nowIso, summarizeLot, useSettings, type LotSummary } from './workflow'
 
 // ---- contracts (served from database via /api/data/contracts) ----
@@ -113,6 +113,20 @@ export function updateBeneficiary(id: string, fn: (b: Beneficiary) => Beneficiar
 export function updateBeneficiaries(ids: string[], fn: (b: Beneficiary) => Beneficiary, by: string, action?: string): boolean {
   const now = nowIso()
   const ok = patchMany<Beneficiary>('beneficiaries', ids, (b) => ({ ...fn(b), updatedAt: now }))
+  if (ok && action) ids.forEach((id) => logActivity(by, 'Beneficiary', id, action))
+  return ok
+}
+
+/** Update several beneficiaries in one batch DB write and await database confirmation. */
+export async function updateBeneficiariesAsync(
+  ids: string[],
+  fn: (b: Beneficiary) => Beneficiary,
+  by: string,
+  action?: string
+): Promise<boolean> {
+  if (!ids.length) return true
+  const now = nowIso()
+  const ok = await patchManyAsync<Beneficiary>('beneficiaries', ids, (b) => ({ ...fn(b), updatedAt: now }))
   if (ok && action) ids.forEach((id) => logActivity(by, 'Beneficiary', id, action))
   return ok
 }

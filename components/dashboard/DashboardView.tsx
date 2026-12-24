@@ -1075,18 +1075,21 @@ export function DashboardView() {
         </div>
 
         <div className="table-wrap" style={{ maxHeight: 460, overflowX: 'auto', overflowY: 'auto' }}>
-          <table style={{ minWidth: 1160 }}>
+          <table style={{ width: 'max-content', minWidth: '100%' }}>
             <thead>
               <tr>
                 <th className="sortable sticky-th" onClick={() => toggleSort('refNo')}>Reference No.</th>
-                <th className="sortable sticky-th" onClick={() => toggleSort('title')}>Record / Details</th>
+                <th className="sortable sticky-th" onClick={() => toggleSort('title')}>Record Title</th>
+                <th className="sticky-th">Details</th>
                 <th className="sticky-th">Type</th>
                 <th className="sortable sticky-th" onClick={() => toggleSort('stage')}>Stage</th>
                 <th className="sortable sticky-th" onClick={() => toggleSort('statusLabel')}>Status</th>
                 <th className="sticky-th">Dept / Role</th>
                 <th className="sticky-th">Owner / User</th>
-                <th className="sticky-th">District / Package</th>
-                <th className="sortable sticky-th" onClick={() => toggleSort('kw')}>kW / Value</th>
+                <th className="sticky-th">District</th>
+                <th className="sticky-th">Package Code</th>
+                <th className="sortable sticky-th" onClick={() => toggleSort('kw')} style={{ textAlign: 'right' }}>Capacity (kW)</th>
+                <th className="sticky-th" style={{ textAlign: 'right' }}>Value (₹)</th>
                 <th className="sortable sticky-th" onClick={() => toggleSort('date')}>Date</th>
                 <th className="text-right sticky-th sticky-action-header">Actions</th>
               </tr>
@@ -1094,14 +1097,14 @@ export function DashboardView() {
             <tbody>
               {pagedRows.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="text-center py-10 text-slate-400">
+                  <td colSpan={14} className="text-center py-10 text-slate-400">
                     No records match the current selection or filters.
                   </td>
                 </tr>
               ) : (
                 pagedRows.map((r) => (
                   <tr key={r.id}>
-                    <td>
+                    <td data-label="Reference No.">
                       <button
                         type="button"
                         className="db-ref-pill"
@@ -1116,30 +1119,21 @@ export function DashboardView() {
                         {r.refNo}
                       </button>
                     </td>
-                    <td>
-                      <div className="cell-title">
-                        <strong>{r.title}</strong>
-                        <small>{r.subtitle}</small>
-                      </div>
-                    </td>
-                    <td><Chip>{r.kind}</Chip></td>
-                    <td>{r.stage}</td>
-                    <td>
+                    <td data-label="Record Title"><strong>{r.title}</strong></td>
+                    <td data-label="Details" style={{ maxWidth: 240, whiteSpace: 'normal', overflowWrap: 'anywhere' }}><small>{r.subtitle || '—'}</small></td>
+                    <td data-label="Type"><Chip>{r.kind}</Chip></td>
+                    <td data-label="Stage">{r.stage}</td>
+                    <td data-label="Status">
                       <Chip tone={BUCKET_META[r.statusBucket].tone}>{r.statusLabel}</Chip>
                     </td>
-                    <td><small>{r.role}</small></td>
-                    <td>{r.owner}</td>
-                    <td>
-                      <div className="cell-title">
-                        <strong>{r.district}</strong>
-                        <small>{r.pkgCode}</small>
-                      </div>
-                    </td>
-                    <td>
-                      {r.value > 0 ? fmtInrShort(r.value) : r.kw > 0 ? `${r.kw} kW` : '—'}
-                    </td>
-                    <td style={{ whiteSpace: 'nowrap' }}>{r.date ? fmtDate(r.date) : '—'}</td>
-                    <td className="text-right sticky-action-cell">
+                    <td data-label="Dept / Role"><small>{r.role}</small></td>
+                    <td data-label="Owner / User">{r.owner}</td>
+                    <td data-label="District">{r.district || '—'}</td>
+                    <td data-label="Package Code">{r.pkgCode || '—'}</td>
+                    <td data-label="Capacity (kW)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{r.kw > 0 ? r.kw : '—'}</td>
+                    <td data-label="Value (₹)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{r.value > 0 ? fmtInrShort(r.value) : '—'}</td>
+                    <td data-label="Date" style={{ whiteSpace: 'nowrap' }}>{r.date ? fmtDate(r.date) : '—'}</td>
+                    <td data-label="Actions" className="text-right sticky-action-cell">
                       <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
                         {r.beneficiaryId && (
                           <button
@@ -1193,16 +1187,17 @@ export function DashboardView() {
           </div>
           <div className="table-scroll">
             <table style={{ minWidth: 0 }}>
-              <thead><tr><th>Lot</th><th>Due</th><th>Done</th><th>LD</th></tr></thead>
+              <thead><tr><th>Lot No.</th><th>District</th><th>Due</th><th>Done</th><th>LD</th></tr></thead>
               <tbody>
                 {riskLots.length === 0 ? (
-                  <tr><td colSpan={4} className="text-center py-6 text-slate-400">No lot is at risk.</td></tr>
+                  <tr><td colSpan={5} className="text-center py-6 text-slate-400">No lot is at risk.</td></tr>
                 ) : riskLots.slice(0, 6).map((s) => (
                   <tr key={s.lot.id}>
-                    <td><Link href={`/lots/${s.lot.id}`} className="cell-title"><strong>{s.lot.lotNo}</strong><small>{s.lot.district}</small></Link></td>
-                    <td><DaysChip days={s.daysLeft} /></td>
-                    <td>{s.commissioned}/{s.activeSites}</td>
-                    <td>{s.ldAmount ? <Chip tone="bad">{fmtInrShort(s.ldAmount)}</Chip> : '—'}</td>
+                    <td data-label="Lot No."><Link href={`/lots/${s.lot.id}`}><strong>{s.lot.lotNo}</strong></Link></td>
+                    <td data-label="District">{s.lot.district || '—'}</td>
+                    <td data-label="Due"><DaysChip days={s.daysLeft} /></td>
+                    <td data-label="Done">{s.commissioned}/{s.activeSites}</td>
+                    <td data-label="LD">{s.ldAmount ? <Chip tone="bad">{fmtInrShort(s.ldAmount)}</Chip> : '—'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1220,24 +1215,26 @@ export function DashboardView() {
           </div>
           <div className="table-scroll">
             <table style={{ minWidth: 0 }}>
-              <thead><tr><th>Item</th><th>Type</th><th>Action</th></tr></thead>
+              <thead><tr><th>Reference</th><th>Detail</th><th>Type</th><th>Action</th></tr></thead>
               <tbody>
                 {openPos.slice(0, 3).map((p) => (
                   <tr key={p.id}>
-                    <td><strong>{p.poNo || 'PR'}</strong> <small className="muted">{p.vendor}</small></td>
-                    <td><Chip tone="warn">{p.status}</Chip></td>
-                    <td><Link href="/material-purchase" className="action-icon-btn"><ArrowRight className="w-3.5 h-3.5" /></Link></td>
+                    <td data-label="Reference"><strong>{p.poNo || 'PR'}</strong></td>
+                    <td data-label="Detail">{p.vendor || '—'}</td>
+                    <td data-label="Type"><Chip tone="warn">{p.status}</Chip></td>
+                    <td data-label="Action"><Link href="/material-purchase" className="action-icon-btn"><ArrowRight className="w-3.5 h-3.5" /></Link></td>
                   </tr>
                 ))}
                 {notReadyLots.slice(0, 3).map((s) => (
                   <tr key={s.lot.id}>
-                    <td><strong>{s.lot.lotNo}</strong> <small className="muted"><Truck className="w-3 h-3 inline" /> Material Ready pending</small></td>
-                    <td><Chip tone="info">{s.activeSites} sites</Chip></td>
-                    <td><Link href="/material-purchase" className="action-icon-btn"><ArrowRight className="w-3.5 h-3.5" /></Link></td>
+                    <td data-label="Reference"><strong>{s.lot.lotNo}</strong></td>
+                    <td data-label="Detail">Material Ready pending</td>
+                    <td data-label="Type"><Chip tone="info">{s.activeSites} sites</Chip></td>
+                    <td data-label="Action"><Link href="/material-purchase" className="action-icon-btn"><ArrowRight className="w-3.5 h-3.5" /></Link></td>
                   </tr>
                 ))}
                 {openPos.length === 0 && notReadyLots.length === 0 && (
-                  <tr><td colSpan={3} className="text-center py-6 text-slate-400">All lots are material ready.</td></tr>
+                  <tr><td colSpan={4} className="text-center py-6 text-slate-400">All lots are material ready.</td></tr>
                 )}
               </tbody>
             </table>

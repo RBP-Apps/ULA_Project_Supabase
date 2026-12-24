@@ -6,8 +6,8 @@ import { PageHeader, MiniStat, EmptyBlock, Chip, DaysChip, ProgressBar, Modal, u
 import { StatusPill } from '@/components/contracts/StatusPill'
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
 import { WorkOrderFormModal } from './WorkOrderFormModal'
-import { useWorkOrders, useBeneficiaries, useLotMap, useIpMap, useContractSerial, updateBeneficiaries } from '@/lib/ula/data'
-import { patch, remove, logActivity } from '@/lib/ula/storage'
+import { useWorkOrders, useBeneficiaries, useLotMap, useIpMap, useContractSerial, updateBeneficiariesAsync } from '@/lib/ula/data'
+import { patch, patchAsync, removeAsync, logActivity } from '@/lib/ula/storage'
 import { useSettings, stageOf, STAGE_TONE, fmtDate, fmtDateTime, daysBetween, today, hoursSince, nowIso, downloadCsv } from '@/lib/ula/workflow'
 import type { WorkOrder, Beneficiary } from '@/lib/ula/types'
 
@@ -69,27 +69,42 @@ export function WorkOrdersView() {
     if (reportSave(patch<WorkOrder>('workOrders', w.id, (x) => ({ ...x, status: 'Accepted', acceptedAt: nowIso() })), `${w.woNo} accepted`))
       logActivity(user, 'WorkOrder', w.id, 'Accepted by IP')
   }
-  const decline = (w: WorkOrder) => {
+  const decline = async (w: WorkOrder) => {
     const sites = siteList(w)
     if (sites.some((b) => b.dispatchId)) return toast('Some sites are already dispatched — this work order cannot be declined.', 'error')
     const reason = window.prompt(`Reason ${w.woNo} is declined (sites will be unassigned):`)
     if (reason === null) return
-    let ok = patch<WorkOrder>('workOrders', w.id, (x) => ({ ...x, status: 'Declined', remarks: [x.remarks, `Declined: ${reason}`].filter(Boolean).join('\n') }))
-    if (ok) ok = updateBeneficiaries(w.beneficiaryIds, (b) => (b.workOrderId === w.id ? { ...b, workOrderId: undefined, ipId: undefined } : b), user, `Unassigned — ${w.woNo} declined`)
-    if (reportSave(ok, `${w.woNo} declined; ${sites.length} site(s) are unassigned again`)) logActivity(user, 'WorkOrder', w.id, `Declined: ${reason}`)
+    const ok = await patchAsync<WorkOrder>('workOrders', w.id, (x) => ({ ...x, status: 'Declined', remarks: [x.remarks, `Declined: ${reason}`].filter(Boolean).join('\n') }))
+    if (!ok) return
+    const unlinkOk = await updateBeneficiariesAsync(
+      w.beneficiaryIds,
+      (b) => (b.workOrderId === w.id ? { ...b, workOrderId: null as unknown as undefined, ipId: null as unknown as undefined } : b),
+      user,
+      `Unassigned — ${w.woNo} declined`
+    )
+    if (!unlinkOk) return
+    if (reportSave(true, `${w.woNo} declined; ${sites.length} site(s) are unassigned again`)) logActivity(user, 'WorkOrder', w.id, `Declined: ${reason}`)
   }
   const close = (w: WorkOrder, done: number, total: number) => {
     if (done < total) return toast(`${total - done} site(s) are not yet commissioned or dropped`, 'error')
     if (!confirmAction(`Close ${w.woNo}?`)) return
     if (reportSave(patch<WorkOrder>('workOrders', w.id, (x) => ({ ...x, status: 'Closed' })), `${w.woNo} closed`)) logActivity(user, 'WorkOrder', w.id, 'Closed')
   }
-  const cancel = (w: WorkOrder) => {
+  const cancel = async (w: WorkOrder) => {
     const sites = siteList(w)
     if (sites.some((b) => b.dispatchId || b.survey.status !== 'Pending')) return toast('Sites already have survey or dispatch data — decline or edit sites instead of deleting.', 'error')
     if (!confirmAction(`Delete ${w.woNo} and unassign its ${sites.length} site(s)?`)) return
-    let ok = updateBeneficiaries(w.beneficiaryIds, (b) => (b.workOrderId === w.id ? { ...b, workOrderId: undefined, ipId: undefined } : b), user, `Unassigned — ${w.woNo} cancelled`)
-    if (ok) ok = remove('workOrders', w.id)
-    if (reportSave(ok, `${w.woNo} deleted`)) logActivity(user, 'WorkOrder', w.id, 'Cancelled and deleted')
+    // Unlink beneficiaries BEFORE deleting the work order row so the FK constraint allows deletion.
+    const unlinkOk = await updateBeneficiariesAsync(
+      w.beneficiaryIds,
+      (b) => (b.workOrderId === w.id ? { ...b, workOrderId: null as unknown as undefined, ipId: null as unknown as undefined } : b),
+      user,
+      `Unassigned — ${w.woNo} cancelled`
+    )
+    if (!unlinkOk) return
+    const delOk = await removeAsync('workOrders', w.id)
+    if (!delOk) return
+    if (reportSave(true, `${w.woNo} deleted`)) logActivity(user, 'WorkOrder', w.id, 'Cancelled and deleted')
   }
 
   const exportCsv = () =>
@@ -177,62 +192,63 @@ export function WorkOrdersView() {
                   <tr>
                     <th>Serial No.</th>
                     <th>Register Date</th>
-                    <th>Work order</th>
+                    <th>Work Order No.</th>
+                    <th>Cluster</th>
+                    <th>Remarks</th>
                     <th>Lot</th>
                     <th>IP</th>
-                    <th>Sites / kW</th>
-                    <th>Issued</th>
-                    <th>Due</th>
+                    <th>Sites</th>
+                    <th>Capacity (kW)</th>
+                    <th>Issued Date</th>
+                    <th>Acceptance SLA</th>
+                    <th>Due Date</th>
+                    <th>Days Left</th>
                     <th>Progress</th>
                     <th>Status</th>
-                    <th className="text-right">Actions</th>
+                    <th className="text-right sticky-action-header">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {paged.slice.map(({ w, sites, done, commissioned, kw, lateAccept }) => (
                     <tr key={w.id}>
-                      <td><SerialBadge value={cSerial.forLot(w.lotId) || w.serialNo} fallback={w.id} /></td>
-                      <td><RegDateCell value={w.createdAt || w.issuedAt} /></td>
-                      <td>
-                        <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left' }} onClick={() => setDetail(w.id)}>
+                      <td data-label="Serial No."><SerialBadge value={cSerial.forLot(w.lotId) || w.serialNo} fallback={w.id} /></td>
+                      <td data-label="Register Date"><RegDateCell value={w.createdAt || w.issuedAt} /></td>
+                      <td data-label="Work Order No.">
+                        <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left', cursor: 'pointer' }} onClick={() => setDetail(w.id)}>
                           <strong>{w.woNo}</strong>
-                          <small>{w.cluster || 'No cluster'}</small>
-                          {w.remarks && (
-                            <small className="muted" style={{ fontStyle: 'italic', display: 'block' }}>
-                              Note: {w.remarks}
-                            </small>
-                          )}
                         </button>
                       </td>
-                      <td>{lots.get(w.lotId)?.lotNo || '—'}</td>
-                      <td>{ips.get(w.ipId)?.name || 'Unknown IP'}</td>
-                      <td>
-                        {sites.length} / {kw} kW
-                      </td>
-                      <td>
-                        {fmtDate(w.issuedAt)}
-                        {lateAccept && (
-                          <>
-                            <br />
-                            <Chip tone="bad">
-                              <AlertTriangle className="w-3 h-3" /> Not accepted in {settings.sla.workOrderAcceptHours} h
-                            </Chip>
-                          </>
+                      <td data-label="Cluster">{w.cluster || '—'}</td>
+                      <td data-label="Remarks" style={{ maxWidth: 220, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{w.remarks || '—'}</td>
+                      <td data-label="Lot">{lots.get(w.lotId)?.lotNo || '—'}</td>
+                      <td data-label="IP">{ips.get(w.ipId)?.name || 'Unknown IP'}</td>
+                      <td data-label="Sites" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{sites.length}</td>
+                      <td data-label="Capacity (kW)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{kw}</td>
+                      <td data-label="Issued Date">{fmtDate(w.issuedAt)}</td>
+                      <td data-label="Acceptance SLA">
+                        {lateAccept ? (
+                          <Chip tone="bad">
+                            <AlertTriangle className="w-3 h-3" /> Over {settings.sla.workOrderAcceptHours} h
+                          </Chip>
+                        ) : (
+                          '—'
                         )}
                       </td>
-                      <td>
-                        <div className="cell-title">
-                          <strong>{fmtDate(w.dueDate)}</strong>
-                          {w.status !== 'Closed' && w.status !== 'Declined' && <DaysChip days={daysBetween(today(), w.dueDate)} doneText={sites.length && done === sites.length ? 'Done' : undefined} />}
-                        </div>
+                      <td data-label="Due Date"><strong>{fmtDate(w.dueDate)}</strong></td>
+                      <td data-label="Days Left">
+                        {w.status !== 'Closed' && w.status !== 'Declined' ? (
+                          <DaysChip days={daysBetween(today(), w.dueDate)} doneText={sites.length && done === sites.length ? 'Done' : undefined} />
+                        ) : (
+                          '—'
+                        )}
                       </td>
-                      <td>
+                      <td data-label="Progress">
                         <ProgressBar pct={sites.length ? Math.round((commissioned / sites.length) * 100) : 0} />
                       </td>
-                      <td>
-                        <StatusPill value={w.status === 'Issued' ? 'Pending' : w.status === 'Accepted' ? 'Accepted' : w.status === 'Closed' ? 'Completed' : 'Rejected'} /> <small>{w.status}</small>
+                      <td data-label="Status">
+                        <Chip tone={w.status === 'Accepted' || w.status === 'Closed' ? 'good' : w.status === 'Declined' ? 'bad' : 'warn'}>{w.status}</Chip>
                       </td>
-                      <td className="text-right">
+                      <td data-label="Actions" className="text-right sticky-action-cell">
                         <div className="row-actions">
                           <button type="button" className="action-icon-btn" title="View sites" onClick={() => setDetail(w.id)}>
                             <Eye className="w-3.5 h-3.5" />
@@ -290,8 +306,9 @@ export function WorkOrdersView() {
             <table>
               <thead>
                 <tr>
-                  <th>Application / Name</th>
-                  <th>kW</th>
+                  <th>Beneficiary Name</th>
+                  <th>Application No.</th>
+                  <th>Capacity (kW)</th>
                   <th>Sub-division</th>
                   <th>Stage</th>
                 </tr>
@@ -301,16 +318,16 @@ export function WorkOrdersView() {
                   const st = stageOf(b)
                   return (
                     <tr key={b.id}>
-                      <td>
-                        <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left' }} onClick={() => setViewBen(b.id)}>
+                      <td data-label="Beneficiary Name">
+                        <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left', cursor: 'pointer' }} onClick={() => setViewBen(b.id)}>
                           <strong>{b.name}</strong>
-                          <small>{b.appNo}</small>
                         </button>
                       </td>
-                      <td>{b.sanctionedKw}</td>
-                      <td>{b.subDivision || '—'}</td>
-                      <td>
-                        <StatusPill value={STAGE_TONE[st]} /> <small>{st}</small>
+                      <td data-label="Application No.">{b.appNo || '—'}</td>
+                      <td data-label="Capacity (kW)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{b.sanctionedKw}</td>
+                      <td data-label="Sub-division">{b.subDivision || '—'}</td>
+                      <td data-label="Stage">
+                        <Chip tone={st === 'Commissioned' ? 'good' : st === 'Dropped' ? 'bad' : st === 'CSPDCL Review' ? 'warn' : 'info'}>{st}</Chip>
                       </td>
                     </tr>
                   )

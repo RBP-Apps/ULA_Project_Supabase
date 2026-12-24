@@ -2,7 +2,8 @@
 
 // Shared building blocks for the ULA modules. Styling comes from globals.css + app/ula.css.
 
-import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { createPortal } from 'react-dom'
 import { usePathname } from 'next/navigation'
 import {
   X,
@@ -18,6 +19,9 @@ import {
   Loader2,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
+  Search,
+  Check,
   Inbox,
   Calendar,
   LucideIcon,
@@ -523,6 +527,223 @@ export function SelectField(
         })}
       </select>
     </FieldWrap>
+  )
+}
+
+export function SearchableSelectField(
+  p: BaseFieldProps & {
+    value: string
+    onChange: (v: string) => void
+    options: (string | { value: string; label: string })[]
+    placeholder?: string
+    searchPlaceholder?: string
+  }
+) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [highlight, setHighlight] = useState(0)
+  const [pos, setPos] = useState<{ top: number; left: number; width: number; maxHeight: number; up: boolean } | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  const inputRef = useRef<HTMLInputElement | null>(null)
+
+  const normalized = useMemo(
+    () => p.options.map((o) => (typeof o === 'string' ? { value: o, label: o } : o)),
+    [p.options]
+  )
+
+  const selectedLabel = useMemo(() => {
+    if (!p.value) return ''
+    return normalized.find((o) => o.value === p.value)?.label || p.value
+  }, [normalized, p.value])
+
+  const filtered = useMemo(() => {
+    const t = query.trim().toLowerCase()
+    if (!t) return normalized
+    return normalized.filter((o) => o.label.toLowerCase().includes(t) || o.value.toLowerCase().includes(t))
+  }, [normalized, query])
+
+  const updatePos = () => {
+    const el = triggerRef.current
+    if (!el) return
+    const r = el.getBoundingClientRect()
+    const spaceBelow = window.innerHeight - r.bottom - 12
+    const spaceAbove = r.top - 12
+    const desired = 260
+    const up = spaceBelow < 180 && spaceAbove > spaceBelow
+    const maxHeight = Math.max(140, Math.min(desired, up ? spaceAbove : spaceBelow))
+    setPos({
+      top: up ? r.top - 4 : r.bottom + 4,
+      left: r.left,
+      width: r.width,
+      maxHeight,
+      up,
+    })
+  }
+
+  useEffect(() => {
+    if (!open) return
+    updatePos()
+    const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 0)
+
+    const onOutside = (e: MouseEvent) => {
+      const target = e.target as Node
+      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return
+      setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setOpen(false)
+        triggerRef.current?.focus()
+      }
+    }
+    const onScrollOrResize = () => updatePos()
+
+    document.addEventListener('mousedown', onOutside)
+    window.addEventListener('keydown', onKey, true)
+    window.addEventListener('resize', onScrollOrResize)
+    window.addEventListener('scroll', onScrollOrResize, true)
+    return () => {
+      window.clearTimeout(focusTimer)
+      document.removeEventListener('mousedown', onOutside)
+      window.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('resize', onScrollOrResize)
+      window.removeEventListener('scroll', onScrollOrResize, true)
+    }
+  }, [open])
+
+  useEffect(() => {
+    setHighlight(0)
+  }, [query, open])
+
+  const pick = (val: string) => {
+    p.onChange(val)
+    setOpen(false)
+    setQuery('')
+    triggerRef.current?.focus()
+  }
+
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      setHighlight((h) => (filtered.length ? (h + 1) % filtered.length : 0))
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      setHighlight((h) => (filtered.length ? (h - 1 + filtered.length) % filtered.length : 0))
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      if (filtered[highlight]) pick(filtered[highlight].value)
+    }
+  }
+
+  return (
+    <div className={`field ${p.span2 ? 'span-2' : ''}`}>
+      <span
+        onClick={() => {
+          if (!p.disabled) triggerRef.current?.focus()
+        }}
+      >
+        {p.label}
+        {p.required && ' *'}
+      </span>
+      <div className={`ss-wrap ${p.disabled ? 'disabled' : ''}`}>
+        <button
+          ref={triggerRef}
+          type="button"
+          className={`ss-trigger ${open ? 'open' : ''} ${!p.value ? 'placeholder' : ''}`}
+          disabled={p.disabled}
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          onClick={() => {
+            if (p.disabled) return
+            setQuery('')
+            setOpen((v) => !v)
+          }}
+        >
+          <span className="ss-value">{selectedLabel || p.placeholder || 'Select…'}</span>
+          <span className="ss-icons">
+            {p.value && !p.disabled && (
+              <span
+                role="button"
+                tabIndex={-1}
+                className="ss-clear"
+                title="Clear selection"
+                aria-label="Clear selection"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  p.onChange('')
+                }}
+              >
+                <X className="w-3.5 h-3.5" />
+              </span>
+            )}
+            <ChevronDown className={`w-4 h-4 ss-chevron ${open ? 'rot' : ''}`} />
+          </span>
+        </button>
+
+        {open &&
+          pos &&
+          typeof document !== 'undefined' &&
+          createPortal(
+            <div
+              ref={menuRef}
+              className="ss-menu"
+              style={{
+                top: pos.up ? undefined : pos.top,
+                bottom: pos.up ? window.innerHeight - pos.top : undefined,
+                left: pos.left,
+                width: pos.width,
+                maxHeight: pos.maxHeight,
+              }}
+              onMouseDown={(e) => e.stopPropagation()}
+            >
+              <div className="ss-search-box">
+                <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <input
+                  ref={inputRef}
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={handleInputKeyDown}
+                  placeholder={p.searchPlaceholder || 'Search…'}
+                  aria-label={`Search ${p.label}`}
+                />
+                {query && (
+                  <button type="button" className="ss-search-clear" onClick={() => setQuery('')} aria-label="Clear search">
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+              <div className="ss-list" role="listbox">
+                {filtered.length === 0 ? (
+                  <div className="ss-empty">No matching options</div>
+                ) : (
+                  filtered.map((opt, idx) => {
+                    const active = opt.value === p.value
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="option"
+                        aria-selected={active}
+                        className={`ss-opt ${active ? 'selected' : ''} ${idx === highlight ? 'highlighted' : ''}`}
+                        onMouseEnter={() => setHighlight(idx)}
+                        onClick={() => pick(opt.value)}
+                      >
+                        <span className="ss-opt-label">{opt.label}</span>
+                        {active && <Check className="w-3.5 h-3.5 shrink-0 text-teal-700" />}
+                      </button>
+                    )
+                  })
+                )}
+              </div>
+            </div>,
+            document.body
+          )}
+      </div>
+      {p.error ? <small className="err">{p.error}</small> : p.hint ? <small className="hint">{p.hint}</small> : null}
+    </div>
   )
 }
 

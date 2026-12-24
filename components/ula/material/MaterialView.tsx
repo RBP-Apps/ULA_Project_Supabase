@@ -166,30 +166,27 @@ function LotBomTab() {
             <table>
               <thead>
                 <tr>
-                  <th>Item</th>
+                  <th>Item Code</th>
+                  <th>Item Name</th>
                   <th>Required (lot)</th>
                   <th>Dispatched</th>
-                  <th>Remaining need</th>
-                  <th>In stock</th>
-                  <th>On order</th>
+                  <th>Remaining Need</th>
+                  <th>In Stock</th>
+                  <th>On Order</th>
                   <th>Shortfall</th>
                 </tr>
               </thead>
               <tbody>
                 {data.rows.map((r) => (
                   <tr key={r.itemCode}>
-                    <td>
-                      <div className="cell-title">
-                        <strong>{r.itemCode}</strong>
-                        <small>{itemName(r.itemCode)}</small>
-                      </div>
-                    </td>
-                    <td>{r.required}</td>
-                    <td>{r.dispatched}</td>
-                    <td>{r.remaining}</td>
-                    <td>{r.stock}</td>
-                    <td>{r.onOrder}</td>
-                    <td>{r.shortfall > 0 ? <Chip tone="bad">{r.shortfall}</Chip> : <Chip tone="good">Covered</Chip>}</td>
+                    <td data-label="Item Code"><strong>{r.itemCode}</strong></td>
+                    <td data-label="Item Name">{itemName(r.itemCode)}</td>
+                    <td data-label="Required (lot)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{r.required}</td>
+                    <td data-label="Dispatched" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{r.dispatched}</td>
+                    <td data-label="Remaining Need" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{r.remaining}</td>
+                    <td data-label="In Stock" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{r.stock}</td>
+                    <td data-label="On Order" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{r.onOrder}</td>
+                    <td data-label="Shortfall">{r.shortfall > 0 ? <Chip tone="bad">{r.shortfall}</Chip> : <Chip tone="good">Covered</Chip>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -227,46 +224,44 @@ function MaterialReadyTab() {
         <table>
           <thead>
             <tr>
-              <th>Lot</th>
-              <th>Undispatched sites</th>
+              <th>Lot No.</th>
+              <th>District</th>
+              <th>Undispatched Sites</th>
               <th>Design-approved (part-lot)</th>
-              <th>Full lot covered</th>
-              <th>Part-lot covered</th>
-              <th>Target</th>
+              <th>Full Lot Covered</th>
+              <th>Part-lot Covered</th>
+              <th>Target Date</th>
+              <th>Days Left</th>
               <th>Status</th>
-              <th className="text-right">Action</th>
+              <th>Sent At</th>
+              <th className="text-right sticky-action-header">Action</th>
             </tr>
           </thead>
           <tbody>
-            {lots.map((l) => {
+            {[...lots].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '') || (b.id || '').localeCompare(a.id || '')).map((l) => {
               const r = readiness(l, bens, boms, moves)
               const target = addDays(l.allotmentDate, settings.sla.materialReadyTargetDay)
               return (
                 <tr key={l.id}>
-                  <td className="strong-cell">
+                  <td data-label="Lot No." className="strong-cell">
                     <Link href={`/lots/${l.id}`}>{l.lotNo}</Link>
-                    <br />
-                    <small className="muted">{l.district}</small>
                   </td>
-                  <td>{r.full.sites}</td>
-                  <td>{r.part.sites}</td>
-                  <td>{r.full.sites ? r.full.short.length ? <Chip tone="bad">{r.full.short.length} item(s) short</Chip> : <Chip tone="good">Yes</Chip> : '—'}</td>
-                  <td>{r.part.sites ? r.part.short.length ? <Chip tone="bad">{r.part.short.length} item(s) short</Chip> : <Chip tone="good">Yes</Chip> : '—'}</td>
-                  <td>
-                    {fmtDate(target)}
-                    <br />
-                    {l.materialReadyAt ? null : <DaysChip days={daysBetween(today(), target)} />}
-                  </td>
-                  <td>
+                  <td data-label="District">{l.district || '—'}</td>
+                  <td data-label="Undispatched Sites" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{r.full.sites}</td>
+                  <td data-label="Design-approved (part-lot)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{r.part.sites}</td>
+                  <td data-label="Full Lot Covered">{r.full.sites ? r.full.short.length ? <Chip tone="bad">{r.full.short.length} item(s) short</Chip> : <Chip tone="good">Yes</Chip> : '—'}</td>
+                  <td data-label="Part-lot Covered">{r.part.sites ? r.part.short.length ? <Chip tone="bad">{r.part.short.length} item(s) short</Chip> : <Chip tone="good">Yes</Chip> : '—'}</td>
+                  <td data-label="Target Date">{fmtDate(target)}</td>
+                  <td data-label="Days Left">{l.materialReadyAt ? '—' : <DaysChip days={daysBetween(today(), target)} />}</td>
+                  <td data-label="Status">
                     {l.materialReadyAt ? (
-                      <Chip tone="good">
-                        {l.materialReadyPartial ? 'Part-lot' : 'Full lot'} · {fmtDateTime(l.materialReadyAt)}
-                      </Chip>
+                      <Chip tone="good">{l.materialReadyPartial ? 'Part-lot' : 'Full lot'}</Chip>
                     ) : (
                       <Chip tone="warn">Not sent</Chip>
                     )}
                   </td>
-                  <td className="text-right">
+                  <td data-label="Sent At">{l.materialReadyAt ? fmtDateTime(l.materialReadyAt) : '—'}</td>
+                  <td data-label="Action" className="text-right sticky-action-cell">
                     <button type="button" className="primary-btn btn-sm" disabled={!!l.materialReadyAt && !l.materialReadyPartial} onClick={() => setSending(l)}>
                       <Send className="w-3 h-3" /> {l.materialReadyAt ? 'Upgrade to full' : 'Send Material Ready'}
                     </button>

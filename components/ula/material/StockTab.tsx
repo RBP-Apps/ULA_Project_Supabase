@@ -8,6 +8,7 @@ import { upsert, newId, logActivity } from '@/lib/ula/storage'
 import { today, fmtDate, downloadCsv } from '@/lib/ula/workflow'
 import type { StockMove } from '@/lib/ula/types'
 import { balanceByItemWarehouse, stockBalance } from './stock'
+import { DynamicSelect } from '../DynamicSelect'
 
 export function StockTab() {
   const moves = useStockMoves()
@@ -56,13 +57,11 @@ export function StockTab() {
           <table>
             <thead>
               <tr>
-                <th>Item</th>
+                <th>Item Code</th>
+                <th>Item Name</th>
+                <th>Unit</th>
                 {whs.map((w) => (
-                  <th key={w.id}>
-                    {w.name}
-                    <br />
-                    <small>{w.kind}</small>
-                  </th>
+                  <th key={w.id}>{w.name} ({w.kind})</th>
                 ))}
                 <th>Total</th>
               </tr>
@@ -72,18 +71,13 @@ export function StockTab() {
                 const total = stockBalance(moves, i.code)
                 return (
                   <tr key={i.code}>
-                    <td>
-                      <div className="cell-title">
-                        <strong>{i.code}</strong>
-                        <small>
-                          {i.name} ({i.unit})
-                        </small>
-                      </div>
-                    </td>
+                    <td data-label="Item Code"><strong>{i.code}</strong></td>
+                    <td data-label="Item Name">{i.name}</td>
+                    <td data-label="Unit">{i.unit || '—'}</td>
                     {whs.map((w) => (
-                      <td key={w.id}>{bal.get(`${i.code}|${w.id}`) || 0}</td>
+                      <td key={w.id} data-label={w.name} style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{bal.get(`${i.code}|${w.id}`) || 0}</td>
                     ))}
-                    <td>{total > 0 ? <strong>{total}</strong> : <Chip tone={total < 0 ? 'bad' : undefined}>{total}</Chip>}</td>
+                    <td data-label="Total" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{total > 0 ? <strong>{total}</strong> : <Chip tone={total < 0 ? 'bad' : undefined}>{total}</Chip>}</td>
                   </tr>
                 )
               })}
@@ -137,14 +131,14 @@ export function StockTab() {
                 <tbody>
                   {paged.slice.map((m) => (
                     <tr key={m.id}>
-                      <td>{fmtDate(m.date)}</td>
-                      <td>{m.itemCode}</td>
-                      <td>{whName(m.warehouseId)}</td>
-                      <td>
+                      <td data-label="Date">{fmtDate(m.date)}</td>
+                      <td data-label="Item">{m.itemCode}</td>
+                      <td data-label="Warehouse">{whName(m.warehouseId)}</td>
+                      <td data-label="Type">
                         <Chip tone={m.refType === 'GRN' || m.refType === 'Opening' ? 'good' : m.refType === 'Dispatch' ? 'info' : 'warn'}>{m.refType}</Chip>
                       </td>
-                      <td style={{ color: m.qty < 0 ? '#c2484d' : '#138f81', fontWeight: 700 }}>{m.qty > 0 ? `+${m.qty}` : m.qty}</td>
-                      <td>{m.remarks}</td>
+                      <td data-label="Qty" style={{ color: m.qty < 0 ? '#c2484d' : '#138f81', fontWeight: 700, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{m.qty > 0 ? `+${m.qty}` : m.qty}</td>
+                      <td data-label="Remarks">{m.remarks || '—'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -198,7 +192,7 @@ function AdjustModal({ onClose }: { onClose: () => void }) {
       }
     >
       <div className="form-grid">
-        <SelectField label="Type" required value={m.type} onChange={(v) => setM({ ...m, type: (v || 'Opening') as typeof m.type })} options={['Opening', 'Adjustment']} />
+        <DynamicSelect category="stock_move_type" label="Type" required value={m.type} onChange={(v) => setM({ ...m, type: (v || 'Opening') as typeof m.type })} />
         <DateField label="Date" required value={m.date} onChange={(v) => setM({ ...m, date: v })} />
         <SelectField label="Item" required value={m.itemCode} onChange={(v) => setM({ ...m, itemCode: v })} options={items.map((i) => ({ value: i.code, label: `${i.code} — ${i.name}` }))} />
         <SelectField label="Warehouse" required value={m.warehouseId} onChange={(v) => setM({ ...m, warehouseId: v })} options={whs.map((w) => ({ value: w.id, label: w.name }))} />

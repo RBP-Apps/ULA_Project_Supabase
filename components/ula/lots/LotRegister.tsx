@@ -167,17 +167,27 @@ export function LotRegister() {
                   <tr>
                     <th>Serial No.</th>
                     {header('created', 'Register Date')}
-                    {header('lot', 'Lot')}
-                    <th>Package / Area</th>
-                    {header('d0', 'D0')}
-                    <th>D5 report</th>
-                    {header('due', 'Due date')}
-                    {header('kw', 'Sites / kW')}
+                    {header('lot', 'Lot No.')}
+                    <th>Allotment Letter No.</th>
+                    <th>Package Code</th>
+                    <th>District</th>
+                    <th>Circle</th>
+                    <th>Division</th>
+                    <th>Remarks</th>
+                    {header('d0', 'D0 Allotment Date')}
+                    <th>Allotment Letter</th>
+                    <th>D5 Report</th>
+                    {header('due', 'Due Date')}
+                    <th>Days Left</th>
+                    <th>Active Sites</th>
+                    {header('kw', 'Capacity (kW)')}
+                    <th>Dropped Sites</th>
                     <th>Value</th>
                     <th>Commissioned</th>
                     {header('ld', 'LD')}
-                    <th>List</th>
-                    <th className="text-right">Actions</th>
+                    <th>List Status</th>
+                    <th>Work Orders</th>
+                    <th className="text-right sticky-action-header">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -187,60 +197,43 @@ export function LotRegister() {
                     const woCount = wos.filter((w) => w.lotId === s.lot.id).length
                     return (
                       <tr key={s.lot.id}>
-                        <td><SerialBadge value={c?.serialNo || c?.id || s.lot.serialNo} fallback={s.lot.id} /></td>
-                        <td><RegDateCell value={s.lot.createdAt} /></td>
-                        <td>
+                        <td data-label="Serial No."><SerialBadge value={c?.serialNo || c?.id || s.lot.serialNo} fallback={s.lot.id} /></td>
+                        <td data-label="Register Date"><RegDateCell value={s.lot.createdAt} /></td>
+                        <td data-label="Lot No.">
                           <Link href={`/lots/${s.lot.id}`} className="cell-title">
                             <strong>{s.lot.lotNo}</strong>
-                            <small>{s.lot.allotmentLetterNo}</small>
                           </Link>
                         </td>
-                        <td>
-                          <div className="cell-title">
-                            <strong>{c?.packageCode || <span className="muted">Package missing</span>}</strong>
-                            {s.lot.remarks && (
-                              <small className="muted" style={{ fontStyle: 'italic', display: 'block', marginTop: 2 }}>
-                                Note: {s.lot.remarks}
-                              </small>
-                            )}
-                            <small>
-                              {s.lot.district} · {s.lot.circle || '—'} · {s.lot.division || '—'}
-                            </small>
-                          </div>
+                        <td data-label="Allotment Letter No.">{s.lot.allotmentLetterNo || '—'}</td>
+                        <td data-label="Package Code">{c?.packageCode || <span className="muted">—</span>}</td>
+                        <td data-label="District">{s.lot.district || '—'}</td>
+                        <td data-label="Circle">{s.lot.circle || '—'}</td>
+                        <td data-label="Division">{s.lot.division || '—'}</td>
+                        <td data-label="Remarks" style={{ maxWidth: 220, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{s.lot.remarks || '—'}</td>
+                        <td data-label="D0 Allotment Date">{fmtDate(s.lot.allotmentDate)}</td>
+                        <td data-label="Allotment Letter">
+                          {s.lot.allotmentLetter ? (
+                            <span style={{ color: '#097969', fontWeight: 600, fontSize: 11 }}>{s.lot.allotmentLetter.name}</span>
+                          ) : (
+                            '—'
+                          )}
                         </td>
-                        <td>
-                          <div className="cell-title">
-                            <span>{fmtDate(s.lot.allotmentDate)}</span>
-                            {s.lot.allotmentLetter && (
-                              <small style={{ color: '#097969', fontWeight: 600, display: 'block', marginTop: 2 }}>
-                                📄 {s.lot.allotmentLetter.name}
-                              </small>
-                            )}
-                          </div>
-                        </td>
-                        <td>
+                        <td data-label="D5 Report">
                           {s.lot.feasibilityReportDate ? (
                             <Chip tone="good">Sent {fmtDate(s.lot.feasibilityReportDate)}</Chip>
                           ) : (
                             <span>{fmtDate(s.d5)}</span>
                           )}
                         </td>
-                        <td>
-                          <div className="cell-title">
-                            <strong>{fmtDate(s.dueDate)}</strong>
-                            <DaysChip days={s.daysLeft} doneText={s.allCommissioned ? 'Completed' : undefined} />
-                          </div>
-                        </td>
-                        <td>
-                          {s.activeSites} / {s.kw} kW
-                          {s.stageCounts.Dropped > 0 && <small className="muted"> (+{s.stageCounts.Dropped} dropped)</small>}
-                        </td>
-                        <td>{fmtInrShort(s.value)}</td>
-                        <td>
-                          <ProgressBar pct={pct} />
-                        </td>
-                        <td>{s.ldAmount > 0 ? <Chip tone="bad">{fmtInrShort(s.ldAmount)}</Chip> : '—'}</td>
-                        <td>
+                        <td data-label="Due Date"><strong>{fmtDate(s.dueDate)}</strong></td>
+                        <td data-label="Days Left"><DaysChip days={s.daysLeft} doneText={s.allCommissioned ? 'Completed' : undefined} /></td>
+                        <td data-label="Active Sites" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{s.activeSites}</td>
+                        <td data-label="Capacity (kW)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{s.kw}</td>
+                        <td data-label="Dropped Sites" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{s.stageCounts.Dropped || 0}</td>
+                        <td data-label="Value" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{fmtInrShort(s.value)}</td>
+                        <td data-label="Commissioned"><ProgressBar pct={pct} /></td>
+                        <td data-label="LD">{s.ldAmount > 0 ? <Chip tone="bad">{fmtInrShort(s.ldAmount)}</Chip> : '—'}</td>
+                        <td data-label="List Status">
                           {s.lot.listLocked ? (
                             <Chip tone="good">
                               <Lock className="w-3 h-3" /> Locked
@@ -248,9 +241,9 @@ export function LotRegister() {
                           ) : (
                             <Chip tone="warn">{s.sites ? 'Not locked' : 'No list'}</Chip>
                           )}
-                          {woCount > 0 && <small className="muted"> · {woCount} WO</small>}
                         </td>
-                        <td className="text-right">
+                        <td data-label="Work Orders" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{woCount}</td>
+                        <td data-label="Actions" className="text-right sticky-action-cell">
                           <div className="row-actions">
                             <Link href={`/lots/${s.lot.id}`} className="action-icon-btn" title="Open lot">
                               <Eye className="w-3.5 h-3.5" />
@@ -303,25 +296,27 @@ function LdRefundSection() {
         <table>
           <thead>
             <tr>
-              <th>Delayed lot</th>
-              <th>LD accrued</th>
+              <th>Delayed Lot</th>
+              <th>LD Accrued</th>
               <th>Completed</th>
-              <th>Next lot</th>
-              <th>Refund status</th>
+              <th>Next Lot</th>
+              <th>Next Lot Due Date</th>
+              <th>Refund Status</th>
+              <th>Reason</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((r) => (
               <tr key={r.lot.lot.id}>
-                <td className="strong-cell">{r.lot.lot.lotNo}</td>
-                <td>{fmtInrShort(r.lot.ldAmount)}</td>
-                <td>{r.completedOn ? fmtDate(r.completedOn) : '—'}</td>
-                <td>{r.nextLot ? `${r.nextLot.lot.lotNo} (due ${fmtDate(r.nextLot.dueDate)})` : '—'}</td>
-                <td>
+                <td data-label="Delayed Lot" className="strong-cell">{r.lot.lot.lotNo}</td>
+                <td data-label="LD Accrued">{fmtInrShort(r.lot.ldAmount)}</td>
+                <td data-label="Completed">{r.completedOn ? fmtDate(r.completedOn) : '—'}</td>
+                <td data-label="Next Lot">{r.nextLot ? r.nextLot.lot.lotNo : '—'}</td>
+                <td data-label="Next Lot Due Date">{r.nextLot ? fmtDate(r.nextLot.dueDate) : '—'}</td>
+                <td data-label="Refund Status">
                   <Chip tone={r.status === 'Refund eligible' ? 'good' : r.status === 'Not eligible' ? 'bad' : 'warn'}>{r.status}</Chip>
-                  <br />
-                  <small className="muted">{r.reason}</small>
                 </td>
+                <td data-label="Reason" style={{ maxWidth: 280, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{r.reason || '—'}</td>
               </tr>
             ))}
           </tbody>

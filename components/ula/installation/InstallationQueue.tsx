@@ -48,7 +48,16 @@ export function InstallationQueue() {
   // Submitted tab is newest first; work queues are oldest receipt first
   const rows = filtered
     .filter((b) => tabOf(b) === tab)
-    .sort((a, b) => (tab === 'Submitted' ? (b.installation.submittedAt || '').localeCompare(a.installation.submittedAt || '') : (a.received?.at || '').localeCompare(b.received?.at || '')))
+    .sort((a, b) =>
+      (tab === 'Submitted'
+        ? b.installation.submittedAt || b.createdAt || ''
+        : b.createdAt || b.received?.at || ''
+      ).localeCompare(
+        tab === 'Submitted'
+          ? a.installation.submittedAt || a.createdAt || ''
+          : a.createdAt || a.received?.at || ''
+      )
+    )
   const paged = usePaged(rows, 25)
 
   const late = filtered.filter(lateSubmission).length
@@ -92,14 +101,27 @@ export function InstallationQueue() {
                   <tr>
                     <th>Serial No.</th>
                     <th>Register Date</th>
-                    <th>Beneficiary</th>
-                    <th>Lot / IP</th>
-                    <th>kW</th>
-                    <th>Received</th>
-                    <th>Install window</th>
-                    <th>{tab === 'Rejected by QC' ? 'Rejection reason' : 'Progress'}</th>
-                    <th>Flags</th>
-                    <th className="text-right">Actions</th>
+                    <th>Beneficiary Name</th>
+                    <th>Application No.</th>
+                    <th>Mobile</th>
+                    <th>Lot</th>
+                    <th>IP</th>
+                    <th>Capacity (kW)</th>
+                    <th>Received Date</th>
+                    <th>Install Window</th>
+                    {tab === 'Rejected by QC' ? (
+                      <th>Rejection Reason</th>
+                    ) : tab === 'Submitted' ? (
+                      <>
+                        <th>Submitted Date</th>
+                        <th>QC Status</th>
+                      </>
+                    ) : (
+                      <th>Progress</th>
+                    )}
+                    <th>Submission SLA</th>
+                    <th>Receipt Issue</th>
+                    <th className="text-right sticky-action-header">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -111,25 +133,20 @@ export function InstallationQueue() {
                     const done = tab === 'Submitted'
                     return (
                       <tr key={b.id}>
-                        <td><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
-                        <td><RegDateCell value={b.createdAt} /></td>
-                        <td>
-                          <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left' }} onClick={() => setView(b.id)}>
+                        <td data-label="Serial No."><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
+                        <td data-label="Register Date"><RegDateCell value={b.createdAt} /></td>
+                        <td data-label="Beneficiary Name">
+                          <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left', cursor: 'pointer' }} onClick={() => setView(b.id)}>
                             <strong>{b.name}</strong>
-                            <small>
-                              {b.appNo} · {b.mobile}
-                            </small>
                           </button>
                         </td>
-                        <td>
-                          <div className="cell-title">
-                            <strong>{lot?.lotNo || '—'}</strong>
-                            <small>{b.ipId ? ips.get(b.ipId)?.name : 'No IP'}</small>
-                          </div>
-                        </td>
-                        <td>{b.sanctionedKw}</td>
-                        <td>{fmtDate(b.received?.at)}</td>
-                        <td>
+                        <td data-label="Application No.">{b.appNo || '—'}</td>
+                        <td data-label="Mobile">{b.mobile || '—'}</td>
+                        <td data-label="Lot">{lot?.lotNo || '—'}</td>
+                        <td data-label="IP">{b.ipId ? ips.get(b.ipId)?.name || '—' : '—'}</td>
+                        <td data-label="Capacity (kW)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{b.sanctionedKw}</td>
+                        <td data-label="Received Date">{fmtDate(b.received?.at)}</td>
+                        <td data-label="Install Window">
                           {w ? (
                             <Chip tone={done ? 'good' : today() > w.to ? 'bad' : today() < w.from ? undefined : 'info'}>
                               D8–D{settings.sla.installEndTargetDay}: {fmtDate(w.from)} – {fmtDate(w.to)}
@@ -138,24 +155,29 @@ export function InstallationQueue() {
                             '—'
                           )}
                         </td>
-                        <td>
-                          {tab === 'Rejected by QC' ? (
-                            <span title={rej?.remarks}>{rej?.remarks || '—'}</span>
-                          ) : done ? (
-                            <span>
-                              Submitted {fmtDate(b.installation.submittedAt)} · QC {b.qc.status}
-                            </span>
-                          ) : b.installation.status === 'Not Started' ? (
-                            <span className="muted">Not started</span>
-                          ) : (
-                            <Chip tone={missing ? 'warn' : 'good'}>{missing ? `${missing} item(s) pending` : 'Ready to submit'}</Chip>
-                          )}
+                        {tab === 'Rejected by QC' ? (
+                          <td data-label="Rejection Reason" style={{ maxWidth: 240, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{rej?.remarks || '—'}</td>
+                        ) : done ? (
+                          <>
+                            <td data-label="Submitted Date">{fmtDate(b.installation.submittedAt)}</td>
+                            <td data-label="QC Status"><Chip tone={b.qc.status === 'Passed' ? 'good' : b.qc.status === 'Rejected' ? 'bad' : 'info'}>{b.qc.status}</Chip></td>
+                          </>
+                        ) : (
+                          <td data-label="Progress">
+                            {b.installation.status === 'Not Started' ? (
+                              <span className="muted">Not started</span>
+                            ) : (
+                              <Chip tone={missing ? 'warn' : 'good'}>{missing ? `${missing} item(s) pending` : 'Ready to submit'}</Chip>
+                            )}
+                          </td>
+                        )}
+                        <td data-label="Submission SLA">
+                          {lateSubmission(b) ? <Chip tone="warn">Installed {fmtDate(b.installation.installedAt)}, not submitted</Chip> : '—'}
                         </td>
-                        <td>
-                          {lateSubmission(b) && <Chip tone="warn">Installed {fmtDate(b.installation.installedAt)}, not submitted</Chip>}
-                          {b.received?.shortage || b.received?.damage ? <Chip tone="bad">Shortage/damage logged</Chip> : null}
+                        <td data-label="Receipt Issue">
+                          {b.received?.shortage || b.received?.damage ? <Chip tone="bad">Shortage/damage logged</Chip> : '—'}
                         </td>
-                        <td className="text-right">
+                        <td data-label="Actions" className="text-right sticky-action-cell">
                           <div className="row-actions">
                             <button type="button" className="action-icon-btn" title="View record" onClick={() => setView(b.id)}>
                               <Eye className="w-3.5 h-3.5" />

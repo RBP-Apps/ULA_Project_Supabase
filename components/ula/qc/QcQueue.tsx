@@ -54,7 +54,9 @@ export function QcQueue() {
   }
   const rows = filtered
     .filter((b) => tabOf(b) === tab)
-    .sort((a, b) => (a.installation.submittedAt || '').localeCompare(b.installation.submittedAt || ''))
+    .sort((a, b) =>
+      (b.installation.submittedAt || b.createdAt || '').localeCompare(a.installation.submittedAt || a.createdAt || '')
+    )
   const paged = usePaged(rows, 25)
   const histPaged = usePaged(history, 25)
   const overdueCount = filtered.filter((b) => tabOf(b) === 'Pending' && qcDue(b)).length
@@ -97,35 +99,36 @@ export function QcQueue() {
                       <th>When</th>
                       <th>Serial No.</th>
                       <th>Register Date</th>
-                      <th>Beneficiary</th>
-                      <th>Lot / IP</th>
+                      <th>Beneficiary Name</th>
+                      <th>Application No.</th>
+                      <th>Lot</th>
+                      <th>IP</th>
                       <th>Result</th>
                       <th>Remarks</th>
-                      <th>Physical visit</th>
+                      <th>Physical Visit</th>
                       <th>By</th>
                     </tr>
                   </thead>
                   <tbody>
                     {histPaged.slice.map(({ b, e, k }: { b: Beneficiary; e: QcEvent; k: number }) => (
                       <tr key={`${b.id}-${k}`}>
-                        <td>{fmtDateTime(e.at)}</td>
-                        <td><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
-                        <td><RegDateCell value={b.createdAt} /></td>
-                        <td>
-                          <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left' }} onClick={() => setView(b.id)}>
+                        <td data-label="When">{fmtDateTime(e.at)}</td>
+                        <td data-label="Serial No."><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
+                        <td data-label="Register Date"><RegDateCell value={b.createdAt} /></td>
+                        <td data-label="Beneficiary Name">
+                          <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left', cursor: 'pointer' }} onClick={() => setView(b.id)}>
                             <strong>{b.name}</strong>
-                            <small>{b.appNo}</small>
                           </button>
                         </td>
-                        <td>
-                          {lots.get(b.lotId)?.lotNo || '—'} · {b.ipId ? ips.get(b.ipId)?.name : '—'}
-                        </td>
-                        <td>
+                        <td data-label="Application No.">{b.appNo || '—'}</td>
+                        <td data-label="Lot">{lots.get(b.lotId)?.lotNo || '—'}</td>
+                        <td data-label="IP">{b.ipId ? ips.get(b.ipId)?.name || '—' : '—'}</td>
+                        <td data-label="Result">
                           <Chip tone={e.result === 'Passed' ? 'good' : 'bad'}>{e.result}</Chip>
                         </td>
-                        <td>{e.remarks || '—'}</td>
-                        <td>{e.physicalVisit ? 'Yes' : 'No'}</td>
-                        <td>{e.by}</td>
+                        <td data-label="Remarks" style={{ maxWidth: 240, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{e.remarks || '—'}</td>
+                        <td data-label="Physical Visit">{e.physicalVisit ? 'Yes' : 'No'}</td>
+                        <td data-label="By">{e.by || '—'}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -148,14 +151,23 @@ export function QcQueue() {
                   <tr>
                     <th>Serial No.</th>
                     <th>Register Date</th>
-                    <th>Beneficiary</th>
-                    <th>Lot / IP</th>
-                    <th>kW</th>
-                    <th>Installed</th>
-                    <th>{tab === 'Pending' ? 'Submitted' : 'Decision'}</th>
-                    <th>{tab === 'Rejected' ? 'Reason' : 'PR'}</th>
+                    <th>Beneficiary Name</th>
+                    <th>Application No.</th>
+                    <th>Lot</th>
+                    <th>IP</th>
+                    <th>Capacity (kW)</th>
+                    <th>Installed Date</th>
+                    {tab === 'Pending' ? (
+                      <th>Submitted At</th>
+                    ) : (
+                      <>
+                        <th>Decision At</th>
+                        <th>Decision By</th>
+                      </>
+                    )}
+                    <th>{tab === 'Rejected' ? 'Reason' : 'PR (%)'}</th>
                     <th>Flags</th>
-                    <th className="text-right">Actions</th>
+                    <th className="text-right sticky-action-header">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -163,31 +175,33 @@ export function QcQueue() {
                     const last = b.qc.history[b.qc.history.length - 1]
                     return (
                       <tr key={b.id}>
-                        <td><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
-                        <td><RegDateCell value={b.createdAt} /></td>
-                        <td>
-                          <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left' }} onClick={() => setView(b.id)}>
+                        <td data-label="Serial No."><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
+                        <td data-label="Register Date"><RegDateCell value={b.createdAt} /></td>
+                        <td data-label="Beneficiary Name">
+                          <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left', cursor: 'pointer' }} onClick={() => setView(b.id)}>
                             <strong>{b.name}</strong>
-                            <small>{b.appNo}</small>
                           </button>
                         </td>
-                        <td>
-                          <div className="cell-title">
-                            <strong>{lots.get(b.lotId)?.lotNo || '—'}</strong>
-                            <small>{b.ipId ? ips.get(b.ipId)?.name : 'No IP'}</small>
-                          </div>
+                        <td data-label="Application No.">{b.appNo || '—'}</td>
+                        <td data-label="Lot">{lots.get(b.lotId)?.lotNo || '—'}</td>
+                        <td data-label="IP">{b.ipId ? ips.get(b.ipId)?.name || '—' : '—'}</td>
+                        <td data-label="Capacity (kW)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{b.sanctionedKw}</td>
+                        <td data-label="Installed Date">{fmtDate(b.installation.installedAt)}</td>
+                        {tab === 'Pending' ? (
+                          <td data-label="Submitted At">{fmtDateTime(b.installation.submittedAt)}</td>
+                        ) : (
+                          <>
+                            <td data-label="Decision At">{last ? fmtDateTime(last.at) : '—'}</td>
+                            <td data-label="Decision By">{last?.by || '—'}</td>
+                          </>
+                        )}
+                        <td data-label={tab === 'Rejected' ? 'Reason' : 'PR (%)'} style={tab === 'Rejected' ? { maxWidth: 240, whiteSpace: 'normal', overflowWrap: 'anywhere' } : { textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                          {tab === 'Rejected' ? last?.remarks || '—' : `${b.installation.prReading || 0}%`}
                         </td>
-                        <td>{b.sanctionedKw}</td>
-                        <td>{fmtDate(b.installation.installedAt)}</td>
-                        <td>{tab === 'Pending' ? fmtDateTime(b.installation.submittedAt) : last ? `${fmtDateTime(last.at)} · ${last.by}` : '—'}</td>
-                        <td>{tab === 'Rejected' ? last?.remarks || '—' : `${b.installation.prReading || 0}%`}</td>
-                        <td>
-                          {tab === 'Pending' && qcDue(b) && <Chip tone="bad">Over {settings.sla.qcHours} h</Chip>}
-                          {tab === 'Pending' && b.qc.history.some((h) => h.result === 'Rejected') && <Chip tone="info">Re-submission</Chip>}
-                          {tab === 'Rejected' && (rejectionStale(b) ? <Chip tone="bad">Open &gt; 48 h</Chip> : <Chip tone="warn">With IP</Chip>)}
-                          {tab === 'Passed' && last?.physicalVisit && <Chip tone="good">Physical visit</Chip>}
+                        <td data-label="Flags">
+                          {tab === 'Pending' && qcDue(b) ? <Chip tone="bad">Over {settings.sla.qcHours} h</Chip> : tab === 'Pending' && b.qc.history.some((h) => h.result === 'Rejected') ? <Chip tone="info">Re-submission</Chip> : tab === 'Rejected' ? (rejectionStale(b) ? <Chip tone="bad">Open &gt; 48 h</Chip> : <Chip tone="warn">With IP</Chip>) : tab === 'Passed' && last?.physicalVisit ? <Chip tone="good">Physical visit</Chip> : '—'}
                         </td>
-                        <td className="text-right">
+                        <td data-label="Actions" className="text-right sticky-action-cell">
                           <div className="row-actions">
                             <button type="button" className="action-icon-btn" title="View record" onClick={() => setView(b.id)}>
                               <Eye className="w-3.5 h-3.5" />

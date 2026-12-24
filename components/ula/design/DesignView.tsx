@@ -29,6 +29,7 @@ import {
   RegDateCell,
 } from '../ui'
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
+import { DynamicSelect } from '../DynamicSelect'
 import { QueueFilters, applyQueueFilter, EMPTY_FILTER } from '../survey/QueueFilters'
 import { useBeneficiaries, useLots, useIps, useIpMap, useLotMap, useContractSerial, updateBeneficiary, updateBeneficiaries } from '@/lib/ula/data'
 import { designGate, stageOf, STRUCTURE_TYPES, useSettings, addDays, daysBetween, today, fmtDate, fmtDateTime, nowIso } from '@/lib/ula/workflow'
@@ -73,7 +74,11 @@ export function DesignView() {
     return lot ? addDays(lot.allotmentDate, settings.sla.designTargetDay) : ''
   }
   const current = tab === 'To design' ? buckets.toDesign : tab === 'Awaiting approval' ? buckets.awaiting : buckets.approved
-  const rows = applyQueueFilter(current, filter).sort((a, b) => target(a).localeCompare(target(b)))
+  const rows = applyQueueFilter(current, filter).sort(
+    (a, b) =>
+      (b.createdAt || b.updatedAt || '').localeCompare(a.createdAt || a.updatedAt || '') ||
+      (b.id || '').localeCompare(a.id || '')
+  )
   const paged = usePaged(rows, 25)
   const lateCount = buckets.toDesign.concat(buckets.awaiting).filter((b) => today() > target(b)).length
 
@@ -153,14 +158,29 @@ export function DesignView() {
                     )}
                     <th>Serial No.</th>
                     <th>Register Date</th>
-                    <th>Application / Name</th>
+                    <th>Beneficiary Name</th>
+                    <th>Application No.</th>
+                    <th>IP Name</th>
                     <th>Lot</th>
-                    <th>kW</th>
-                    <th>Survey</th>
-                    <th>Design type / tool</th>
-                    <th>{tab === 'Approved' ? 'Approved' : `D${settings.sla.designTargetDay} target`}</th>
+                    <th>Capacity (kW)</th>
+                    <th>Roof Type</th>
+                    <th>Usable Area (m²)</th>
+                    <th>Shade</th>
+                    <th>Design Type</th>
+                    <th>Simulation Tool</th>
+                    {tab === 'Approved' ? (
+                      <>
+                        <th>Approved Date</th>
+                        <th>Approved By</th>
+                      </>
+                    ) : (
+                      <>
+                        <th>{`D${settings.sla.designTargetDay} Target`}</th>
+                        <th>Days Left</th>
+                      </>
+                    )}
                     <th>Status</th>
-                    <th className="text-right">Action</th>
+                    <th className="text-right sticky-action-header">Action</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -169,47 +189,41 @@ export function DesignView() {
                     return (
                       <tr key={b.id}>
                         {tab !== 'Approved' && (
-                          <td>
+                          <td data-label="Select">
                             <input type="checkbox" checked={selected.has(b.id)} onChange={(e) => toggle(b.id, e.target.checked)} aria-label={`Select ${b.name}`} />
                           </td>
                         )}
-                        <td><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
-                        <td><RegDateCell value={b.createdAt} /></td>
-                        <td>
-                          <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left' }} onClick={() => setView(b.id)}>
+                        <td data-label="Serial No."><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
+                        <td data-label="Register Date"><RegDateCell value={b.createdAt} /></td>
+                        <td data-label="Beneficiary Name">
+                          <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left', cursor: 'pointer' }} onClick={() => setView(b.id)}>
                             <strong>{b.name}</strong>
-                            <small>
-                              {b.appNo} · {b.ipId ? ipMap.get(b.ipId)?.name : 'No IP'}
-                            </small>
                           </button>
                         </td>
-                        <td>{lotMap.get(b.lotId)?.lotNo}</td>
-                        <td>{b.sanctionedKw}</td>
-                        <td>
-                          <small>
-                            {b.survey.roofType || '—'} · {b.survey.usableArea || 0} m² · {b.survey.shade || '—'}
-                          </small>
-                        </td>
-                        <td>
-                          {b.design.designType || '—'}
-                          {b.design.tool && <small className="muted"> · {b.design.tool}</small>}
-                        </td>
-                        <td>
-                          {tab === 'Approved' ? (
-                            <small>
-                              {fmtDate(b.design.approvedAt)} · {b.design.approvedBy}
-                            </small>
-                          ) : (
-                            <div className="cell-title">
-                              <strong>{fmtDate(t)}</strong>
-                              <DaysChip days={daysBetween(today(), t)} />
-                            </div>
-                          )}
-                        </td>
-                        <td>
+                        <td data-label="Application No.">{b.appNo || '—'}</td>
+                        <td data-label="IP Name">{b.ipId ? ipMap.get(b.ipId)?.name || '—' : '—'}</td>
+                        <td data-label="Lot">{lotMap.get(b.lotId)?.lotNo || '—'}</td>
+                        <td data-label="Capacity (kW)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{b.sanctionedKw}</td>
+                        <td data-label="Roof Type">{b.survey.roofType || '—'}</td>
+                        <td data-label="Usable Area (m²)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{b.survey.usableArea || 0}</td>
+                        <td data-label="Shade">{b.survey.shade || '—'}</td>
+                        <td data-label="Design Type">{b.design.designType || '—'}</td>
+                        <td data-label="Simulation Tool">{b.design.tool || '—'}</td>
+                        {tab === 'Approved' ? (
+                          <>
+                            <td data-label="Approved Date">{b.design.approvedAt ? fmtDate(b.design.approvedAt) : '—'}</td>
+                            <td data-label="Approved By">{b.design.approvedBy || '—'}</td>
+                          </>
+                        ) : (
+                          <>
+                            <td data-label={`D${settings.sla.designTargetDay} Target`}><strong>{fmtDate(t)}</strong></td>
+                            <td data-label="Days Left"><DaysChip days={daysBetween(today(), t)} /></td>
+                          </>
+                        )}
+                        <td data-label="Status">
                           <Chip tone={b.design.status === 'Approved' ? 'good' : b.design.status === 'Rejected' ? 'bad' : b.design.status === 'Submitted' ? 'info' : 'warn'}>{b.design.status}</Chip>
                         </td>
-                        <td className="text-right">
+                        <td data-label="Action" className="text-right sticky-action-cell">
                           <div className="row-actions">
                             <button type="button" className="action-icon-btn" title="View record" onClick={() => setView(b.id)}>
                               <Eye className="w-3.5 h-3.5" />
@@ -357,13 +371,13 @@ function DesignFormModal({ id, onClose }: { id: string; onClose: () => void }) {
       <FormSection title="Layout and structure" icon={Layers}>
         <div className="form-grid">
           <TextField label="Design type" value={d.designType} placeholder="Site-specific, or a standard type name e.g. STD-1KW-RCC" onChange={(v) => set('designType', v)} disabled={!editable} />
-          <SelectField label="Structure type" required value={d.structureType} options={STRUCTURE_TYPES} onChange={(v) => set('structureType', v)} disabled={!editable} />
+          <DynamicSelect category="structure_type" label="Structure type" required value={d.structureType} onChange={(v) => set('structureType', v)} disabled={!editable} />
           <TextArea label="Layout description" required span2 value={d.layout} placeholder="Module rows, tilt, azimuth, inverter and ACDB/DCDB location, cable route" onChange={(v) => set('layout', v)} disabled={!editable} />
         </div>
       </FormSection>
       <FormSection title="Shading and yield simulation" icon={BarChart3}>
         <div className="form-grid">
-          <SelectField label="Simulation tool" required value={d.tool} options={TOOLS} onChange={(v) => set('tool', v as DesignData['tool'])} disabled={!editable} />
+          <DynamicSelect category="simulation_tool" label="Simulation tool" required value={d.tool} onChange={(v) => set('tool', v as DesignData['tool'])} disabled={!editable} />
           <NumberField label="Expected yield (kWh / year)" min={0} value={d.expectedYield} onChange={(v) => set('expectedYield', v)} disabled={!editable} hint={d.expectedYield && b.sanctionedKw ? `${Math.round(d.expectedYield / b.sanctionedKw)} kWh/kWp · CUF ${((d.expectedYield / (b.sanctionedKw * 8760)) * 100).toFixed(1)}%` : undefined} />
           {editable && shared ? (
             <div className="field span-2">
@@ -431,9 +445,9 @@ function BulkDesignModal({ bens, onClose }: { bens: Beneficiary[]; onClose: (don
       {editable.length < bens.length && <NoteBanner>{bens.length - editable.length} selected site(s) are already submitted or approved and will be skipped.</NoteBanner>}
       <div className="form-grid">
         <TextField label="Standard design type" required value={d.designType} placeholder={`e.g. STD-${kw}KW-RCC`} onChange={(v) => setD({ ...d, designType: v })} />
-        <SelectField label="Structure type" required value={d.structureType} options={STRUCTURE_TYPES} onChange={(v) => setD({ ...d, structureType: v })} />
+        <DynamicSelect category="structure_type" label="Structure type" required value={d.structureType} onChange={(v) => setD({ ...d, structureType: v })} />
         <TextArea label="Layout description" required span2 value={d.layout} onChange={(v) => setD({ ...d, layout: v })} />
-        <SelectField label="Simulation tool" required value={d.tool} options={TOOLS} onChange={(v) => setD({ ...d, tool: v as DesignData['tool'] })} />
+        <DynamicSelect category="simulation_tool" label="Simulation tool" required value={d.tool} onChange={(v) => setD({ ...d, tool: v as DesignData['tool'] })} />
         <NumberField label="Expected yield (kWh / year per site)" min={0} value={d.expectedYield} onChange={(v) => setD({ ...d, expectedYield: v })} />
         <FileField label="Simulation report for this design type" required span2 value={d.simulationReport} accept={['.pdf', 'image/']} onChange={(f) => setD({ ...d, simulationReport: f })} />
       </div>

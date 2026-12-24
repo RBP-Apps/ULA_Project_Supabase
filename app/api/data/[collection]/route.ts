@@ -147,17 +147,26 @@ export async function POST(
     )
     if (incomingWithIds.length > 0) {
       const existingRes = await dbSelect<any[]>('beneficiaries', {
-        select: 'id,name,app_no,reference_no,installation',
+        select: 'id,name,app_no,installation',
       })
       if (!existingRes.error && Array.isArray(existingRes.data)) {
+        const ownLogger = new Map<string, string>()
+        const ownSim = new Map<string, string>()
         const loggerOwners = new Map<string, { id: string; label: string }>()
         const simOwners = new Map<string, { id: string; label: string }>()
         for (const row of existingRes.data) {
-          const label = `${row.name || 'Beneficiary'} (${row.reference_no || row.app_no || row.id})`
+          const rid = String(row.id)
+          const label = `${row.name || 'Beneficiary'} (${row.app_no || row.id})`
           const lid = String(row.installation?.loggerId || '').trim().toUpperCase()
           const sno = String(row.installation?.simNo || '').trim().toUpperCase()
-          if (lid) loggerOwners.set(lid, { id: String(row.id), label })
-          if (sno) simOwners.set(sno, { id: String(row.id), label })
+          if (lid) {
+            ownLogger.set(rid, lid)
+            loggerOwners.set(lid, { id: rid, label })
+          }
+          if (sno) {
+            ownSim.set(rid, sno)
+            simOwners.set(sno, { id: rid, label })
+          }
         }
 
         const batchLoggers = new Map<string, string>()
@@ -169,7 +178,10 @@ export async function POST(
           const lid = lidRaw.toUpperCase()
           const sno = snoRaw.toUpperCase()
 
-          if (lid) {
+          // Validate only when the value is newly entered or changed on this site
+          // (so unrelated updates like Work Order linking aren't blocked by legacy data).
+          const loggerChanged = lid && ownLogger.get(recId) !== lid
+          if (loggerChanged) {
             const owner = loggerOwners.get(lid)
             if (owner && owner.id !== recId) {
               return NextResponse.json(
@@ -186,7 +198,8 @@ export async function POST(
             batchLoggers.set(lid, recId)
           }
 
-          if (sno) {
+          const simChanged = sno && ownSim.get(recId) !== sno
+          if (simChanged) {
             const owner = simOwners.get(sno)
             if (owner && owner.id !== recId) {
               return NextResponse.json(

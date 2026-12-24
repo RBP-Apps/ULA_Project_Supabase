@@ -3,8 +3,8 @@
 import React, { useMemo, useState } from 'react'
 import { Save, ClipboardList } from 'lucide-react'
 import { Modal, TextField, DateField, SelectField, TextArea, FormSection, NoteBanner, Chip, reportSave, toast, useUserName } from '../ui'
-import { useLots, useBeneficiaries, useIps, useWorkOrders, updateBeneficiaries } from '@/lib/ula/data'
-import { upsert, newId, nextNumber, logActivity } from '@/lib/ula/storage'
+import { useLots, useBeneficiaries, useIps, useWorkOrders, updateBeneficiariesAsync } from '@/lib/ula/data'
+import { upsertAsync, newId, nextNumber, logActivity } from '@/lib/ula/storage'
 import { summarizeLot, useSettings, stageOf, nowIso, fmtDate } from '@/lib/ula/workflow'
 import type { WorkOrder, Beneficiary } from '@/lib/ula/types'
 
@@ -34,6 +34,7 @@ export function WorkOrderFormModal({ initial, onClose }: { initial?: WorkOrder; 
   )
   const [sub, setSub] = useState('')
   const [errors, setErrors] = useState<Record<string, string>>({})
+  const [saving, setSaving] = useState(false)
   const lot = lots.find((l) => l.id === wo.lotId)
   const isEdit = !!initial
 
@@ -68,7 +69,8 @@ export function WorkOrderFormModal({ initial, onClose }: { initial?: WorkOrder; 
   const selKw = bens.filter((b) => selected.has(b.id)).reduce((a, b) => a + (b.sanctionedKw || 0), 0)
   const activeIps = ips.filter((i) => i.active || i.id === wo.ipId)
 
-  const submit = () => {
+  const submit = async () => {
+    if (saving) return
     const e: Record<string, string> = {}
     if (!wo.lotId) e.lotId = 'Select a locked lot'
     if (!wo.ipId) e.ipId = 'Select an installation partner'
@@ -89,13 +91,52 @@ export function WorkOrderFormModal({ initial, onClose }: { initial?: WorkOrder; 
     const before = new Set(initial?.beneficiaryIds || [])
     const removed = (initial?.beneficiaryIds || []).filter((id) => !selected.has(id))
     const added = saved.beneficiaryIds.filter((id) => !before.has(id))
-    let ok = upsert('workOrders', saved)
-    if (ok) ok = updateBeneficiaries(saved.beneficiaryIds, (b) => ({ ...b, workOrderId: saved.id, ipId: saved.ipId }), user)
-    if (ok && removed.length) ok = updateBeneficiaries(removed, (b) => ({ ...b, workOrderId: undefined, ipId: undefined }), user, `Removed from work order ${saved.woNo}`)
-    if (reportSave(ok, isEdit ? `${saved.woNo} updated` : `${saved.woNo} issued to ${ips.find((i) => i.id === saved.ipId)?.name}`)) {
-      logActivity(user, 'WorkOrder', saved.id, isEdit ? `Sites edited (+${added.length} / -${removed.length})` : `Issued with ${saved.beneficiaryIds.length} sites`)
+
+    setSaving(true)
+    try {
+      // Must commit the work_orders row FIRST before linking beneficiaries (FK constraint).
+      const woOk = await upsertAsync('workOrders', saved)
+      if (!woOk) return
+
+      // Only update beneficiaries whose workOrderId or ipId actually changed
+      // (avoids touching already-linked/dispatched records unnecessarily).
+      const toLink = saved.beneficiaryIds.filter((id) => {
+        const ben = bens.find((x) => x.id === id)
+        return ben && (ben.workOrderId !== saved.id || ben.ipId !== saved.ipId)
+      })
+      if (toLink.length) {
+        const linkOk = await updateBeneficiariesAsync(
+          toLink,
+          (b) => ({ ...b, workOrderId: saved.id, ipId: saved.ipId }),
+          user
+        )
+        // Exact database error popup is already shown by upsertManyAsync.
+        if (!linkOk) return
+      }
+
+      if (removed.length) {
+        const unlinkOk = await updateBeneficiariesAsync(
+          removed,
+          // Explicit null clears the FK columns in PostgreSQL (undefined would be omitted).
+          (b) => ({ ...b, workOrderId: null as unknown as undefined, ipId: null as unknown as undefined }),
+          user,
+          `Removed from work order ${saved.woNo}`
+        )
+        if (!unlinkOk) return
+      }
+
+      const ipName = ips.find((i) => i.id === saved.ipId)?.name
+      reportSave(true, isEdit ? `${saved.woNo} updated` : `${saved.woNo} issued to ${ipName}`)
+      logActivity(
+        user,
+        'WorkOrder',
+        saved.id,
+        isEdit ? `Sites edited (+${added.length} / -${removed.length})` : `Issued with ${saved.beneficiaryIds.length} sites`
+      )
       added.forEach((id) => logActivity(user, 'Beneficiary', id, `Assigned to work order ${saved.woNo}`))
       onClose()
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -115,8 +156,8 @@ export function WorkOrderFormModal({ initial, onClose }: { initial?: WorkOrder; 
           <button type="button" className="secondary-btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="primary-btn">
-            <Save className="w-4 h-4" /> {isEdit ? 'Save changes' : 'Issue work order'}
+          <button type="submit" className="primary-btn" disabled={saving}>
+            <Save className="w-4 h-4" /> {saving ? 'Saving…' : isEdit ? 'Save changes' : 'Issue work order'}
           </button>
         </>
       }
@@ -175,8 +216,9 @@ export function WorkOrderFormModal({ initial, onClose }: { initial?: WorkOrder; 
                     <th>
                       <input type="checkbox" checked={allVisibleOn} onChange={toggleAll} aria-label="Select all visible" />
                     </th>
-                    <th>Application / Name</th>
-                    <th>kW</th>
+                    <th>Beneficiary Name</th>
+                    <th>Application No.</th>
+                    <th>Capacity (kW)</th>
                     <th>Sub-division</th>
                     <th>Stage</th>
                   </tr>
@@ -184,18 +226,14 @@ export function WorkOrderFormModal({ initial, onClose }: { initial?: WorkOrder; 
                 <tbody>
                   {visible.map((b) => (
                     <tr key={b.id}>
-                      <td>
+                      <td data-label="Select">
                         <input type="checkbox" checked={selected.has(b.id)} onChange={(e) => toggle(b, e.target.checked)} aria-label={`Select ${b.name}`} />
                       </td>
-                      <td>
-                        <div className="cell-title">
-                          <strong>{b.name}</strong>
-                          <small>{b.appNo}</small>
-                        </div>
-                      </td>
-                      <td>{b.sanctionedKw}</td>
-                      <td>{b.subDivision || b.division || '—'}</td>
-                      <td>{lockedIn(b) ? <Chip tone="info">Dispatched</Chip> : <small>{stageOf(b)}</small>}</td>
+                      <td data-label="Beneficiary Name"><strong>{b.name}</strong></td>
+                      <td data-label="Application No.">{b.appNo || '—'}</td>
+                      <td data-label="Capacity (kW)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{b.sanctionedKw}</td>
+                      <td data-label="Sub-division">{b.subDivision || b.division || '—'}</td>
+                      <td data-label="Stage">{lockedIn(b) ? <Chip tone="info">Dispatched</Chip> : <small>{stageOf(b)}</small>}</td>
                     </tr>
                   ))}
                 </tbody>

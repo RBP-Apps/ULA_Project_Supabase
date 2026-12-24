@@ -189,26 +189,23 @@ export function DocketModal({ lotId, onClose }: { lotId: string; onClose: () => 
             <table>
               <thead>
                 <tr>
-                  <th>Beneficiary</th>
+                  <th>Beneficiary Name</th>
+                  <th>Application No.</th>
                   <th>Checklist</th>
-                  <th>Missing items</th>
+                  <th>Missing Items</th>
                   <th></th>
                 </tr>
               </thead>
               <tbody>
                 {billing.incomplete.slice(0, 200).map((r) => (
                   <tr key={r.b.id}>
-                    <td>
-                      <div className="cell-title">
-                        <strong>{r.b.name}</strong>
-                        <small>{r.b.appNo}</small>
-                      </div>
-                    </td>
-                    <td>
+                    <td data-label="Beneficiary Name"><strong>{r.b.name}</strong></td>
+                    <td data-label="Application No.">{r.b.appNo || '—'}</td>
+                    <td data-label="Checklist">
                       <ProgressBar pct={r.pct} />
                     </td>
-                    <td style={{ whiteSpace: 'normal' }}>{r.missing.join('; ')}</td>
-                    <td>
+                    <td data-label="Missing Items" style={{ whiteSpace: 'normal' }}>{r.missing.join('; ')}</td>
+                    <td data-label="Action">
                       <button type="button" className="action-icon-btn" onClick={() => setView(r.b.id)} title="View record">
                         <Eye className="w-3.5 h-3.5" />
                       </button>

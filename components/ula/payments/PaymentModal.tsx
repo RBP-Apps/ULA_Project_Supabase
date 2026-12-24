@@ -8,6 +8,7 @@ import { useCollection, patch, newId, logActivity } from '@/lib/ula/storage'
 import { useSettings, fmtInr, fmtDate, fmtDateTime, nowIso, today } from '@/lib/ula/workflow'
 import type { PaymentFollowUp, PaymentSource, Docket } from '@/lib/ula/types'
 import { paymentStats, SOURCES, DESKS } from './payment-logic'
+import { DynamicSelect } from '../DynamicSelect'
 
 type Receipt = PaymentFollowUp['receipts'][number]
 
@@ -164,7 +165,7 @@ export function PaymentModal({ id, onClose }: { id: string; onClose: () => void 
         </div>
         {!locked && (
           <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr 2fr auto', alignItems: 'end', marginTop: 8 }}>
-            <SelectField label="Desk" value={mv.desk} onChange={(v) => setMv({ ...mv, desk: v })} options={[...DESKS]} />
+            <DynamicSelect category="payment_desk" label="Desk" value={mv.desk} onChange={(v) => setMv({ ...mv, desk: v })} />
             <DateField label="Date" value={mv.date} max={today()} onChange={(v) => setMv({ ...mv, date: v })} />
             <TextField label="Remarks" value={mv.remarks} onChange={(v) => setMv({ ...mv, remarks: v })} />
             <button type="button" className="outline-btn" onClick={addMovement}>
@@ -253,7 +254,7 @@ export function PaymentModal({ id, onClose }: { id: string; onClose: () => void 
           <>
             <div className="form-grid" style={{ marginTop: 10 }}>
               <DateField label="Receipt date" required value={rc.date} max={today()} onChange={(v) => setRc({ ...rc, date: v })} />
-              <SelectField label="Source" required value={rc.source} onChange={(v) => setRc({ ...rc, source: v as PaymentSource })} options={SOURCES} />
+              <DynamicSelect category="payment_source" label="Source" required value={rc.source} onChange={(v) => setRc({ ...rc, source: v as PaymentSource })} />
               <NumberField label="Gross amount (₹)" required min={0} value={rc.gross} onChange={(v) => setRc({ ...rc, gross: v })} />
               <NumberField label="TDS (₹)" min={0} value={rc.tds} onChange={(v) => setRc({ ...rc, tds: v })} />
               <NumberField label="LD deducted (₹)" min={0} value={rc.ld} onChange={(v) => setRc({ ...rc, ld: v })} />

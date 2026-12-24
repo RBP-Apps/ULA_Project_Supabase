@@ -118,41 +118,40 @@ export function InvoicingView() {
                   <tr>
                     <th>Serial No.</th>
                     <th>Register Date</th>
-                    <th>Lot</th>
+                    <th>Lot No.</th>
+                    <th>Package Code</th>
+                    <th>District</th>
                     <th>Sites</th>
                     <th>Commissioned</th>
-                    <th>Billing checklist</th>
-                    <th>Lot value</th>
-                    <th>Billing gate</th>
-                    <th>Docket</th>
-                    <th className="text-right">Action</th>
+                    <th>Billing Checklist</th>
+                    <th>Lot Value</th>
+                    <th>Billing Gate</th>
+                    <th>Docket Status</th>
+                    <th>Invoice No.</th>
+                    <th>Invoice Amount</th>
+                    <th>Inward No.</th>
+                    <th>Submitted Date</th>
+                    <th>Office</th>
+                    <th className="text-right sticky-action-header">Action</th>
                   </tr>
                 </thead>
                 <tbody>
                   {paged.slice.map(({ lot, docket, billing }) => {
                     const s = billing.summary
                     const pct = s.activeSites ? Math.round((s.commissioned / s.activeSites) * 100) : 0
+                    const pkgCode = contracts.find((c) => c.id === lot.contractId)?.packageCode
                     return (
                       <tr key={lot.id}>
-                        <td><SerialBadge value={contracts.find((c) => c.id === lot.contractId)?.serialNo || contracts.find((c) => c.id === lot.contractId)?.id || docket?.serialNo || lot.serialNo} fallback={docket?.id || lot.id} /></td>
-                        <td><RegDateCell value={docket?.createdAt || lot.createdAt} /></td>
-                        <td>
-                          <div className="cell-title">
-                            <strong>{lot.lotNo}</strong>
-                            <small>
-                              {contracts.find((c) => c.id === lot.contractId)?.packageCode || '—'} · {lot.district}
-                            </small>
-                          </div>
-                        </td>
-                        <td>{s.activeSites}</td>
-                        <td>
-                          <ProgressBar pct={pct} />
-                        </td>
-                        <td>
-                          <ProgressBar pct={billing.avgPct} />
-                        </td>
-                        <td>{fmtInrShort(s.value)}</td>
-                        <td>
+                        <td data-label="Serial No."><SerialBadge value={contracts.find((c) => c.id === lot.contractId)?.serialNo || contracts.find((c) => c.id === lot.contractId)?.id || docket?.serialNo || lot.serialNo} fallback={docket?.id || lot.id} /></td>
+                        <td data-label="Register Date"><RegDateCell value={docket?.createdAt || lot.createdAt} /></td>
+                        <td data-label="Lot No."><strong>{lot.lotNo}</strong></td>
+                        <td data-label="Package Code">{pkgCode || '—'}</td>
+                        <td data-label="District">{lot.district || '—'}</td>
+                        <td data-label="Sites" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{s.activeSites}</td>
+                        <td data-label="Commissioned"><ProgressBar pct={pct} /></td>
+                        <td data-label="Billing Checklist"><ProgressBar pct={billing.avgPct} /></td>
+                        <td data-label="Lot Value" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{fmtInrShort(s.value)}</td>
+                        <td data-label="Billing Gate">
                           {billing.gateOpen ? (
                             <Chip tone="good">Open</Chip>
                           ) : !s.activeSites ? (
@@ -163,19 +162,9 @@ export function InvoicingView() {
                             <Chip tone="warn">{billing.incomplete.length} site(s) incomplete</Chip>
                           )}
                         </td>
-                        <td>
+                        <td data-label="Docket Status">
                           {docket?.status === 'Submitted' ? (
-                            <div className="cell-title">
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                <Chip tone="good">Submitted</Chip>
-                                {docket.invoiceNo && <strong style={{ fontSize: 11 }}>Inv: {docket.invoiceNo}</strong>}
-                              </div>
-                              <small>
-                                Inward {docket.inwardNo} · {fmtDate(docket.submittedAt)}
-                                {docket.invoiceAmount ? ` · ₹${Math.round(docket.invoiceAmount).toLocaleString('en-IN')}` : ''}
-                                {docket.office ? ` · ${docket.office}` : ''}
-                              </small>
-                            </div>
+                            <Chip tone="good">Submitted</Chip>
                           ) : billing.docketLate ? (
                             <Chip tone="bad">Late — due {fmtDate(billing.docketDue)}</Chip>
                           ) : docket ? (
@@ -186,7 +175,12 @@ export function InvoicingView() {
                             <span className="muted">—</span>
                           )}
                         </td>
-                        <td className="text-right">
+                        <td data-label="Invoice No.">{docket?.invoiceNo || '—'}</td>
+                        <td data-label="Invoice Amount" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{docket?.invoiceAmount ? `₹${Math.round(docket.invoiceAmount).toLocaleString('en-IN')}` : '—'}</td>
+                        <td data-label="Inward No.">{docket?.inwardNo || '—'}</td>
+                        <td data-label="Submitted Date">{docket?.submittedAt ? fmtDate(docket.submittedAt) : '—'}</td>
+                        <td data-label="Office">{docket?.office || '—'}</td>
+                        <td data-label="Action" className="text-right sticky-action-cell">
                           <button type="button" className={billing.gateOpen && docket?.status !== 'Submitted' ? 'primary-btn btn-sm' : 'outline-btn btn-sm'} onClick={() => setOpen(lot.id)}>
                             <FolderOpen className="w-3 h-3" /> {docket?.status === 'Submitted' ? 'View docket' : billing.gateOpen ? 'Build docket' : 'Check gate'}
                           </button>

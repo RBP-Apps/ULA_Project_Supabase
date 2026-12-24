@@ -32,6 +32,7 @@ import { upsert, upsertMany, remove, newId, nextNumber, logActivity } from '@/li
 import { today, fmtDate, fmtInr, nowIso, daysBetween, downloadCsv } from '@/lib/ula/workflow'
 import type { PurchaseOrder, StockMove } from '@/lib/ula/types'
 import { isOpenPo } from './stock'
+import { DynamicSelect } from '../DynamicSelect'
 
 const STATUSES: PurchaseOrder['status'][] = ['Requested', 'PO Raised', 'Inspection Called', 'Inspected', 'Received', 'Cancelled']
 
@@ -145,57 +146,45 @@ export function PurchaseOrdersTab() {
                 <tr>
                   <th>Serial No.</th>
                   <th>Register Date</th>
-                  <th>No. / Vendor</th>
+                  <th>PO / PR No.</th>
+                  <th>Vendor</th>
+                  <th>Remarks</th>
                   <th>Lot</th>
                   <th>Lines</th>
                   <th>Value</th>
-                  <th>Expected</th>
-                  <th>Inspection</th>
+                  <th>Expected Date</th>
+                  <th>Delivery SLA</th>
+                  <th>Inspection Date</th>
+                  <th>Inspection Result</th>
                   <th>Status</th>
-                  <th className="text-right">Actions</th>
+                  <th className="text-right sticky-action-header">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {paged.slice.map((p) => (
                   <tr key={p.id}>
-                    <td><SerialBadge value={cSerial.forLot(p.lotId) || p.serialNo} fallback={p.id} /></td>
-                    <td><RegDateCell value={p.createdAt || p.raisedAt} /></td>
-                    <td>
-                      <div className="cell-title">
-                        <strong>{p.poNo}</strong>
-                        <small>{p.vendor || 'Vendor not set'}</small>
-                        {p.remarks && (
-                          <small className="muted" style={{ fontStyle: 'italic', display: 'block' }}>
-                            {p.remarks}
-                          </small>
-                        )}
-                      </div>
-                    </td>
-                    <td>{lots.find((l) => l.id === p.lotId)?.lotNo || 'General stock'}</td>
-                    <td>{p.lines.map((l) => `${l.itemCode} × ${l.qty}`).join(', ')}</td>
-                    <td>{fmtInr(poValue(p))}</td>
-                    <td>
-                      {fmtDate(p.expectedDate)}
-                      {atRisk(p, t) && (
-                        <>
-                          <br />
-                          <Chip tone="bad">At risk · {daysBetween(p.expectedDate, t)}d late</Chip>
-                        </>
-                      )}
-                    </td>
-                    <td>
-                      {p.inspection ? (
-                        <>
-                          {fmtDate(p.inspection.date)} {p.inspection.result && <Chip tone={p.inspection.result === 'Cleared' ? 'good' : 'bad'}>{p.inspection.result}</Chip>}
-                        </>
+                    <td data-label="Serial No."><SerialBadge value={cSerial.forLot(p.lotId) || p.serialNo} fallback={p.id} /></td>
+                    <td data-label="Register Date"><RegDateCell value={p.createdAt || p.raisedAt} /></td>
+                    <td data-label="PO / PR No."><strong>{p.poNo}</strong></td>
+                    <td data-label="Vendor">{p.vendor || '—'}</td>
+                    <td data-label="Remarks" style={{ maxWidth: 220, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{p.remarks || '—'}</td>
+                    <td data-label="Lot">{lots.find((l) => l.id === p.lotId)?.lotNo || 'General stock'}</td>
+                    <td data-label="Lines" style={{ maxWidth: 240, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{p.lines.map((l) => `${l.itemCode} × ${l.qty}`).join(', ') || '—'}</td>
+                    <td data-label="Value" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{fmtInr(poValue(p))}</td>
+                    <td data-label="Expected Date">{fmtDate(p.expectedDate)}</td>
+                    <td data-label="Delivery SLA">{atRisk(p, t) ? <Chip tone="bad">At risk · {daysBetween(p.expectedDate, t)}d late</Chip> : '—'}</td>
+                    <td data-label="Inspection Date">{p.inspection?.date ? fmtDate(p.inspection.date) : '—'}</td>
+                    <td data-label="Inspection Result">
+                      {p.inspection?.result ? (
+                        <Chip tone={p.inspection.result === 'Cleared' ? 'good' : 'bad'}>{p.inspection.result}</Chip>
                       ) : (
                         '—'
                       )}
                     </td>
-                    <td>
+                    <td data-label="Status">
                       <Chip tone={tone(p.status)}>{p.status}</Chip>
                     </td>
-                    <td className="text-right">
+                    <td data-label="Actions" className="text-right sticky-action-cell">
                       <div className="row-actions">
                         <button type="button" className="action-icon-btn" title="View" onClick={() => setView(p)}>
                           <Eye className="w-3.5 h-3.5" />
@@ -389,7 +378,7 @@ function InspectionModal({ po, mode, onClose }: { po: PurchaseOrder; mode: 'call
         {mode === 'call' && <DateField label="Call / notice date" required value={calledAt} onChange={setCalledAt} />}
         <DateField label="Inspection date" required value={date} onChange={setDate} hint={mode === 'call' && date ? `${notice} day(s) notice` : undefined} error={mode === 'call' && date && notice < 15 ? 'Less than 15 days notice' : undefined} />
         {mode === 'result' && (
-          <SelectField label="Result" required value={result} onChange={(v) => setResult(v as typeof result)} options={['Cleared', 'Failed']} />
+          <DynamicSelect category="inspection_result" label="Result" required value={result} onChange={(v) => setResult(v as typeof result)} />
         )}
         <TextArea label="Remarks" span2 value={remarks} onChange={setRemarks} rows={2} />
       </div>

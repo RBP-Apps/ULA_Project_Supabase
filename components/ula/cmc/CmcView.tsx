@@ -67,7 +67,11 @@ function ScheduleTab({ schedules, visits, sites }: { schedules: ReturnType<typeo
       const t = q.toLowerCase()
       return (!t || [s.b.appNo, s.b.name, s.b.district, lots.get(s.b.lotId)?.lotNo].some((x) => x?.toLowerCase().includes(t))) && (!onlyOverdue || s.overdue.length)
     })
-    .sort((a, b) => b.overdue.length - a.overdue.length || (a.nextDue?.due || '9').localeCompare(b.nextDue?.due || '9'))
+    .sort(
+      (a, b) =>
+        (b.b.commissioning.commissionedDate || b.b.createdAt || '').localeCompare(a.b.commissioning.commissionedDate || a.b.createdAt || '') ||
+        (b.b.id || '').localeCompare(a.b.id || '')
+    )
   const paged = usePaged(rows, 25)
 
   if (!schedules.length)
@@ -92,13 +96,17 @@ function ScheduleTab({ schedules, visits, sites }: { schedules: ReturnType<typeo
         <table>
           <thead>
             <tr>
-              <th>Site</th>
+              <th>Beneficiary Name</th>
+              <th>Application No.</th>
+              <th>Capacity (kW)</th>
+              <th>District</th>
               <th>Lot</th>
               <th>Commissioned</th>
-              <th>Visits done</th>
-              <th>Next due</th>
+              <th>Visits Done</th>
+              <th>Next Quarter</th>
+              <th>Next Due Date</th>
               <th>Overdue</th>
-              <th className="text-right">Action</th>
+              <th className="text-right sticky-action-header">Action</th>
             </tr>
           </thead>
           <tbody>
@@ -106,20 +114,21 @@ function ScheduleTab({ schedules, visits, sites }: { schedules: ReturnType<typeo
               const target = s.overdue[0] || s.nextDue
               return (
                 <tr key={s.b.id}>
-                  <td>
-                    <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left' }} onClick={() => setView(s.b.id)}>
+                  <td data-label="Beneficiary Name">
+                    <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left', cursor: 'pointer' }} onClick={() => setView(s.b.id)}>
                       <strong>{s.b.name}</strong>
-                      <small>
-                        {s.b.appNo} · {s.b.sanctionedKw} kW · {s.b.district}
-                      </small>
                     </button>
                   </td>
-                  <td>{lots.get(s.b.lotId)?.lotNo || '—'}</td>
-                  <td>{fmtDate(s.b.commissioning.commissionedDate)}</td>
-                  <td>{s.done} / 20</td>
-                  <td>{s.nextDue ? `Q${s.nextDue.quarter} · ${fmtDate(s.nextDue.due)}` : <Chip tone="good">All logged</Chip>}</td>
-                  <td>{s.overdue.length ? <Chip tone="bad">{s.overdue.map((o) => `Q${o.quarter}`).join(', ')}</Chip> : '—'}</td>
-                  <td className="text-right">
+                  <td data-label="Application No.">{s.b.appNo || '—'}</td>
+                  <td data-label="Capacity (kW)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{s.b.sanctionedKw}</td>
+                  <td data-label="District">{s.b.district || '—'}</td>
+                  <td data-label="Lot">{lots.get(s.b.lotId)?.lotNo || '—'}</td>
+                  <td data-label="Commissioned">{fmtDate(s.b.commissioning.commissionedDate)}</td>
+                  <td data-label="Visits Done">{s.done} / 20</td>
+                  <td data-label="Next Quarter">{s.nextDue ? `Q${s.nextDue.quarter}` : <Chip tone="good">All logged</Chip>}</td>
+                  <td data-label="Next Due Date">{s.nextDue ? fmtDate(s.nextDue.due) : '—'}</td>
+                  <td data-label="Overdue">{s.overdue.length ? <Chip tone="bad">{s.overdue.map((o) => `Q${o.quarter}`).join(', ')}</Chip> : '—'}</td>
+                  <td data-label="Action" className="text-right sticky-action-cell">
                     {target && (
                       <button type="button" className="outline-btn btn-sm" onClick={() => setLog({ beneficiaryId: s.b.id, quarter: target.quarter })}>
                         <Plus className="w-3 h-3" /> Log Q{target.quarter}
@@ -207,15 +216,16 @@ function VisitLogTab({ visits, sites }: { visits: CmcVisit[]; sites: ReturnType<
             <table>
               <thead>
                 <tr>
-                  <th>Site</th>
+                  <th>Beneficiary Name</th>
+                  <th>Application No.</th>
                   <th>Quarter</th>
-                  <th>Visit date</th>
+                  <th>Visit Date</th>
                   <th>Cleaning</th>
-                  <th>PR</th>
-                  <th>CUF</th>
+                  <th>PR (%)</th>
+                  <th>CUF (%)</th>
                   <th>Photos</th>
                   <th>By</th>
-                  <th className="text-right">Actions</th>
+                  <th className="text-right sticky-action-header">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -223,26 +233,22 @@ function VisitLogTab({ visits, sites }: { visits: CmcVisit[]; sites: ReturnType<
                   const b = benMap.get(v.beneficiaryId)
                   return (
                     <tr key={v.id}>
-                      <td>
-                        <div className="cell-title">
-                          <strong>{b?.name || 'Deleted site'}</strong>
-                          <small>{b?.appNo}</small>
-                        </div>
-                      </td>
-                      <td>Q{v.quarter}</td>
-                      <td>{fmtDate(v.visitDate)}</td>
-                      <td>{v.cleaning ? <Chip tone="good">Done</Chip> : <Chip tone="bad">No</Chip>}</td>
-                      <td>
+                      <td data-label="Beneficiary Name"><strong>{b?.name || 'Deleted site'}</strong></td>
+                      <td data-label="Application No.">{b?.appNo || '—'}</td>
+                      <td data-label="Quarter">Q{v.quarter}</td>
+                      <td data-label="Visit Date">{fmtDate(v.visitDate)}</td>
+                      <td data-label="Cleaning">{v.cleaning ? <Chip tone="good">Done</Chip> : <Chip tone="bad">No</Chip>}</td>
+                      <td data-label="PR (%)">
                         <Chip tone={v.pr < settings.minPrCommissioning ? 'bad' : 'good'}>{v.pr}%</Chip>
                       </td>
-                      <td>
+                      <td data-label="CUF (%)">
                         <Chip tone={v.cuf < settings.minCufCmc ? 'bad' : 'good'}>{v.cuf}%</Chip>
                       </td>
-                      <td>
+                      <td data-label="Photos">
                         <div className="row">{v.photos.slice(0, 2).map((p) => <FileChip key={p.id} file={p} />)}{v.photos.length > 2 && <small className="muted">+{v.photos.length - 2}</small>}</div>
                       </td>
-                      <td>{v.by}</td>
-                      <td className="text-right">
+                      <td data-label="By">{v.by || '—'}</td>
+                      <td data-label="Actions" className="text-right sticky-action-cell">
                         <div className="row-actions">
                           <button type="button" className="action-icon-btn" title="Edit" onClick={() => setEdit(v)}>
                             <Pencil className="w-3.5 h-3.5" />

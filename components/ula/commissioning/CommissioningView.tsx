@@ -49,9 +49,12 @@ export function CommissioningView() {
   const [edit, setEdit] = useState<string | null>(null)
   const [view, setView] = useState<string | null>(null)
 
-  const pending = useMemo(() => bens.filter((b) => stageOf(b) === 'Commissioning'), [bens])
-  const commissioned = useMemo(() => bens.filter((b) => stageOf(b) === 'Commissioned'), [bens])
-  const timed = useMemo(() => bens.filter((b) => ['Inspection', 'Commissioning', 'Commissioned'].includes(stageOf(b))), [bens])
+  const byLatest = (a: Beneficiary, b: Beneficiary) =>
+    (b.createdAt || b.updatedAt || '').localeCompare(a.createdAt || a.updatedAt || '') ||
+    (b.id || '').localeCompare(a.id || '')
+  const pending = useMemo(() => bens.filter((b) => stageOf(b) === 'Commissioning').sort(byLatest), [bens])
+  const commissioned = useMemo(() => bens.filter((b) => stageOf(b) === 'Commissioned').sort(byLatest), [bens])
+  const timed = useMemo(() => bens.filter((b) => ['Inspection', 'Commissioning', 'Commissioned'].includes(stageOf(b))).sort(byLatest), [bens])
 
   const filt = (b: Beneficiary) => (!lotId || b.lotId === lotId) && matchesBen(b, q, fromDate, toDate)
   const pRows = usePaged(pending.filter(filt), 25)
@@ -93,14 +96,17 @@ export function CommissioningView() {
                     <tr>
                       <th>Serial No.</th>
                       <th>Register Date</th>
-                      <th>Beneficiary</th>
-                      <th>Lot / due</th>
+                      <th>Beneficiary Name</th>
+                      <th>Application No.</th>
+                      <th>Capacity (kW)</th>
+                      <th>Lot</th>
+                      <th>Due Date</th>
                       <th>Inspected</th>
-                      <th>Meter installed</th>
+                      <th>Meter Installed</th>
                       <th>Certificate</th>
-                      <th>PR</th>
+                      <th>PR (%)</th>
                       <th>Missing</th>
-                      <th className="text-right">Actions</th>
+                      <th className="text-right sticky-action-header">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -111,30 +117,21 @@ export function CommissioningView() {
                       const c = b.commissioning
                       return (
                         <tr key={b.id}>
-                          <td><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
-                          <td><RegDateCell value={b.createdAt} /></td>
-                          <td>
-                            <div className="cell-title">
-                              <strong>{b.name}</strong>
-                              <small>
-                                {b.appNo} · {b.sanctionedKw} kW
-                              </small>
-                            </div>
-                          </td>
-                          <td>
-                            <div className="cell-title">
-                              <strong>{lot?.lotNo || '—'}</strong>
-                              {due && <small style={{ color: daysBetween(today(), due) < 0 ? '#c2484d' : undefined }}>Due {fmtDate(due)}</small>}
-                            </div>
-                          </td>
-                          <td>{fmtDate(c.inspectionDate)}</td>
-                          <td>{c.meterInstalledDate ? fmtDate(c.meterInstalledDate) : <Chip tone="warn">Pending</Chip>}</td>
-                          <td>{c.certificate ? <Chip tone={c.certificateSigned ? 'good' : 'warn'}>{c.certificateSigned ? 'Signed' : 'Unsigned'}</Chip> : <Chip>Not uploaded</Chip>}</td>
-                          <td>{c.prAtCommissioning ? `${c.prAtCommissioning}%` : '—'}</td>
-                          <td>
+                          <td data-label="Serial No."><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
+                          <td data-label="Register Date"><RegDateCell value={b.createdAt} /></td>
+                          <td data-label="Beneficiary Name"><strong>{b.name}</strong></td>
+                          <td data-label="Application No.">{b.appNo || '—'}</td>
+                          <td data-label="Capacity (kW)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{b.sanctionedKw}</td>
+                          <td data-label="Lot">{lot?.lotNo || '—'}</td>
+                          <td data-label="Due Date" style={{ color: due && daysBetween(today(), due) < 0 ? '#c2484d' : undefined }}>{due ? fmtDate(due) : '—'}</td>
+                          <td data-label="Inspected">{fmtDate(c.inspectionDate)}</td>
+                          <td data-label="Meter Installed">{c.meterInstalledDate ? fmtDate(c.meterInstalledDate) : <Chip tone="warn">Pending</Chip>}</td>
+                          <td data-label="Certificate">{c.certificate ? <Chip tone={c.certificateSigned ? 'good' : 'warn'}>{c.certificateSigned ? 'Signed' : 'Unsigned'}</Chip> : <Chip>Not uploaded</Chip>}</td>
+                          <td data-label="PR (%)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{c.prAtCommissioning ? `${c.prAtCommissioning}%` : '—'}</td>
+                          <td data-label="Missing">
                             <Chip tone="warn">{missing.length} item(s)</Chip>
                           </td>
-                          <td className="text-right">
+                          <td data-label="Actions" className="text-right sticky-action-cell">
                             <div className="row-actions">
                               <button type="button" className="action-icon-btn" title="View record" onClick={() => setView(b.id)}>
                                 <Eye className="w-3.5 h-3.5" />
@@ -165,13 +162,15 @@ export function CommissioningView() {
                     <tr>
                       <th>Serial No.</th>
                       <th>Register Date</th>
-                      <th>Beneficiary</th>
+                      <th>Beneficiary Name</th>
+                      <th>Application No.</th>
+                      <th>Capacity (kW)</th>
                       <th>Lot</th>
-                      <th>Meter installed</th>
+                      <th>Meter Installed</th>
                       <th>Commissioned</th>
-                      <th>PR at commissioning</th>
-                      <th>Warranty cert.</th>
-                      <th className="text-right">Actions</th>
+                      <th>PR at Commissioning</th>
+                      <th>Warranty Cert.</th>
+                      <th className="text-right sticky-action-header">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -180,24 +179,19 @@ export function CommissioningView() {
                       const billed = isLotBilled(dockets, b.lotId)
                       return (
                         <tr key={b.id}>
-                          <td><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
-                          <td><RegDateCell value={b.createdAt} /></td>
-                          <td>
-                            <div className="cell-title">
-                              <strong>{b.name}</strong>
-                              <small>
-                                {b.appNo} · {b.sanctionedKw} kW
-                              </small>
-                            </div>
-                          </td>
-                          <td>{lotMap.get(b.lotId)?.lotNo || '—'}</td>
-                          <td>{fmtDate(c.meterInstalledDate)}</td>
-                          <td>{fmtDate(c.commissionedDate)}</td>
-                          <td>
+                          <td data-label="Serial No."><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
+                          <td data-label="Register Date"><RegDateCell value={b.createdAt} /></td>
+                          <td data-label="Beneficiary Name"><strong>{b.name}</strong></td>
+                          <td data-label="Application No.">{b.appNo || '—'}</td>
+                          <td data-label="Capacity (kW)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{b.sanctionedKw}</td>
+                          <td data-label="Lot">{lotMap.get(b.lotId)?.lotNo || '—'}</td>
+                          <td data-label="Meter Installed">{fmtDate(c.meterInstalledDate)}</td>
+                          <td data-label="Commissioned">{fmtDate(c.commissionedDate)}</td>
+                          <td data-label="PR at Commissioning">
                             <Chip tone={c.prAtCommissioning >= settings.minPrCommissioning ? 'good' : 'bad'}>{c.prAtCommissioning}%</Chip>
                           </td>
-                          <td>{c.warrantyCertificate ? <Chip tone="good">Uploaded</Chip> : <Chip tone="warn">Missing — needed for docket</Chip>}</td>
-                          <td className="text-right">
+                          <td data-label="Warranty Cert.">{c.warrantyCertificate ? <Chip tone="good">Uploaded</Chip> : <Chip tone="warn">Missing — needed for docket</Chip>}</td>
+                          <td data-label="Actions" className="text-right sticky-action-cell">
                             <div className="row-actions">
                               <button type="button" className="action-icon-btn" title="View record" onClick={() => setView(b.id)}>
                                 <Eye className="w-3.5 h-3.5" />
@@ -232,11 +226,12 @@ export function CommissioningView() {
                     <tr>
                       <th>Serial No.</th>
                       <th>Register Date</th>
-                      <th>Beneficiary</th>
+                      <th>Beneficiary Name</th>
+                      <th>Application No.</th>
                       <th>Lot</th>
-                      <th>Upload → inspection</th>
-                      <th>Inspection → meter</th>
-                      <th>Meter → commissioning</th>
+                      <th>Upload → Inspection</th>
+                      <th>Inspection → Meter</th>
+                      <th>Meter → Commissioning</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -254,18 +249,14 @@ export function CommissioningView() {
                       }
                       return (
                         <tr key={b.id}>
-                          <td><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
-                          <td><RegDateCell value={b.createdAt} /></td>
-                          <td>
-                            <div className="cell-title">
-                              <strong>{b.name}</strong>
-                              <small>{b.appNo}</small>
-                            </div>
-                          </td>
-                          <td>{lotMap.get(b.lotId)?.lotNo}</td>
-                          <td>{cell('CSPDCL inspection after upload')}</td>
-                          <td>{cell('Net-meter installation after inspection')}</td>
-                          <td>{cell('Commissioning after metering')}</td>
+                          <td data-label="Serial No."><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
+                          <td data-label="Register Date"><RegDateCell value={b.createdAt} /></td>
+                          <td data-label="Beneficiary Name"><strong>{b.name}</strong></td>
+                          <td data-label="Application No.">{b.appNo || '—'}</td>
+                          <td data-label="Lot">{lotMap.get(b.lotId)?.lotNo || '—'}</td>
+                          <td data-label="Upload → Inspection">{cell('CSPDCL inspection after upload')}</td>
+                          <td data-label="Inspection → Meter">{cell('Net-meter installation after inspection')}</td>
+                          <td data-label="Meter → Commissioning">{cell('Commissioning after metering')}</td>
                         </tr>
                       )
                     })}

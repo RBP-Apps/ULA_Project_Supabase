@@ -7,6 +7,7 @@ import { useBeneficiaries, useContractSerial } from '@/lib/ula/data'
 import { useCollection, upsert, patch, newId, nextNumber, logActivity } from '@/lib/ula/storage'
 import { fmtDateTime, hoursSince, nowIso, useSettings } from '@/lib/ula/workflow'
 import type { Beneficiary, ComplaintTicket } from '@/lib/ula/types'
+import { DynamicSelect } from '../DynamicSelect'
 
 const SOURCES: ComplaintTicket['source'][] = ['Consumer', 'CSPDCL', 'Monitoring']
 const STATUSES = ['All', 'Open', 'In Progress', 'Closed'] as const
@@ -84,14 +85,16 @@ export function CmcTickets({ sites }: { sites: Beneficiary[] }) {
                 <tr>
                   <th>Serial No.</th>
                   <th>Register Date</th>
-                  <th>Ticket</th>
-                  <th>Site</th>
+                  <th>Ticket No.</th>
+                  <th>Beneficiary Name</th>
+                  <th>Application No.</th>
                   <th>Source</th>
                   <th>Description</th>
+                  <th>Resolution</th>
                   <th>Opened</th>
                   <th>Age</th>
                   <th>Status</th>
-                  <th className="text-right">Actions</th>
+                  <th className="text-right sticky-action-header">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -101,35 +104,24 @@ export function CmcTickets({ sites }: { sites: Beneficiary[] }) {
                   const late = age > limit
                   return (
                     <tr key={t.id}>
-                      <td><SerialBadge value={(b ? cSerial.forLot(b.lotId) : undefined) || t.serialNo} fallback={t.id} /></td>
-                      <td><RegDateCell value={t.createdAt || t.openedAt} /></td>
-                      <td className="strong-cell">{t.ticketNo}</td>
-                      <td>
-                        <div className="cell-title">
-                          <strong>{b?.name || 'Deleted site'}</strong>
-                          <small>{b?.appNo}</small>
-                        </div>
-                      </td>
-                      <td>{t.source}</td>
-                      <td style={{ maxWidth: 260 }}>
-                        {t.description}
-                        {t.resolution && (
-                          <>
-                            <br />
-                            <small className="muted">Resolution: {t.resolution}</small>
-                          </>
-                        )}
-                      </td>
-                      <td>{fmtDateTime(t.openedAt)}</td>
-                      <td>
+                      <td data-label="Serial No."><SerialBadge value={(b ? cSerial.forLot(b.lotId) : undefined) || t.serialNo} fallback={t.id} /></td>
+                      <td data-label="Register Date"><RegDateCell value={t.createdAt || t.openedAt} /></td>
+                      <td data-label="Ticket No." className="strong-cell">{t.ticketNo}</td>
+                      <td data-label="Beneficiary Name"><strong>{b?.name || 'Deleted site'}</strong></td>
+                      <td data-label="Application No.">{b?.appNo || '—'}</td>
+                      <td data-label="Source">{t.source}</td>
+                      <td data-label="Description" style={{ maxWidth: 260, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{t.description || '—'}</td>
+                      <td data-label="Resolution" style={{ maxWidth: 240, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{t.resolution || '—'}</td>
+                      <td data-label="Opened">{fmtDateTime(t.openedAt)}</td>
+                      <td data-label="Age">
                         <Chip tone={late ? 'bad' : t.status === 'Closed' ? 'good' : 'info'}>
                           {Math.round(age)}h{late ? ` (> ${limit}h)` : ''}
                         </Chip>
                       </td>
-                      <td>
+                      <td data-label="Status">
                         <Chip tone={t.status === 'Closed' ? 'good' : t.status === 'In Progress' ? 'info' : 'warn'}>{t.status}</Chip>
                       </td>
-                      <td className="text-right">
+                      <td data-label="Actions" className="text-right sticky-action-cell">
                         <div className="row-actions">
                           {t.status === 'Open' && (
                             <button type="button" className="outline-btn btn-sm" onClick={() => start(t)}>
@@ -173,7 +165,7 @@ export function CmcTickets({ sites }: { sites: Beneficiary[] }) {
           }
         >
           <SelectField label="Site" required value={creating.beneficiaryId} onChange={(v) => setCreating({ ...creating, beneficiaryId: v })} options={sites.map((s) => ({ value: s.id, label: `${s.appNo} — ${s.name}` }))} />
-          <SelectField label="Source" required value={creating.source} onChange={(v) => setCreating({ ...creating, source: (v || 'Consumer') as ComplaintTicket['source'] })} options={SOURCES} />
+          <DynamicSelect category="complaint_source" label="Source" required value={creating.source} onChange={(v) => setCreating({ ...creating, source: (v || 'Consumer') as ComplaintTicket['source'] })} />
           <TextArea label="Description" required value={creating.description} onChange={(v) => setCreating({ ...creating, description: v })} />
           <small className="muted">Target closure: {limit} hours.</small>
         </Modal>

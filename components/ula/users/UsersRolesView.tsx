@@ -505,13 +505,17 @@ export function UsersRolesView() {
               <table>
                 <thead>
                   <tr>
-                    <th>User</th>
-                    <th>Account & Entity</th>
+                    <th>Full Name</th>
+                    <th>Email</th>
+                    <th>Mobile</th>
+                    <th>Account Source</th>
+                    <th>Designation</th>
+                    <th>Entity</th>
                     <th>ULA Role</th>
                     <th>Installation Partner</th>
                     <th>Page Access</th>
                     <th>Status</th>
-                    <th className="text-right">Actions</th>
+                    <th className="text-right sticky-action-header">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -528,23 +532,15 @@ export function UsersRolesView() {
 
                     return (
                       <tr key={u.email}>
-                        <td>
-                          <div className="cell-title">
-                            <strong>{u.name}</strong>
-                            <small>{u.email}</small>
-                            {u.mobile && <small className="muted">{u.mobile}</small>}
-                          </div>
-                        </td>
-                        <td>
-                          <Chip tone="good">{u.source}</Chip>
-                          <br />
-                          <small className="muted">
-                            {u.appRole} · {u.entity}
-                          </small>
-                        </td>
-                        <td>{r?.role ? <strong>{r.role}</strong> : <Chip tone="warn">Not assigned</Chip>}</td>
-                        <td>{r?.ipId ? ipMap.get(r.ipId)?.name || 'Unknown IP' : '—'}</td>
-                        <td>
+                        <td data-label="Full Name"><strong>{u.name}</strong></td>
+                        <td data-label="Email">{u.email}</td>
+                        <td data-label="Mobile">{u.mobile || '—'}</td>
+                        <td data-label="Account Source"><Chip tone="good">{u.source}</Chip></td>
+                        <td data-label="Designation">{u.appRole || '—'}</td>
+                        <td data-label="Entity">{u.entity || '—'}</td>
+                        <td data-label="ULA Role">{r?.role ? <strong>{r.role}</strong> : <Chip tone="warn">Not assigned</Chip>}</td>
+                        <td data-label="Installation Partner">{r?.ipId ? ipMap.get(r.ipId)?.name || 'Unknown IP' : '—'}</td>
+                        <td data-label="Page Access">
                           {isFull ? (
                             <Chip tone="good">All {navItems.length} Pages</Chip>
                           ) : (
@@ -553,7 +549,7 @@ export function UsersRolesView() {
                             </Chip>
                           )}
                         </td>
-                        <td>
+                        <td data-label="Status">
                           {r ? (
                             r.active ? <Chip tone="good">Active</Chip> : <Chip>Inactive</Chip>
                           ) : u.active ? (
@@ -562,7 +558,7 @@ export function UsersRolesView() {
                             <Chip>Inactive</Chip>
                           )}
                         </td>
-                        <td className="text-right">
+                        <td data-label="Actions" className="text-right sticky-action-cell">
                           <div className="row" style={{ justifyContent: 'flex-end', gap: 6 }}>
                             <button
                               type="button"

@@ -1,9 +1,9 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { Save, BriefcaseBusiness } from 'lucide-react'
-import { Modal, TextField, DateField, SelectField, TextArea, FileField, FormSection, NoteBanner, reportSave, useUserName } from '../ui'
+import { Modal, TextField, DateField, SearchableSelectField, TextArea, FileField, FormSection, NoteBanner, reportSave, useUserName } from '../ui'
 import { useContracts, useLots } from '@/lib/ula/data'
 import { upsert, newId, logActivity } from '@/lib/ula/storage'
 import { nowIso, useSettings, addDays } from '@/lib/ula/workflow'
@@ -33,7 +33,16 @@ export function LotFormModal({ initial, onClose, onSaved }: { initial?: Lot; onC
   const [errors, setErrors] = useState<Record<string, string>>({})
   const set = <K extends keyof Lot>(k: K, v: Lot[K]) => setForm((f) => ({ ...f, [k]: v }))
 
-  const contract = contracts.find((c) => c.id === form.contractId)
+  const latestContracts = useMemo(
+    () =>
+      [...contracts].sort(
+        (a, b) =>
+          (b.createdAt || b.updatedAt || '').localeCompare(a.createdAt || a.updatedAt || '') ||
+          (b.serialNo || b.id).localeCompare(a.serialNo || a.id)
+      ),
+    [contracts]
+  )
+  const contract = latestContracts.find((c) => c.id === form.contractId)
 
   const submit = () => {
     const e: Record<string, string> = {}
@@ -90,12 +99,13 @@ export function LotFormModal({ initial, onClose, onSaved }: { initial?: Lot; onC
       <FormSection title="Allotment" icon={BriefcaseBusiness}>
         <div className="form-grid">
           <TextField label="Lot number" required value={form.lotNo} onChange={(v) => set('lotNo', v)} placeholder="e.g. RPR-LOT-01" error={errors.lotNo} />
-          <SelectField
+          <SearchableSelectField
             label="Package (contract)"
             required
             value={form.contractId}
             onChange={(v) => set('contractId', v)}
-            options={contracts.map((c) => ({ value: c.id, label: `${c.packageCode || c.id} — ${c.contractName}` }))}
+            options={latestContracts.map((c) => ({ value: c.id, label: `${c.packageCode || c.id} — ${c.contractName}` }))}
+            searchPlaceholder="Search package code or contract name…"
             error={errors.contractId}
           />
           <TextField label="Allotment letter no." required value={form.allotmentLetterNo} onChange={(v) => set('allotmentLetterNo', v)} error={errors.allotmentLetterNo} />
@@ -109,7 +119,15 @@ export function LotFormModal({ initial, onClose, onSaved }: { initial?: Lot; onC
             disabled={!!initial?.listLocked}
           />
           {districtOpts ? (
-            <SelectField label="District" required value={form.district} onChange={(v) => set('district', v)} options={districtOpts} error={errors.district} />
+            <SearchableSelectField
+              label="District"
+              required
+              value={form.district}
+              onChange={(v) => set('district', v)}
+              options={districtOpts}
+              searchPlaceholder="Search district…"
+              error={errors.district}
+            />
           ) : (
             <TextField label="District" required value={form.district} onChange={(v) => set('district', v)} error={errors.district} hint="Add districts in Settings to get a dropdown" />
           )}

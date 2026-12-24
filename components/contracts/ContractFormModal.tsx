@@ -13,6 +13,7 @@ import {
 import { Contract } from '@/lib/types'
 import { addDays, complianceItems } from '@/lib/contracts-store'
 import { saveFile } from '@/lib/ula/files'
+import { useDropdownOptions } from '@/lib/dropdowns'
 
 interface ContractFormModalProps {
   initial: Contract
@@ -22,6 +23,14 @@ interface ContractFormModalProps {
 
 export function ContractFormModal({ initial, onClose, onSave }: ContractFormModalProps) {
   const [form, setForm] = useState<Contract>({ ...initial })
+  const entityOpts = useDropdownOptions('executing_entity', form.entity).options
+  const loaStatusOpts = useDropdownOptions('loa_status', form.loaAcceptanceStatus).options
+  const pbgStatusOpts = useDropdownOptions('pbg_status', form.pbgStatus).options
+  const agrStatusOpts = useDropdownOptions('agreement_status', form.agreementStatus).options
+  const gtpStatusOpts = useDropdownOptions('gtp_status', form.gtpStatus).options
+  const drawStatusOpts = useDropdownOptions('drawing_status', form.drawingStatus).options
+  const insStatusOpts = useDropdownOptions('insurance_status', form.insuranceStatus).options
+  const inspStatusOpts = useDropdownOptions('inspection_status', form.inspectionStatus).options
 
   const setField = (key: keyof Contract, value: string | number) => {
     setForm((prev) => {
@@ -143,10 +152,7 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
                   value={form.entity}
                   onChange={(e) => setField('entity', e.target.value)}
                 >
-                  <option value="RBP Energy Ltd">RBP Energy Ltd</option>
-                  <option value="RBP + Rotomag">RBP + Rotomag Consortium</option>
-                  <option value="Rotomag Partner">Rotomag Partner</option>
-                  <option value="CSPDCL In-House">CSPDCL In-House</option>
+                  {entityOpts.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                 </select>
               </label>
 
@@ -247,9 +253,7 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
                   value={form.loaAcceptanceStatus}
                   onChange={(e) => setField('loaAcceptanceStatus', e.target.value)}
                 >
-                  <option value="Pending">Pending</option>
-                  <option value="Accepted">Accepted</option>
-                  <option value="Overdue">Overdue</option>
+                  {loaStatusOpts.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                 </select>
               </label>
 
@@ -323,9 +327,7 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
                   value={form.pbgStatus}
                   onChange={(e) => setField('pbgStatus', e.target.value)}
                 >
-                  <option value="Pending">Pending</option>
-                  <option value="Submitted">Submitted</option>
-                  <option value="Approved">Approved</option>
+                  {pbgStatusOpts.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                 </select>
               </label>
 
@@ -363,8 +365,7 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
                   value={form.agreementStatus}
                   onChange={(e) => setField('agreementStatus', e.target.value)}
                 >
-                  <option value="Pending">Pending</option>
-                  <option value="Signed">Signed</option>
+                  {agrStatusOpts.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                 </select>
               </label>
 
@@ -397,11 +398,7 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
                   value={form.gtpStatus}
                   onChange={(e) => setField('gtpStatus', e.target.value)}
                 >
-                  <option value="Not Submitted">Not Submitted</option>
-                  <option value="Submitted">Submitted</option>
-                  <option value="Under Review">Under Review</option>
-                  <option value="Approved">Approved</option>
-                  <option value="Revision Required">Revision Required</option>
+                  {gtpStatusOpts.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                 </select>
               </label>
 
@@ -439,11 +436,7 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
                   value={form.drawingStatus}
                   onChange={(e) => setField('drawingStatus', e.target.value)}
                 >
-                  <option value="Not Submitted">Not Submitted</option>
-                  <option value="Submitted">Submitted</option>
-                  <option value="Under Review">Under Review</option>
-                  <option value="Approved">Approved</option>
-                  <option value="Revision Required">Revision Required</option>
+                  {drawStatusOpts.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                 </select>
               </label>
 
@@ -501,9 +494,7 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
                   value={form.insuranceStatus}
                   onChange={(e) => setField('insuranceStatus', e.target.value)}
                 >
-                  <option value="Pending">Pending</option>
-                  <option value="Active">Active</option>
-                  <option value="Expired">Expired</option>
+                  {insStatusOpts.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                 </select>
               </label>
 
@@ -513,11 +504,7 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
                   value={form.inspectionStatus}
                   onChange={(e) => setField('inspectionStatus', e.target.value)}
                 >
-                  <option value="Pending">Pending</option>
-                  <option value="Submitted">Submitted</option>
-                  <option value="Scheduled">Scheduled</option>
-                  <option value="Completed">Completed</option>
-                  <option value="Overdue">Overdue</option>
+                  {inspStatusOpts.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                 </select>
               </label>
 

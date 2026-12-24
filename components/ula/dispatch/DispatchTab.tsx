@@ -17,7 +17,9 @@ export function DispatchTab() {
   const cSerial = useContractSerial()
   const [open, setOpen] = useState<Dispatch | null>(null)
   const [show, setShow] = useState<'Approved' | 'Dispatched'>('Approved')
-  const list = dispatches.filter((d) => (show === 'Approved' ? d.status === 'Approved' : d.status === 'Dispatched' || d.status === 'Received'))
+  const list = dispatches
+    .filter((d) => (show === 'Approved' ? d.status === 'Approved' : d.status === 'Dispatched' || d.status === 'Received'))
+    .sort((a, b) => (b.createdAt || b.dispatchedAt || b.plannedDate || '').localeCompare(a.createdAt || a.dispatchedAt || a.plannedDate || '') || (b.id || '').localeCompare(a.id || ''))
   const paged = usePaged(list, 20)
 
   return (
@@ -39,53 +41,43 @@ export function DispatchTab() {
                 <tr>
                   <th>Serial No.</th>
                   <th>Register Date</th>
-                  <th>Plan</th>
-                  <th>Lot / IP</th>
+                  <th>Plan No.</th>
+                  <th>Planned Date</th>
+                  <th>Lot</th>
+                  <th>IP</th>
                   <th>Sites</th>
-                  <th>Vehicle</th>
-                  <th>Challan / Invoice / E-way</th>
-                  <th>Dispatched</th>
+                  <th>Vehicle No.</th>
+                  <th>Driver Mobile</th>
+                  <th>Challan No.</th>
+                  <th>Tax Invoice No.</th>
+                  <th>E-way Bill No.</th>
+                  <th>Remarks</th>
+                  <th>Dispatched At</th>
                   <th>Status</th>
-                  <th className="text-right">Action</th>
+                  <th className="text-right sticky-action-header">Action</th>
                 </tr>
               </thead>
               <tbody>
                 {paged.slice.map((d) => (
                   <tr key={d.id}>
-                    <td><SerialBadge value={cSerial.forLot(d.lotId) || d.serialNo} fallback={d.id} /></td>
-                    <td><RegDateCell value={d.createdAt || d.plannedDate} /></td>
-                    <td className="strong-cell">
-                      {d.dispatchNo}
-                      <br />
-                      <small className="muted">Planned {fmtDate(d.plannedDate)}</small>
-                    </td>
-                    <td>
-                      {lots.find((l) => l.id === d.lotId)?.lotNo}
-                      <br />
-                      <small className="muted">{ips.find((i) => i.id === d.ipId)?.name}</small>
-                    </td>
-                    <td>{d.beneficiaryIds.length}</td>
-                    <td>
-                      <div className="cell-title">
-                        <strong>{d.vehicleNo || '—'}</strong>
-                        {d.driverMobile && <small className="muted">📞 {d.driverMobile}</small>}
-                      </div>
-                    </td>
-                    <td>
-                      <div className="cell-title">
-                        <span>{[d.challanNo, d.invoiceNo, d.ewayBillNo].filter(Boolean).join(' / ') || '—'}</span>
-                        {d.remarks && (
-                          <small className="muted" style={{ fontStyle: 'italic' }}>
-                            {d.remarks}
-                          </small>
-                        )}
-                      </div>
-                    </td>
-                    <td>{fmtDateTime(d.dispatchedAt)}</td>
-                    <td>
+                    <td data-label="Serial No."><SerialBadge value={cSerial.forLot(d.lotId) || d.serialNo} fallback={d.id} /></td>
+                    <td data-label="Register Date"><RegDateCell value={d.createdAt || d.plannedDate} /></td>
+                    <td data-label="Plan No." className="strong-cell">{d.dispatchNo}</td>
+                    <td data-label="Planned Date">{fmtDate(d.plannedDate)}</td>
+                    <td data-label="Lot">{lots.find((l) => l.id === d.lotId)?.lotNo || '—'}</td>
+                    <td data-label="IP">{ips.find((i) => i.id === d.ipId)?.name || '—'}</td>
+                    <td data-label="Sites" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{d.beneficiaryIds.length}</td>
+                    <td data-label="Vehicle No."><strong>{d.vehicleNo || '—'}</strong></td>
+                    <td data-label="Driver Mobile">{d.driverMobile || '—'}</td>
+                    <td data-label="Challan No.">{d.challanNo || '—'}</td>
+                    <td data-label="Tax Invoice No.">{d.invoiceNo || '—'}</td>
+                    <td data-label="E-way Bill No.">{d.ewayBillNo || '—'}</td>
+                    <td data-label="Remarks" style={{ maxWidth: 200, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{d.remarks || '—'}</td>
+                    <td data-label="Dispatched At">{fmtDateTime(d.dispatchedAt)}</td>
+                    <td data-label="Status">
                       <Chip tone={d.status === 'Received' ? 'good' : 'info'}>{d.status}</Chip>
                     </td>
-                    <td className="text-right">
+                    <td data-label="Action" className="text-right sticky-action-cell">
                       <button type="button" className={d.status === 'Approved' ? 'primary-btn btn-sm' : 'outline-btn btn-sm'} onClick={() => setOpen(d)}>
                         {d.status === 'Approved' ? (
                           <>

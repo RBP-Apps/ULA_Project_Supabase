@@ -40,7 +40,14 @@ export function PortalQueue() {
   }
 
   const rows = (tab === 'Pending' ? pending : uploaded).sort((a, b) =>
-    tab === 'Pending' ? dueOf(a).localeCompare(dueOf(b)) : (b.portal.uploadedAt || '').localeCompare(a.portal.uploadedAt || '')
+    (tab === 'Pending'
+      ? b.createdAt || b.updatedAt || ''
+      : b.portal.uploadedAt || b.createdAt || ''
+    ).localeCompare(
+      tab === 'Pending'
+        ? a.createdAt || a.updatedAt || ''
+        : a.portal.uploadedAt || a.createdAt || ''
+    )
   )
   const paged = usePaged(rows, 25)
   const late = pending.filter(isLate).length
@@ -127,23 +134,27 @@ export function PortalQueue() {
                     )}
                     <th>Serial No.</th>
                     <th>Register Date</th>
-                    <th>Beneficiary / application</th>
-                    <th>Lot / IP</th>
-                    <th>QC passed</th>
+                    <th>Beneficiary Name</th>
+                    <th>Application No.</th>
+                    <th>Consumer No.</th>
+                    <th>Lot</th>
+                    <th>IP</th>
+                    <th>QC Passed Date</th>
                     {tab === 'Pending' ? (
                       <>
-                        <th>Upload due</th>
-                        <th>Portal fields</th>
-                        <th>Net-meter applied</th>
+                        <th>Upload Due</th>
+                        <th>Portal Fields</th>
+                        <th>Net-meter Applied</th>
                       </>
                     ) : (
                       <>
-                        <th>Uploaded</th>
-                        <th>Net-meter applied</th>
-                        <th>CSPDCL inspection (Annex G)</th>
+                        <th>Uploaded At</th>
+                        <th>Uploaded By</th>
+                        <th>Net-meter Applied</th>
+                        <th>CSPDCL Inspection (Annex G)</th>
                       </>
                     )}
-                    <th className="text-right">Actions</th>
+                    <th className="text-right sticky-action-header">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -155,47 +166,38 @@ export function PortalQueue() {
                     return (
                       <tr key={b.id}>
                         {tab === 'Pending' && (
-                          <td>
+                          <td data-label="Select">
                             <input type="checkbox" aria-label={`Select ${b.name}`} checked={sel.has(b.id)} onChange={() => toggle(b.id)} />
                           </td>
                         )}
-                        <td><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
-                        <td><RegDateCell value={b.createdAt} /></td>
-                        <td>
-                          <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left' }} onClick={() => setView(b.id)}>
+                        <td data-label="Serial No."><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
+                        <td data-label="Register Date"><RegDateCell value={b.createdAt} /></td>
+                        <td data-label="Beneficiary Name">
+                          <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left', cursor: 'pointer' }} onClick={() => setView(b.id)}>
                             <strong>{b.name}</strong>
-                            <small>
-                              {b.appNo} · {b.consumerNo}
-                            </small>
                           </button>
                         </td>
-                        <td>
-                          <div className="cell-title">
-                            <strong>{lots.get(b.lotId)?.lotNo || '—'}</strong>
-                            <small>{b.ipId ? ips.get(b.ipId)?.name : 'No IP'}</small>
-                          </div>
-                        </td>
-                        <td>{fmtDate(pass?.at)}</td>
+                        <td data-label="Application No.">{b.appNo || '—'}</td>
+                        <td data-label="Consumer No.">{b.consumerNo || '—'}</td>
+                        <td data-label="Lot">{lots.get(b.lotId)?.lotNo || '—'}</td>
+                        <td data-label="IP">{b.ipId ? ips.get(b.ipId)?.name || '—' : '—'}</td>
+                        <td data-label="QC Passed Date">{fmtDate(pass?.at)}</td>
                         {tab === 'Pending' ? (
                           <>
-                            <td>{due ? <Chip tone={isLate(b) ? 'bad' : due === today() ? 'warn' : 'info'}>{isLate(b) ? `Late — due ${fmtDate(due)}` : fmtDate(due)}</Chip> : '—'}</td>
-                            <td>
+                            <td data-label="Upload Due">{due ? <Chip tone={isLate(b) ? 'bad' : due === today() ? 'warn' : 'info'}>{isLate(b) ? `Late — due ${fmtDate(due)}` : fmtDate(due)}</Chip> : '—'}</td>
+                            <td data-label="Portal Fields">
                               <Chip tone={fieldsDone === PORTAL_FIELDS.length ? 'good' : fieldsDone ? 'warn' : undefined}>
                                 {fieldsDone}/{PORTAL_FIELDS.length}
                               </Chip>
                             </td>
-                            <td>{fmtDate(b.portal.netMeterAppliedDate)}</td>
+                            <td data-label="Net-meter Applied">{fmtDate(b.portal.netMeterAppliedDate)}</td>
                           </>
                         ) : (
                           <>
-                            <td>
-                              <div className="cell-title">
-                                <strong>{fmtDateTime(b.portal.uploadedAt)}</strong>
-                                <small>{b.portal.uploadedBy}</small>
-                              </div>
-                            </td>
-                            <td>{fmtDate(b.portal.netMeterAppliedDate)}</td>
-                            <td>
+                            <td data-label="Uploaded At">{fmtDateTime(b.portal.uploadedAt)}</td>
+                            <td data-label="Uploaded By">{b.portal.uploadedBy || '—'}</td>
+                            <td data-label="Net-meter Applied">{fmtDate(b.portal.netMeterAppliedDate)}</td>
+                            <td data-label="CSPDCL Inspection (Annex G)">
                               {b.commissioning.inspectionDate ? (
                                 <Chip tone={used > settings.sla.cspdclInspectDays ? 'bad' : 'good'}>
                                   Inspected {fmtDate(b.commissioning.inspectionDate)} · {used} wd
@@ -208,7 +210,7 @@ export function PortalQueue() {
                             </td>
                           </>
                         )}
-                        <td className="text-right">
+                        <td data-label="Actions" className="text-right sticky-action-cell">
                           <div className="row-actions">
                             <button type="button" className="action-icon-btn" title="View record" onClick={() => setView(b.id)}>
                               <Eye className="w-3.5 h-3.5" />

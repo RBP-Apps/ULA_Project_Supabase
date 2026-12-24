@@ -63,9 +63,12 @@ export function JcrView() {
   const overdueInspect = pending.filter((b) => (inspectStep(b)?.overBy || 0) > 0).length
 
   const filt = (b: Beneficiary) => (!lotId || b.lotId === lotId) && matchesBen(b, q, fromDate, toDate)
-  const pendingRows = pending.filter(filt)
-  const doneRows = done.filter(filt)
-  const delayRows = delays.filter((r) => filt(r.b))
+  const byLatest = (a: Beneficiary, b: Beneficiary) =>
+    (b.createdAt || b.updatedAt || '').localeCompare(a.createdAt || a.updatedAt || '') ||
+    (b.id || '').localeCompare(a.id || '')
+  const pendingRows = pending.filter(filt).sort(byLatest)
+  const doneRows = done.filter(filt).sort(byLatest)
+  const delayRows = delays.filter((r) => filt(r.b)).sort((a, b) => byLatest(a.b, b.b))
   const pPend = usePaged(pendingRows, 25)
   const pDone = usePaged(doneRows, 25)
   const pDelay = usePaged(delayRows, 25)
@@ -115,12 +118,15 @@ export function JcrView() {
                     <tr>
                       <th>Serial No.</th>
                       <th>Register Date</th>
-                      <th>Beneficiary</th>
+                      <th>Beneficiary Name</th>
+                      <th>Application No.</th>
+                      <th>Capacity (kW)</th>
+                      <th>Area</th>
                       <th>Lot</th>
-                      <th>Portal upload</th>
-                      <th>Annex G inspection timer</th>
-                      <th>JIR progress</th>
-                      <th className="text-right">Actions</th>
+                      <th>Portal Upload</th>
+                      <th>Annex G Inspection Timer</th>
+                      <th>JIR Progress</th>
+                      <th className="text-right sticky-action-header">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -129,29 +135,25 @@ export function JcrView() {
                       const missing = jirGate(b)
                       return (
                         <tr key={b.id}>
-                          <td><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
-                          <td><RegDateCell value={b.createdAt} /></td>
-                          <td>
-                            <div className="cell-title">
-                              <strong>{b.name}</strong>
-                              <small>
-                                {b.appNo} · {b.sanctionedKw} kW · {b.subDivision || b.district}
-                              </small>
-                            </div>
-                          </td>
-                          <td>{lotMap.get(b.lotId)?.lotNo || '—'}</td>
-                          <td>{fmtDateTime(b.portal.uploadedAt)}</td>
-                          <td>
+                          <td data-label="Serial No."><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
+                          <td data-label="Register Date"><RegDateCell value={b.createdAt} /></td>
+                          <td data-label="Beneficiary Name"><strong>{b.name}</strong></td>
+                          <td data-label="Application No.">{b.appNo || '—'}</td>
+                          <td data-label="Capacity (kW)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{b.sanctionedKw}</td>
+                          <td data-label="Area">{b.subDivision || b.district || '—'}</td>
+                          <td data-label="Lot">{lotMap.get(b.lotId)?.lotNo || '—'}</td>
+                          <td data-label="Portal Upload">{fmtDateTime(b.portal.uploadedAt)}</td>
+                          <td data-label="Annex G Inspection Timer">
                             {st ? (
                               <Chip tone={st.overBy > 0 ? 'bad' : st.usedWorkingDays >= st.allowedWorkingDays - 1 ? 'warn' : 'info'}>
-                                {st.usedWorkingDays}/{st.allowedWorkingDays} working days{st.overBy ? ` · ${st.overBy} over (CSPDCL)` : ''}
+                                {st.usedWorkingDays}/{st.allowedWorkingDays} working days{st.overBy ? ` · ${st.overBy} over` : ''}
                               </Chip>
                             ) : (
                               '—'
                             )}
                           </td>
-                          <td>{missing.length ? <Chip tone="warn">{missing.length} item(s) missing</Chip> : <Chip tone="good">Complete</Chip>}</td>
-                          <td className="text-right">
+                          <td data-label="JIR Progress">{missing.length ? <Chip tone="warn">{missing.length} item(s) missing</Chip> : <Chip tone="good">Complete</Chip>}</td>
+                          <td data-label="Actions" className="text-right sticky-action-cell">
                             <div className="row-actions">
                               <button type="button" className="action-icon-btn" title="View record" onClick={() => setView(b.id)}>
                                 <Eye className="w-3.5 h-3.5" />
@@ -182,32 +184,29 @@ export function JcrView() {
                     <tr>
                       <th>Serial No.</th>
                       <th>Register Date</th>
-                      <th>Beneficiary</th>
+                      <th>Beneficiary Name</th>
+                      <th>Application No.</th>
                       <th>Lot</th>
-                      <th>Inspection date</th>
+                      <th>Inspection Date</th>
                       <th>AE</th>
-                      <th>Current stage</th>
-                      <th className="text-right">Actions</th>
+                      <th>Current Stage</th>
+                      <th className="text-right sticky-action-header">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
                     {pDone.slice.map((b) => (
                       <tr key={b.id}>
-                        <td><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
-                        <td><RegDateCell value={b.createdAt} /></td>
-                        <td>
-                          <div className="cell-title">
-                            <strong>{b.name}</strong>
-                            <small>{b.appNo}</small>
-                          </div>
-                        </td>
-                        <td>{lotMap.get(b.lotId)?.lotNo || '—'}</td>
-                        <td>{fmtDate(b.commissioning.inspectionDate)}</td>
-                        <td>{b.commissioning.aeName}</td>
-                        <td>
+                        <td data-label="Serial No."><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
+                        <td data-label="Register Date"><RegDateCell value={b.createdAt} /></td>
+                        <td data-label="Beneficiary Name"><strong>{b.name}</strong></td>
+                        <td data-label="Application No.">{b.appNo || '—'}</td>
+                        <td data-label="Lot">{lotMap.get(b.lotId)?.lotNo || '—'}</td>
+                        <td data-label="Inspection Date">{fmtDate(b.commissioning.inspectionDate)}</td>
+                        <td data-label="AE">{b.commissioning.aeName || '—'}</td>
+                        <td data-label="Current Stage">
                           <Chip tone={stageOf(b) === 'Commissioned' ? 'good' : 'info'}>{stageOf(b)}</Chip>
                         </td>
-                        <td className="text-right">
+                        <td data-label="Actions" className="text-right sticky-action-cell">
                           <div className="row-actions">
                             <button type="button" className="action-icon-btn" title="View record" onClick={() => setView(b.id)}>
                               <Eye className="w-3.5 h-3.5" />
@@ -243,33 +242,34 @@ export function JcrView() {
                   <table>
                     <thead>
                       <tr>
-                        <th>Beneficiary</th>
+                        <th>Beneficiary Name</th>
+                        <th>Application No.</th>
                         <th>Lot</th>
                         <th>Step</th>
                         <th>Started</th>
                         <th>Completed</th>
-                        <th>Days used / allowed</th>
-                        <th>Over by</th>
+                        <th>Days Used</th>
+                        <th>Days Allowed</th>
+                        <th>Over By</th>
                       </tr>
                     </thead>
                     <tbody>
                       {pDelay.slice.flatMap((r) =>
                         r.steps.map((s) => (
                           <tr key={r.b.id + s.step}>
-                            <td>
-                              <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left' }} onClick={() => setView(r.b.id)}>
+                            <td data-label="Beneficiary Name">
+                              <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left', cursor: 'pointer' }} onClick={() => setView(r.b.id)}>
                                 <strong>{r.b.name}</strong>
-                                <small>{r.b.appNo}</small>
                               </button>
                             </td>
-                            <td>{lotMap.get(r.b.lotId)?.lotNo}</td>
-                            <td>{s.step}</td>
-                            <td>{fmtDate(s.start)}</td>
-                            <td>{s.end ? fmtDate(s.end) : <Chip tone="warn">Still pending</Chip>}</td>
-                            <td>
-                              {s.usedWorkingDays} / {s.allowedWorkingDays}
-                            </td>
-                            <td>
+                            <td data-label="Application No.">{r.b.appNo || '—'}</td>
+                            <td data-label="Lot">{lotMap.get(r.b.lotId)?.lotNo || '—'}</td>
+                            <td data-label="Step">{s.step}</td>
+                            <td data-label="Started">{fmtDate(s.start)}</td>
+                            <td data-label="Completed">{s.end ? fmtDate(s.end) : <Chip tone="warn">Still pending</Chip>}</td>
+                            <td data-label="Days Used" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{s.usedWorkingDays}</td>
+                            <td data-label="Days Allowed" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{s.allowedWorkingDays}</td>
+                            <td data-label="Over By">
                               <Chip tone="bad">{s.overBy} working day(s)</Chip>
                             </td>
                           </tr>

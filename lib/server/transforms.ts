@@ -42,6 +42,7 @@ function sanitizeValue(key: string, val: unknown): unknown {
     if (
       key.toLowerCase().endsWith('date') ||
       key.toLowerCase().endsWith('at') ||
+      key.toLowerCase().endsWith('_id') ||
       key === 'sim_expiry' ||
       key === 'warranty_deed_date'
     ) {

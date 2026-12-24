@@ -31,7 +31,11 @@ export function CmcHandover({ sites }: { sites: Beneficiary[] }) {
       const t = q.toLowerCase()
       return (!t || [r.b.appNo, r.b.name].some((x) => x.toLowerCase().includes(t))) && (filter === 'All' || r.state === filter)
     })
-    .sort((a, b) => a.end.localeCompare(b.end))
+    .sort(
+      (a, b) =>
+        (b.b.commissioning.commissionedDate || b.b.createdAt || '').localeCompare(a.b.commissioning.commissionedDate || a.b.createdAt || '') ||
+        (b.b.id || '').localeCompare(a.b.id || '')
+    )
   const paged = usePaged(rows, 25)
 
   const save = () => {
@@ -69,38 +73,37 @@ export function CmcHandover({ sites }: { sites: Beneficiary[] }) {
         <table>
           <thead>
             <tr>
-              <th>Site</th>
+              <th>Beneficiary Name</th>
+              <th>Application No.</th>
               <th>Lot</th>
               <th>Commissioned</th>
-              <th>CMC ends</th>
+              <th>CMC Ends</th>
               <th>Deed</th>
               <th>Status</th>
-              <th className="text-right">Action</th>
+              <th>Transferred Date</th>
+              <th className="text-right sticky-action-header">Action</th>
             </tr>
           </thead>
           <tbody>
             {paged.slice.map((r) => (
               <tr key={r.b.id}>
-                <td>
-                  <div className="cell-title">
-                    <strong>{r.b.name}</strong>
-                    <small>{r.b.appNo}</small>
-                  </div>
-                </td>
-                <td>{lots.get(r.b.lotId)?.lotNo || '—'}</td>
-                <td>{fmtDate(r.b.commissioning.commissionedDate)}</td>
-                <td>{fmtDate(r.end)}</td>
-                <td>{r.h?.deed ? <FileChip file={r.h.deed} /> : '—'}</td>
-                <td>
+                <td data-label="Beneficiary Name"><strong>{r.b.name}</strong></td>
+                <td data-label="Application No.">{r.b.appNo || '—'}</td>
+                <td data-label="Lot">{lots.get(r.b.lotId)?.lotNo || '—'}</td>
+                <td data-label="Commissioned">{fmtDate(r.b.commissioning.commissionedDate)}</td>
+                <td data-label="CMC Ends">{fmtDate(r.end)}</td>
+                <td data-label="Deed">{r.h?.deed ? <FileChip file={r.h.deed} /> : '—'}</td>
+                <td data-label="Status">
                   {r.state === 'Done' ? (
-                    <Chip tone="good">Transferred {fmtDate(r.h?.warrantyDeedDate)}</Chip>
+                    <Chip tone="good">Transferred</Chip>
                   ) : r.state === 'Due' ? (
                     <Chip tone="bad">Due</Chip>
                   ) : (
                     <Chip tone="info">In {daysBetween(today(), r.end)} days</Chip>
                   )}
                 </td>
-                <td className="text-right">
+                <td data-label="Transferred Date">{r.state === 'Done' ? fmtDate(r.h?.warrantyDeedDate) : '—'}</td>
+                <td data-label="Action" className="text-right sticky-action-cell">
                   <button type="button" className="outline-btn btn-sm" onClick={() => setEdit({ b: r.b, rec: r.h ? { ...r.h } : { id: r.b.id, warrantyDeedDate: '', remarks: '' } })}>
                     {r.done ? 'Edit' : 'Record handover'}
                   </button>

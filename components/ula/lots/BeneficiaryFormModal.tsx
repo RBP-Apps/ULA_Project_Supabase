@@ -8,7 +8,7 @@ import { upsert, newId, logActivity } from '@/lib/ula/storage'
 import { blankBeneficiary, nowIso } from '@/lib/ula/workflow'
 import type { Beneficiary, Lot } from '@/lib/ula/types'
 
-/** Add a beneficiary to an unlocked lot, or edit one. Once the list is locked only the admin mapping can change. */
+/** Add a beneficiary to a lot, or edit one. For existing records in a locked lot only the admin mapping can change. */
 export function BeneficiaryFormModal({ lot, initial, onClose }: { lot: Lot; initial?: Beneficiary; onClose: () => void }) {
   const all = useBeneficiaries()
   const user = useUserName()
@@ -16,7 +16,8 @@ export function BeneficiaryFormModal({ lot, initial, onClose }: { lot: Lot; init
     initial || blankBeneficiary({ id: '', lotId: lot.id, district: lot.district, division: lot.division })
   )
   const [errors, setErrors] = useState<Record<string, string>>({})
-  const locked = lot.listLocked
+  const isEditing = Boolean(initial?.id)
+  const locked = lot.listLocked && isEditing
   const set = <K extends keyof Beneficiary>(k: K, v: Beneficiary[K]) => setB((x) => ({ ...x, [k]: v }))
 
   const submit = () => {
@@ -62,6 +63,11 @@ export function BeneficiaryFormModal({ lot, initial, onClose }: { lot: Lot; init
       {locked && (
         <NoteBanner>
           <Lock className="w-3.5 h-3.5 inline" /> The beneficiary list for this lot is locked (Sec-1 cl. 2.4): identity fields cannot be changed. Only district / division / sub-division / AE mapping can be corrected.
+        </NoteBanner>
+      )}
+      {lot.listLocked && !isEditing && (
+        <NoteBanner>
+          <Lock className="w-3.5 h-3.5 inline" /> Existing beneficiaries in this lot remain locked. You can add a new beneficiary below without affecting locked records.
         </NoteBanner>
       )}
       <FormSection title="Identity (from CSPDCL list)">

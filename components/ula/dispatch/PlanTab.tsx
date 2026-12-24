@@ -32,11 +32,13 @@ export function PlanTab() {
   const [q, setQ] = useState('')
   const [edit, setEdit] = useState<Dispatch | null>(null)
 
-  const list = dispatches.filter((d) => {
-    const lot = lots.find((l) => l.id === d.lotId)
-    const s = q.toLowerCase()
-    return (status === 'all' || d.status === 'Planned' || d.status === 'Approved') && (!s || [d.dispatchNo, d.cluster, d.route, lot?.lotNo].some((x) => x?.toLowerCase().includes(s)))
-  })
+  const list = dispatches
+    .filter((d) => {
+      const lot = lots.find((l) => l.id === d.lotId)
+      const s = q.toLowerCase()
+      return (status === 'all' || d.status === 'Planned' || d.status === 'Approved') && (!s || [d.dispatchNo, d.cluster, d.route, lot?.lotNo].some((x) => x?.toLowerCase().includes(s)))
+    })
+    .sort((a, b) => (b.createdAt || b.plannedDate || '').localeCompare(a.createdAt || a.plannedDate || '') || (b.id || '').localeCompare(a.id || ''))
   const paged = usePaged(list, 20)
 
   const blank = (): Dispatch => ({
@@ -98,16 +100,19 @@ export function PlanTab() {
                 <tr>
                   <th>Serial No.</th>
                   <th>Register Date</th>
-                  <th>Plan</th>
+                  <th>Plan No.</th>
                   <th>Lot</th>
                   <th>IP</th>
                   <th>Warehouse</th>
-                  <th>Cluster / route</th>
+                  <th>Cluster</th>
+                  <th>Route</th>
                   <th>Sites</th>
-                  <th>Planned</th>
+                  <th>Planned Date</th>
                   <th>Gate</th>
                   <th>Status</th>
-                  <th className="text-right">Actions</th>
+                  <th>Approved By</th>
+                  <th>Approved At</th>
+                  <th className="text-right sticky-action-header">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -116,32 +121,23 @@ export function PlanTab() {
                   const g = gate(lot)
                   return (
                     <tr key={d.id}>
-                      <td><SerialBadge value={cSerial.forLot(d.lotId) || d.serialNo} fallback={d.id} /></td>
-                      <td><RegDateCell value={d.createdAt || d.plannedDate} /></td>
-                      <td className="strong-cell">{d.dispatchNo}</td>
-                      <td>{lot?.lotNo || '—'}</td>
-                      <td>{ips.find((i) => i.id === d.ipId)?.name || '—'}</td>
-                      <td>{whs.find((w) => w.id === d.warehouseId)?.name || '—'}</td>
-                      <td>
-                        {d.cluster || '—'}
-                        <br />
-                        <small className="muted">{d.route}</small>
-                      </td>
-                      <td>{d.beneficiaryIds.length}</td>
-                      <td>{fmtDate(d.plannedDate)}</td>
-                      <td>{g.length ? <Chip tone="bad">{g[0]}</Chip> : <Chip tone="good">Clear</Chip>}</td>
-                      <td>
+                      <td data-label="Serial No."><SerialBadge value={cSerial.forLot(d.lotId) || d.serialNo} fallback={d.id} /></td>
+                      <td data-label="Register Date"><RegDateCell value={d.createdAt || d.plannedDate} /></td>
+                      <td data-label="Plan No." className="strong-cell">{d.dispatchNo}</td>
+                      <td data-label="Lot">{lot?.lotNo || '—'}</td>
+                      <td data-label="IP">{ips.find((i) => i.id === d.ipId)?.name || '—'}</td>
+                      <td data-label="Warehouse">{whs.find((w) => w.id === d.warehouseId)?.name || '—'}</td>
+                      <td data-label="Cluster">{d.cluster || '—'}</td>
+                      <td data-label="Route" style={{ maxWidth: 200, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{d.route || '—'}</td>
+                      <td data-label="Sites" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{d.beneficiaryIds.length}</td>
+                      <td data-label="Planned Date">{fmtDate(d.plannedDate)}</td>
+                      <td data-label="Gate">{g.length ? <Chip tone="bad">{g[0]}</Chip> : <Chip tone="good">Clear</Chip>}</td>
+                      <td data-label="Status">
                         <Chip tone={d.status === 'Planned' ? 'warn' : d.status === 'Received' ? 'good' : 'info'}>{d.status}</Chip>
-                        {d.approvedAt && (
-                          <>
-                            <br />
-                            <small className="muted">
-                              {d.approvedBy} · {fmtDateTime(d.approvedAt)}
-                            </small>
-                          </>
-                        )}
                       </td>
-                      <td className="text-right">
+                      <td data-label="Approved By">{d.approvedBy || '—'}</td>
+                      <td data-label="Approved At">{d.approvedAt ? fmtDateTime(d.approvedAt) : '—'}</td>
+                      <td data-label="Actions" className="text-right sticky-action-cell">
                         <div className="row-actions">
                           {d.status === 'Planned' && (
                             <>
@@ -283,8 +279,9 @@ function PlanModal({ initial, onClose }: { initial: Dispatch; onClose: () => voi
               <thead>
                 <tr>
                   <th />
-                  <th>Beneficiary</th>
-                  <th>kW</th>
+                  <th>Beneficiary Name</th>
+                  <th>Application No.</th>
+                  <th>Capacity (kW)</th>
                   <th>Sub-division</th>
                   <th>Address</th>
                 </tr>
@@ -292,18 +289,18 @@ function PlanModal({ initial, onClose }: { initial: Dispatch; onClose: () => voi
               <tbody>
                 {eligible.map((b) => (
                   <tr key={b.id}>
-                    <td>
+                    <td data-label="Select">
                       <input type="checkbox" checked={d.beneficiaryIds.includes(b.id)} onChange={(e) => toggle(b.id, e.target.checked)} aria-label={`Select ${b.name}`} />
                     </td>
-                    <td>
-                      <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left' }} onClick={() => setView(b.id)}>
+                    <td data-label="Beneficiary Name">
+                      <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left', cursor: 'pointer' }} onClick={() => setView(b.id)}>
                         <strong>{b.name}</strong>
-                        <small>{b.appNo}</small>
                       </button>
                     </td>
-                    <td>{b.sanctionedKw}</td>
-                    <td>{b.subDivision || '—'}</td>
-                    <td>{b.address}</td>
+                    <td data-label="Application No.">{b.appNo || '—'}</td>
+                    <td data-label="Capacity (kW)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{b.sanctionedKw}</td>
+                    <td data-label="Sub-division">{b.subDivision || '—'}</td>
+                    <td data-label="Address" style={{ maxWidth: 240, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{b.address || '—'}</td>
                   </tr>
                 ))}
               </tbody>

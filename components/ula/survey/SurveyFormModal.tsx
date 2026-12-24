@@ -22,6 +22,7 @@ import {
   useUserName,
 } from '../ui'
 import { SignaturePad } from './SignaturePad'
+import { DynamicSelect } from '../DynamicSelect'
 import { useBeneficiaries, useLotMap, updateBeneficiary } from '@/lib/ula/data'
 import { deleteFile } from '@/lib/ula/files'
 import {
@@ -51,6 +52,7 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
   const b = bens.find((x) => x.id === id)
   const [s, setS] = useState<SurveyData | null>(b ? b.survey : null)
   const [sigMode, setSigMode] = useState<'pad' | 'upload'>('pad')
+  const [statusNoticeDismissed, setStatusNoticeDismissed] = useState(false)
 
   useEffect(() => {
     if (b && !s) setS(b.survey)
@@ -69,6 +71,17 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
   const reviewing = b.survey.status === 'Submitted'
   const missing = surveyGate({ ...b, survey: s })
   const due = lot ? addDays(lot.allotmentDate, settings.sla.surveyDays) : ''
+  const isOverdue = Boolean(due && s.status !== 'Accepted' && today() > due)
+  const isPendingReturned = s.status === 'Returned' && Boolean(s.returnReason)
+  const centerNotice =
+    !statusNoticeDismissed && (isPendingReturned || isOverdue)
+      ? {
+          title: isPendingReturned ? 'Survey Returned — Action Required' : 'Survey Overdue (Pending Past D5 Limit)',
+          text: isPendingReturned
+            ? `Returned reason: ${s.returnReason}`
+            : `This survey for ${b.name} (${b.appNo}) is still ${s.status} and past its due date (${fmtDate(due)}). Please complete and submit it immediately.`,
+        }
+      : null
   const canReopen = b.survey.status === 'Accepted' && b.design.status !== 'Approved' && b.design.status !== 'Submitted' && !b.dispatchId
 
   const set = <K extends keyof SurveyData>(k: K, v: SurveyData[K]) =>
@@ -108,13 +121,13 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
   const saveDraft = () => persist({ ...s, surveyor: s.surveyor || user }, 'Survey draft saved', 'Survey draft saved')
 
   const submit = () => {
-    if (missing.length) return toast(`Cannot submit — ${missing.length} item(s) missing`, 'error')
+    if (missing.length) return toast(`Cannot submit survey: ${missing.join(', ')}`, 'error')
     if (persist({ ...s, surveyor: s.surveyor || user, status: 'Submitted', submittedAt: nowIso(), returnReason: undefined }, 'Survey submitted for review', 'Survey submitted')) onClose()
   }
 
   const accept = () => {
     const gate = surveyGate(b)
-    if (gate.length) return toast('Stored survey is incomplete; return it to the surveyor.', 'error')
+    if (gate.length) return toast(`Cannot accept survey: ${gate.join(', ')}`, 'error')
     const next: SurveyData = { ...b.survey, status: 'Accepted', acceptedAt: nowIso(), cspdclReview: b.survey.feasible === 'No' && b.survey.existingRts !== 'Yes' ? 'Pending' : b.survey.cspdclReview }
     const msg =
       b.survey.existingRts === 'Yes'
@@ -138,6 +151,7 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
   }
 
   return (
+    <>
     <Modal
       size="wide"
       eyebrow={`${lot?.lotNo || ''} · Application ${b.appNo}`}
@@ -158,7 +172,7 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
               <button type="button" className="outline-btn" onClick={saveDraft}>
                 <Save className="w-4 h-4" /> Save draft
               </button>
-              <button type="button" className="primary-btn" onClick={submit} disabled={missing.length > 0} title={missing.length ? 'Complete every required item first' : ''}>
+              <button type="button" className="primary-btn" onClick={submit}>
                 <Send className="w-4 h-4" /> Submit survey
               </button>
             </>
@@ -199,16 +213,15 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
 
       <FormSection title="Site assessment" icon={ClipboardCheck}>
         <div className="form-grid">
-          <DateField label="Survey date" required value={s.surveyDate} max={today()} onChange={(v) => set('surveyDate', v)} disabled={!editable} />
+          <DateField label="Survey date" value={s.surveyDate} max={today()} onChange={(v) => set('surveyDate', v)} disabled={!editable} />
           <TextField label="Surveyor" value={s.surveyor} placeholder={user} onChange={(v) => set('surveyor', v)} disabled={!editable} />
-          <SelectField label="Roof type" required value={s.roofType} options={ROOF_TYPES} onChange={(v) => set('roofType', v)} disabled={!editable} />
-          <NumberField label="Usable roof area (sq m)" required min={0} value={s.usableArea} onChange={(v) => set('usableArea', v)} disabled={!editable} hint={b.sanctionedKw ? `Typically ~10 sq m per kW → ${b.sanctionedKw * 10} sq m` : undefined} />
-          <SelectField label="Shade" required value={s.shade} options={SHADE_LEVELS} onChange={(v) => set('shade', v)} disabled={!editable} />
-          <SelectField label="Orientation" required value={s.orientation} options={ORIENTATIONS} onChange={(v) => set('orientation', v)} disabled={!editable} />
-          <SelectField label="Structure type" required value={s.structureType} options={STRUCTURE_TYPES} onChange={(v) => set('structureType', v)} disabled={!editable} />
+          <DynamicSelect category="roof_type" label="Roof type" value={s.roofType} onChange={(v) => set('roofType', v)} disabled={!editable} />
+          <NumberField label="Usable roof area (sq m)" min={0} value={s.usableArea} onChange={(v) => set('usableArea', v)} disabled={!editable} hint={b.sanctionedKw ? `Typically ~10 sq m per kW → ${b.sanctionedKw * 10} sq m` : undefined} />
+          <DynamicSelect category="shade_level" label="Shade" value={s.shade} onChange={(v) => set('shade', v)} disabled={!editable} />
+          <DynamicSelect category="orientation" label="Orientation" value={s.orientation} onChange={(v) => set('orientation', v)} disabled={!editable} />
+          <DynamicSelect category="structure_type" label="Structure type" value={s.structureType} onChange={(v) => set('structureType', v)} disabled={!editable} />
           <SelectField
             label="Existing rooftop solar?"
-            required
             value={s.existingRts}
             options={['No', 'Yes']}
             onChange={(v) => set('existingRts', v as SurveyData['existingRts'])}
@@ -217,7 +230,6 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
           />
           <SelectField
             label="Feasible?"
-            required
             value={s.feasible}
             options={['Yes', 'No']}
             onChange={(v) => set('feasible', v as SurveyData['feasible'])}
@@ -229,11 +241,11 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
       </FormSection>
 
       <FormSection title="Electricity bill">
-        <FileField label="Latest electricity bill" required value={s.electricityBill} onChange={(f) => setFile({ electricityBill: f })} disabled={!editable} accept={['.pdf', 'image/']} />
+        <FileField label="Latest electricity bill" value={s.electricityBill} onChange={(f) => setFile({ electricityBill: f })} disabled={!editable} accept={['.pdf', 'image/']} />
       </FormSection>
 
-      <FormSection title={`Pre-installation geotagged photos (roof, space, shade obstacles — min ${SURVEY_PHOTO_MIN})`} icon={Camera}>
-        <PhotoList value={s.photos} min={SURVEY_PHOTO_MIN} disabled={!editable} onChange={(p) => setFile({ photos: p })} />
+      <FormSection title="Pre-installation geotagged photos (roof, space, shade obstacles)" icon={Camera}>
+        <PhotoList value={s.photos} disabled={!editable} onChange={(p) => setFile({ photos: p })} />
       </FormSection>
 
       <FormSection
@@ -269,5 +281,31 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
         <CheckField label="Consumer has signed the survey" checked={s.consumerSigned} onChange={(v) => set('consumerSigned', v)} disabled={!editable} />
       </FormSection>
     </Modal>
+
+    {centerNotice && (
+      <div
+        className="center-error-backdrop"
+        role="alertdialog"
+        aria-modal="true"
+        onMouseDown={() => setStatusNoticeDismissed(true)}
+      >
+        <div className="center-error-modal" onMouseDown={(e) => e.stopPropagation()}>
+          <div className="center-error-icon">
+            <AlertTriangle className="w-9 h-9" />
+          </div>
+          <h2>{centerNotice.title}</h2>
+          <p className="center-error-text">{centerNotice.text}</p>
+          <button
+            type="button"
+            className="center-error-btn"
+            autoFocus
+            onClick={() => setStatusNoticeDismissed(true)}
+          >
+            OK, Got It
+          </button>
+        </div>
+      </div>
+    )}
+    </>
   )
 }

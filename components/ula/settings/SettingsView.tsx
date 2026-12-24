@@ -23,8 +23,10 @@ import { useIps, useWarehouses, useItems, useBomTemplates, useBeneficiaries, use
 import { upsert, upsertAsync, upsertMany, upsertManyAsync, remove, removeAsync, newId, logActivity, syncWithSupabase, useDbStatus } from '@/lib/ula/storage'
 import { useSettings, saveSettings, saveSettingsAsync, DEFAULT_SETTINGS, fmtInr, nowIso } from '@/lib/ula/workflow'
 import type { Settings, SlaConfig, InstallationPartner, Warehouse, ItemMaster, BomTemplate } from '@/lib/ula/types'
+import { DynamicSelect } from '../DynamicSelect'
+import { DropdownManagementTab } from './DropdownManagementTab'
 
-const TABS = ['General & SLA', 'Areas', 'Installation Partners', 'Warehouses', 'Items & BOM', 'Data & Backup'] as const
+const TABS = ['General & SLA', 'Areas', 'Dropdown Management', 'Installation Partners', 'Warehouses', 'Items & BOM', 'Data & Backup'] as const
 type Tab = (typeof TABS)[number]
 
 export function SettingsView() {
@@ -35,6 +37,7 @@ export function SettingsView() {
       <Tabs tabs={TABS} value={tab} onChange={setTab} />
       {tab === 'General & SLA' && <GeneralTab />}
       {tab === 'Areas' && <AreasTab />}
+      {tab === 'Dropdown Management' && <DropdownManagementTab />}
       {tab === 'Installation Partners' && <IpTab />}
       {tab === 'Warehouses' && <WarehouseTab />}
       {tab === 'Items & BOM' && <ItemsTab />}
@@ -299,30 +302,28 @@ function IpTab() {
             <thead>
               <tr>
                 <th>IP</th>
-                <th>Contact</th>
+                <th>Contact Person</th>
+                <th>Mobile</th>
+                <th>Email</th>
                 <th>Districts</th>
                 <th>Rate / kW</th>
-                <th>Sites assigned</th>
+                <th>Sites Assigned</th>
                 <th>Status</th>
-                <th className="text-right">Actions</th>
+                <th className="text-right sticky-action-header">Actions</th>
               </tr>
             </thead>
             <tbody>
               {ips.map((ip) => (
                 <tr key={ip.id}>
-                  <td className="strong-cell">{ip.name}</td>
-                  <td>
-                    {ip.contactPerson}
-                    <br />
-                    <small className="muted">
-                      {ip.mobile} {ip.email}
-                    </small>
-                  </td>
-                  <td>{ip.districts.join(', ') || '—'}</td>
-                  <td>{ip.ratePerKw ? fmtInr(ip.ratePerKw) : <Chip tone="warn">Not set</Chip>}</td>
-                  <td>{bens.filter((b) => b.ipId === ip.id).length}</td>
-                  <td>{ip.active ? <Chip tone="good">Active</Chip> : <Chip>Inactive</Chip>}</td>
-                  <td className="text-right">
+                  <td data-label="IP" className="strong-cell">{ip.name}</td>
+                  <td data-label="Contact Person">{ip.contactPerson || '—'}</td>
+                  <td data-label="Mobile">{ip.mobile || '—'}</td>
+                  <td data-label="Email">{ip.email || '—'}</td>
+                  <td data-label="Districts">{ip.districts.join(', ') || '—'}</td>
+                  <td data-label="Rate / kW">{ip.ratePerKw ? fmtInr(ip.ratePerKw) : <Chip tone="warn">Not set</Chip>}</td>
+                  <td data-label="Sites Assigned" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{bens.filter((b) => b.ipId === ip.id).length}</td>
+                  <td data-label="Status">{ip.active ? <Chip tone="good">Active</Chip> : <Chip>Inactive</Chip>}</td>
+                  <td data-label="Actions" className="text-right sticky-action-cell">
                     <div className="row-actions">
                       <button type="button" className="action-icon-btn" onClick={() => setEdit(ip)} title="Edit">
                         <Pencil className="w-3.5 h-3.5" />
@@ -453,19 +454,19 @@ function WarehouseTab() {
                 <th>Type</th>
                 <th>District</th>
                 <th>Address</th>
-                <th className="text-right">Actions</th>
+                <th className="text-right sticky-action-header">Actions</th>
               </tr>
             </thead>
             <tbody>
               {whs.map((w) => (
                 <tr key={w.id}>
-                  <td className="strong-cell">{w.name}</td>
-                  <td>
+                  <td data-label="Name" className="strong-cell">{w.name}</td>
+                  <td data-label="Type">
                     <Chip tone={w.kind === 'Central' ? 'info' : undefined}>{w.kind}</Chip>
                   </td>
-                  <td>{w.district || '—'}</td>
-                  <td>{w.address || '—'}</td>
-                  <td className="text-right">
+                  <td data-label="District">{w.district || '—'}</td>
+                  <td data-label="Address">{w.address || '—'}</td>
+                  <td data-label="Actions" className="text-right sticky-action-cell">
                     <div className="row-actions">
                       <button type="button" className="action-icon-btn" onClick={() => setEdit(w)} title="Edit">
                         <Pencil className="w-3.5 h-3.5" />
@@ -501,7 +502,7 @@ function WarehouseTab() {
         >
           <div className="form-grid">
             <TextField label="Name" required span2 value={edit.name} onChange={(v) => setEdit({ ...edit, name: v })} />
-            <SelectField label="Type" value={edit.kind} onChange={(v) => setEdit({ ...edit, kind: (v || 'Central') as Warehouse['kind'] })} options={['Central', 'District']} />
+            <DynamicSelect category="warehouse_type" label="Type" value={edit.kind} onChange={(v) => setEdit({ ...edit, kind: (v || 'Central') as Warehouse['kind'] })} />
             {settings.districts.length ? (
               <SelectField label="District" required={edit.kind === 'District'} value={edit.district} onChange={(v) => setEdit({ ...edit, district: v })} options={settings.districts} />
             ) : (
@@ -778,7 +779,7 @@ function ItemsTab() {
         >
           <div className="form-grid">
             <TextField label="Item code" required value={editItem.code} disabled={!!editItem.id} onChange={(v) => setEditItem({ ...editItem, code: v })} />
-            <SelectField label="Category" value={editItem.category} onChange={(v) => setEditItem({ ...editItem, category: (v || 'Other') as ItemMaster['category'] })} options={['Module', 'Inverter', 'Structure', 'BOS', 'Logger', 'Other']} />
+            <DynamicSelect category="item_category" label="Category" value={editItem.category} onChange={(v) => setEditItem({ ...editItem, category: (v || 'Other') as ItemMaster['category'] })} />
             <TextField label="Name" required span2 value={editItem.name} onChange={(v) => setEditItem({ ...editItem, name: v })} />
             <TextField label="Unit" required value={editItem.unit} onChange={(v) => setEditItem({ ...editItem, unit: v })} />
             <CheckField label="Serial-numbered (scanned at dispatch)" checked={editItem.serialised} onChange={(c) => setEditItem({ ...editItem, serialised: c })} />

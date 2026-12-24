@@ -14,7 +14,7 @@ const SIM_ALERT_DAYS = 15
 
 // Not reporting: no data for 24 h — since the last data point, or since installation if none has arrived yet.
 function flags(m: MonitoringRecord | undefined, b: Beneficiary) {
-  const since = m?.lastDataAt || b.installation.installedAt || ''
+  const since = m?.lastDataAt || b.installation?.installedAt || ''
   const notReporting = !!since && hoursSince(since) > NOT_REPORTING_HOURS
   const simDays = m?.simExpiry ? daysBetween(today(), m.simExpiry) : null
   const simDue = simDays !== null && simDays <= SIM_ALERT_DAYS
@@ -35,13 +35,14 @@ export function MonitoringView() {
   const [view, setView] = useState<string | null>(null)
   const mMap = useMemo(() => new Map(records.map((r) => [r.id, r])), [records])
 
-  const sites = useMemo(() => bens.filter((b) => b.installation.loggerId.trim()), [bens])
+  const sites = useMemo(() => bens.filter((b) => (b.installation?.loggerId || '').trim()), [bens])
   const rows = sites
     .map((b) => ({ b, m: mMap.get(b.id), f: flags(mMap.get(b.id), b) }))
     .filter((r) => {
       const t = q.toLowerCase()
       return (!t || [r.b.appNo, r.b.name, r.b.installation.loggerId, r.b.installation.simNo, r.b.district].some((x) => x?.toLowerCase().includes(t))) && (!flag || (flag === 'not' ? r.f.notReporting : r.f.simDue))
     })
+    .sort((a, b) => (b.m?.lastDataAt || b.b.createdAt || '').localeCompare(a.m?.lastDataAt || a.b.createdAt || '') || (b.b.id || '').localeCompare(a.b.id || ''))
   const paged = usePaged(rows, 25)
 
   const notCount = sites.filter((b) => flags(mMap.get(b.id), b).notReporting).length
@@ -96,40 +97,51 @@ export function MonitoringView() {
               <table>
                 <thead>
                   <tr>
-                    <th>Site</th>
+                    <th>Beneficiary Name</th>
+                    <th>Application No.</th>
+                    <th>Capacity (kW)</th>
                     <th>Lot</th>
-                    <th>Logger / SIM</th>
-                    <th>SIM expiry</th>
-                    <th>First data</th>
-                    <th>Last data</th>
-                    <th>Today</th>
-                    <th>This month</th>
-                    <th className="text-right">Action</th>
+                    <th>Logger ID</th>
+                    <th>SIM No.</th>
+                    <th>SIM Expiry Date</th>
+                    <th>SIM Status</th>
+                    <th>First Data</th>
+                    <th>Reporting Status</th>
+                    <th>Last Data Received</th>
+                    <th>Today (kWh)</th>
+                    <th>This Month (kWh)</th>
+                    <th className="text-right sticky-action-header">Action</th>
                   </tr>
                 </thead>
                 <tbody>
                   {paged.slice.map(({ b, m, f }) => (
                     <tr key={b.id}>
-                      <td>
-                        <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left' }} onClick={() => setView(b.id)}>
+                      <td data-label="Beneficiary Name">
+                        <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left', cursor: 'pointer' }} onClick={() => setView(b.id)}>
                           <strong>{b.name}</strong>
-                          <small>
-                            {b.appNo} · {b.sanctionedKw} kW
-                          </small>
                         </button>
                       </td>
-                      <td>{lots.get(b.lotId)?.lotNo || '—'}</td>
-                      <td>
-                        {b.installation.loggerId}
-                        <br />
-                        <small className="muted">{b.installation.simNo || 'SIM not recorded'}</small>
+                      <td data-label="Application No.">{b.appNo || '—'}</td>
+                      <td data-label="Capacity (kW)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{b.sanctionedKw}</td>
+                      <td data-label="Lot">{lots.get(b.lotId)?.lotNo || '—'}</td>
+                      <td data-label="Logger ID">{b.installation.loggerId}</td>
+                      <td data-label="SIM No.">{b.installation.simNo || '—'}</td>
+                      <td data-label="SIM Expiry Date">{m?.simExpiry ? fmtDate(m.simExpiry) : '—'}</td>
+                      <td data-label="SIM Status">
+                        {m?.simExpiry ? (
+                          f.simDays! < 0 ? <Chip tone="bad">Expired</Chip> : f.simDue ? <Chip tone="warn">{f.simDays}d left</Chip> : <Chip tone="good">OK</Chip>
+                        ) : (
+                          <Chip tone="warn">Not set</Chip>
+                        )}
                       </td>
-                      <td>{m?.simExpiry ? <Chip tone={f.simDue ? (f.simDays! < 0 ? 'bad' : 'warn') : undefined}>{fmtDate(m.simExpiry)}{f.simDays! < 0 ? ' · expired' : f.simDue ? ` · ${f.simDays}d` : ''}</Chip> : <Chip tone="warn">Not set</Chip>}</td>
-                      <td>{fmtDate(m?.firstDataAt)}</td>
-                      <td>{f.notReporting ? <Chip tone="bad">{m?.lastDataAt ? `Not reporting · ${fmtDateTime(m.lastDataAt)}` : 'No data since installation'}</Chip> : m?.lastDataAt ? <Chip tone="good">{fmtDateTime(m.lastDataAt)}</Chip> : <Chip tone="info">Awaiting first data</Chip>}</td>
-                      <td>{m?.todayKwh ? `${m.todayKwh} kWh` : '—'}</td>
-                      <td>{m?.generation.find((g) => g.month === monthKey)?.kwh ?? '—'}</td>
-                      <td className="text-right">
+                      <td data-label="First Data">{fmtDate(m?.firstDataAt)}</td>
+                      <td data-label="Reporting Status">
+                        {f.notReporting ? <Chip tone="bad">Not reporting</Chip> : m?.lastDataAt ? <Chip tone="good">Reporting</Chip> : <Chip tone="info">Awaiting first data</Chip>}
+                      </td>
+                      <td data-label="Last Data Received">{m?.lastDataAt ? fmtDateTime(m.lastDataAt) : '—'}</td>
+                      <td data-label="Today (kWh)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{m?.todayKwh ? m.todayKwh : '—'}</td>
+                      <td data-label="This Month (kWh)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{m?.generation.find((g) => g.month === monthKey)?.kwh ?? '—'}</td>
+                      <td data-label="Action" className="text-right sticky-action-cell">
                         <button type="button" className="outline-btn btn-sm" onClick={() => setEdit({ b, m: m ? { ...m, generation: [...m.generation] } : blank(b.id) })}>
                           <Pencil className="w-3 h-3" /> Update
                         </button>

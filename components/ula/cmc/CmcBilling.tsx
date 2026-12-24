@@ -98,12 +98,13 @@ export function CmcBilling({ visits }: { visits: CmcVisit[] }) {
             <thead>
               <tr>
                 <th>Quarter</th>
-                <th>Quarter ends</th>
+                <th>Quarter Ends</th>
                 <th>Eligibility</th>
-                <th>Bill</th>
-                <th>AE verified</th>
+                <th>Bill Amount</th>
+                <th>Bill Date</th>
+                <th>AE Verified</th>
                 <th>Status</th>
-                <th className="text-right">Action</th>
+                <th className="text-right sticky-action-header">Action</th>
               </tr>
             </thead>
             <tbody>
@@ -113,9 +114,9 @@ export function CmcBilling({ visits }: { visits: CmcVisit[] }) {
                 const ended = quarterDue(start, q) <= today()
                 return (
                   <tr key={q}>
-                    <td className="strong-cell">Q{q}</td>
-                    <td>{fmtDate(quarterDue(start, q))}</td>
-                    <td style={{ maxWidth: 320 }}>
+                    <td data-label="Quarter" className="strong-cell">Q{q}</td>
+                    <td data-label="Quarter Ends">{fmtDate(quarterDue(start, q))}</td>
+                    <td data-label="Eligibility" style={{ maxWidth: 320, whiteSpace: 'normal' }}>
                       {bill ? (
                         <Chip tone="good">Raised</Chip>
                       ) : !ended ? (
@@ -136,10 +137,11 @@ export function CmcBilling({ visits }: { visits: CmcVisit[] }) {
                         <Chip tone="good">Eligible</Chip>
                       )}
                     </td>
-                    <td>{bill ? `${fmtInr(bill.amount)} · ${fmtDate(bill.billDate)}` : '—'}</td>
-                    <td>{bill ? <input type="checkbox" checked={bill.aeVerified} disabled={bill.status !== 'Draft'} onChange={(e) => verify(bill, e.target.checked)} aria-label="AE verified" /> : '—'}</td>
-                    <td>{bill ? <Chip tone={bill.status === 'Paid' ? 'good' : bill.status === 'Submitted' ? 'info' : 'warn'}>{bill.status}</Chip> : '—'}</td>
-                    <td className="text-right">
+                    <td data-label="Bill Amount" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{bill ? fmtInr(bill.amount) : '—'}</td>
+                    <td data-label="Bill Date">{bill ? fmtDate(bill.billDate) : '—'}</td>
+                    <td data-label="AE Verified">{bill ? <input type="checkbox" checked={bill.aeVerified} disabled={bill.status !== 'Draft'} onChange={(e) => verify(bill, e.target.checked)} aria-label="AE verified" /> : '—'}</td>
+                    <td data-label="Status">{bill ? <Chip tone={bill.status === 'Paid' ? 'good' : bill.status === 'Submitted' ? 'info' : 'warn'}>{bill.status}</Chip> : '—'}</td>
+                    <td data-label="Action" className="text-right sticky-action-cell">
                       {!bill && ended && !blockers.length && (
                         <button type="button" className="primary-btn btn-sm" onClick={() => setRaising({ id: '', lotId: lot.id, quarter: q, amount: perQ, billDate: today(), aeVerified: false, status: 'Draft', remarks: '' })}>
                           <FileText className="w-3 h-3" /> Raise bill

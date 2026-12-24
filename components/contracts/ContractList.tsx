@@ -14,19 +14,8 @@ import {
   ClipboardList,
   Trash2,
   Filter,
-  ChevronDown,
-  ChevronUp,
-  FileText,
-  Shield,
-  Layers,
-  Building,
   Paperclip,
   Calendar,
-  IndianRupee,
-  MapPin,
-  Check,
-  Maximize2,
-  Minimize2,
 } from 'lucide-react'
 import { Contract } from '@/lib/types'
 import {
@@ -93,28 +82,9 @@ export function ContractList() {
   const [statusFilter, setStatusFilter] = useState('All')
   const [fromDate, setFromDate] = useState('')
   const [toDate, setToDate] = useState('')
-  const [viewMode, setViewMode] = useState<'detailed' | 'compact'>('detailed')
   const [formModalOpen, setFormModalOpen] = useState(false)
   const [activeContract, setActiveContract] = useState<Contract | null>(null)
   const [complianceDrawerOpen, setComplianceDrawerOpen] = useState(false)
-  const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({})
-
-  const toggleRow = (id: string) => {
-    setExpandedRows((prev) => ({ ...prev, [id]: !prev[id] }))
-  }
-
-  const toggleExpandAll = () => {
-    const allExpanded = contracts.length > 0 && contracts.every((c) => expandedRows[c.id])
-    if (allExpanded) {
-      setExpandedRows({})
-    } else {
-      const next: Record<string, boolean> = {}
-      contracts.forEach((c) => {
-        next[c.id] = true
-      })
-      setExpandedRows(next)
-    }
-  }
 
   const hasActiveFilter = Boolean(searchQuery.trim() || statusFilter !== 'All' || fromDate || toDate)
 
@@ -183,7 +153,537 @@ export function ContractList() {
     setComplianceDrawerOpen(true)
   }
 
-  const isAllExpanded = contracts.length > 0 && contracts.every((c) => expandedRows[c.id])
+  const thBaseStyle: React.CSSProperties = {
+    position: 'sticky',
+    top: 0,
+    zIndex: 10,
+    background: '#f8fafb',
+    borderBottom: '1px solid #e2eaed',
+    borderRight: '1px solid #edf2f4',
+    padding: '10px 12px',
+    whiteSpace: 'nowrap',
+    verticalAlign: 'middle',
+    textAlign: 'left',
+  }
+
+  const tdBaseStyle: React.CSSProperties = {
+    padding: '9px 12px',
+    borderBottom: '1px solid #edf2f4',
+    borderRight: '1px solid #f2f6f8',
+    verticalAlign: 'middle',
+    fontSize: 11.5,
+    color: '#274751',
+    whiteSpace: 'nowrap',
+  }
+
+  const dash = <span className="text-slate-400">—</span>
+
+  type ColumnDef = {
+    key: string
+    label: string
+    minWidth: number
+    maxWidth?: number
+    width?: number
+    align?: 'left' | 'center' | 'right'
+    wrap?: boolean
+    stickyRight?: boolean
+    render: (c: Contract, ctx: { pct: number; pbgAmt: number }) => React.ReactNode
+  }
+
+  const columns: ColumnDef[] = [
+    {
+      key: 'serialNo',
+      label: 'Serial No.',
+      minWidth: 140,
+      render: (c) => (
+        <button
+          type="button"
+          onClick={() => {
+            const sn = c.serialNo || c.id
+            if (sn && typeof navigator !== 'undefined' && navigator.clipboard) {
+              void navigator.clipboard.writeText(sn)
+            }
+          }}
+          title="Permanent Unique Serial No. (Click to copy)"
+          style={{
+            border: '1px solid #bce4dc',
+            background: '#eefaf7',
+            color: '#0e6f63',
+            borderRadius: 6,
+            padding: '3px 8px',
+            fontSize: 10.5,
+            fontWeight: 700,
+            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {c.serialNo || c.id}
+        </button>
+      ),
+    },
+    {
+      key: 'createdAt',
+      label: 'Registered Date',
+      minWidth: 128,
+      render: (c) => (
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 600, color: '#274751' }}>
+          <Calendar className="w-3 h-3 text-teal-600 shrink-0" />
+          <span>{fmtRegDate(c.createdAt)}</span>
+        </span>
+      ),
+    },
+    {
+      key: 'contractName',
+      label: 'Contract Name',
+      minWidth: 220,
+      maxWidth: 300,
+      wrap: true,
+      render: (c) =>
+        c.contractName ? (
+          <Link href={`/contract-compliance/${c.id}`} className="contract-title-link">
+            <strong style={{ color: '#13323c', lineHeight: 1.35, overflowWrap: 'anywhere' }}>
+              {c.contractName}
+            </strong>
+          </Link>
+        ) : (
+          dash
+        ),
+    },
+    {
+      key: 'packageCode',
+      label: 'Package Code',
+      minWidth: 125,
+      render: (c) =>
+        c.packageCode ? (
+          <span className="chip" style={{ fontSize: 10, padding: '2px 7px' }}>
+            {c.packageCode}
+          </span>
+        ) : (
+          dash
+        ),
+    },
+    {
+      key: 'packageName',
+      label: 'Package Scheme',
+      minWidth: 170,
+      maxWidth: 240,
+      wrap: true,
+      render: (c) =>
+        c.packageName ? (
+          <span style={{ fontSize: 11, color: '#455f69', lineHeight: 1.35, overflowWrap: 'anywhere' }}>
+            {c.packageName}
+          </span>
+        ) : (
+          dash
+        ),
+    },
+    {
+      key: 'circle',
+      label: 'Circle',
+      minWidth: 130,
+      wrap: true,
+      maxWidth: 180,
+      render: (c) =>
+        c.circle ? (
+          <span style={{ fontWeight: 600, color: '#274751' }}>{c.circle}</span>
+        ) : (
+          dash
+        ),
+    },
+    {
+      key: 'division',
+      label: 'Division',
+      minWidth: 135,
+      wrap: true,
+      maxWidth: 190,
+      render: (c) => (c.division ? <span>{c.division}</span> : dash),
+    },
+    {
+      key: 'entity',
+      label: 'Entity',
+      minWidth: 110,
+      render: (c) => (c.entity ? <span className="entity-chip">{c.entity}</span> : dash),
+    },
+    {
+      key: 'kwp',
+      label: 'Capacity (kWp)',
+      minWidth: 120,
+      align: 'right',
+      render: (c) =>
+        c.kwp ? (
+          <strong style={{ color: '#106f62', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+            {c.kwp}
+          </strong>
+        ) : (
+          dash
+        ),
+    },
+    {
+      key: 'contractValue',
+      label: 'Contract Value (₹)',
+      minWidth: 145,
+      align: 'right',
+      render: (c) => (
+        <span style={{ fontWeight: 600, color: '#33505a', fontVariantNumeric: 'tabular-nums' }}>
+          {fmtInr(c.contractValue)}
+        </span>
+      ),
+    },
+    // LOA
+    {
+      key: 'loaNumber',
+      label: 'LOA Number',
+      minWidth: 145,
+      maxWidth: 200,
+      wrap: true,
+      render: (c) => (c.loaNumber ? <strong style={{ color: '#274751' }}>{c.loaNumber}</strong> : dash),
+    },
+    {
+      key: 'loaDate',
+      label: 'LOA Issue Date',
+      minWidth: 125,
+      render: (c) => (c.loaDate ? <span>{c.loaDate}</span> : dash),
+    },
+    {
+      key: 'loaAcceptanceDate',
+      label: 'LOA Acceptance Date',
+      minWidth: 150,
+      render: (c) => (c.loaAcceptanceDate ? <span>{c.loaAcceptanceDate}</span> : dash),
+    },
+    {
+      key: 'loaAcceptanceStatus',
+      label: 'LOA Status',
+      minWidth: 120,
+      render: (c) => <StatusPill value={c.loaAcceptanceStatus || 'Pending'} />,
+    },
+    {
+      key: 'loaDocument',
+      label: 'LOA Document',
+      minWidth: 130,
+      render: (c) => <DocPill doc={c.loaDocument} label="LOA PDF" />,
+    },
+    // PBG
+    {
+      key: 'pbgNumber',
+      label: 'PBG Number',
+      minWidth: 145,
+      maxWidth: 200,
+      wrap: true,
+      render: (c) => (c.pbgNumber ? <strong style={{ color: '#274751' }}>{c.pbgNumber}</strong> : dash),
+    },
+    {
+      key: 'pbgAmount',
+      label: 'PBG Amount (10%)',
+      minWidth: 145,
+      align: 'right',
+      render: (_c, { pbgAmt }) => (
+        <span style={{ color: '#047857', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
+          {fmtInr(pbgAmt)}
+        </span>
+      ),
+    },
+    {
+      key: 'pbgIssueDate',
+      label: 'PBG Issue Date',
+      minWidth: 125,
+      render: (c) => (c.pbgIssueDate ? <span>{c.pbgIssueDate}</span> : dash),
+    },
+    {
+      key: 'pbgExpiryDate',
+      label: 'PBG Expiry Date',
+      minWidth: 125,
+      render: (c) => (c.pbgExpiryDate ? <span>{c.pbgExpiryDate}</span> : dash),
+    },
+    {
+      key: 'pbgStatus',
+      label: 'PBG Status',
+      minWidth: 120,
+      render: (c) => <StatusPill value={c.pbgStatus || 'Pending'} />,
+    },
+    {
+      key: 'pbgDocument',
+      label: 'PBG Document',
+      minWidth: 125,
+      render: (c) => <DocPill doc={c.pbgDocument} label="PBG" />,
+    },
+    // Agreement
+    {
+      key: 'agreementNumber',
+      label: 'Agreement Number',
+      minWidth: 155,
+      maxWidth: 210,
+      wrap: true,
+      render: (c) =>
+        c.agreementNumber ? <strong style={{ color: '#274751' }}>{c.agreementNumber}</strong> : dash,
+    },
+    {
+      key: 'agreementDate',
+      label: 'Agreement Date',
+      minWidth: 125,
+      render: (c) => (c.agreementDate ? <span>{c.agreementDate}</span> : dash),
+    },
+    {
+      key: 'signedDate',
+      label: 'Signed Date',
+      minWidth: 118,
+      render: (c) => (c.signedDate ? <span>{c.signedDate}</span> : dash),
+    },
+    {
+      key: 'agreementStatus',
+      label: 'Agreement Status',
+      minWidth: 135,
+      render: (c) => <StatusPill value={c.agreementStatus || 'Pending'} />,
+    },
+    {
+      key: 'agreementDocument',
+      label: 'Agreement Document',
+      minWidth: 145,
+      render: (c) => <DocPill doc={c.agreementDocument} label="Agreement" />,
+    },
+    // GTP
+    {
+      key: 'gtpStatus',
+      label: 'GTP Status',
+      minWidth: 128,
+      render: (c) => <StatusPill value={c.gtpStatus || 'Not Submitted'} />,
+    },
+    {
+      key: 'gtpSubmittedDate',
+      label: 'GTP Submitted Date',
+      minWidth: 145,
+      render: (c) => (c.gtpSubmittedDate ? <span>{c.gtpSubmittedDate}</span> : dash),
+    },
+    {
+      key: 'gtpApprovedDate',
+      label: 'GTP Approved Date',
+      minWidth: 140,
+      render: (c) => (c.gtpApprovedDate ? <span>{c.gtpApprovedDate}</span> : dash),
+    },
+    {
+      key: 'gtpApprovedBy',
+      label: 'GTP Approved By',
+      minWidth: 150,
+      maxWidth: 210,
+      wrap: true,
+      render: (c) => (c.gtpApprovedBy ? <span>{c.gtpApprovedBy}</span> : dash),
+    },
+    {
+      key: 'gtpRemarks',
+      label: 'GTP Remarks',
+      minWidth: 160,
+      maxWidth: 240,
+      wrap: true,
+      render: (c) =>
+        c.gtpRemarks ? (
+          <span style={{ lineHeight: 1.35, overflowWrap: 'anywhere' }}>{c.gtpRemarks}</span>
+        ) : (
+          dash
+        ),
+    },
+    {
+      key: 'gtpDocument',
+      label: 'GTP Document',
+      minWidth: 125,
+      render: (c) => <DocPill doc={c.gtpDocument} label="GTP Doc" />,
+    },
+    // Drawings
+    {
+      key: 'drawingStatus',
+      label: 'Drawings Status',
+      minWidth: 135,
+      render: (c) => <StatusPill value={c.drawingStatus || 'Not Submitted'} />,
+    },
+    {
+      key: 'drawingSubmittedDate',
+      label: 'Drawings Submitted Date',
+      minWidth: 168,
+      render: (c) => (c.drawingSubmittedDate ? <span>{c.drawingSubmittedDate}</span> : dash),
+    },
+    {
+      key: 'drawingApprovedDate',
+      label: 'Drawings Approved Date',
+      minWidth: 162,
+      render: (c) => (c.drawingApprovedDate ? <span>{c.drawingApprovedDate}</span> : dash),
+    },
+    {
+      key: 'drawingApprovedBy',
+      label: 'Drawings Approved By',
+      minWidth: 160,
+      maxWidth: 210,
+      wrap: true,
+      render: (c) => (c.drawingApprovedBy ? <span>{c.drawingApprovedBy}</span> : dash),
+    },
+    {
+      key: 'drawingRemarks',
+      label: 'Drawings Remarks',
+      minWidth: 160,
+      maxWidth: 240,
+      wrap: true,
+      render: (c) =>
+        c.drawingRemarks ? (
+          <span style={{ lineHeight: 1.35, overflowWrap: 'anywhere' }}>{c.drawingRemarks}</span>
+        ) : (
+          dash
+        ),
+    },
+    {
+      key: 'drawingDocument',
+      label: 'Drawings Document',
+      minWidth: 140,
+      render: (c) => <DocPill doc={c.drawingDocument} label="Drawings" />,
+    },
+    // Insurance
+    {
+      key: 'insuranceProvider',
+      label: 'Insurance Provider',
+      minWidth: 160,
+      maxWidth: 230,
+      wrap: true,
+      render: (c) =>
+        c.insuranceProvider ? (
+          <span style={{ fontWeight: 600, color: '#274751', lineHeight: 1.35, overflowWrap: 'anywhere' }}>
+            {c.insuranceProvider}
+          </span>
+        ) : (
+          dash
+        ),
+    },
+    {
+      key: 'insurancePolicyNumber',
+      label: 'Policy Number',
+      minWidth: 145,
+      maxWidth: 200,
+      wrap: true,
+      render: (c) => (c.insurancePolicyNumber ? <span>{c.insurancePolicyNumber}</span> : dash),
+    },
+    {
+      key: 'insuranceStartDate',
+      label: 'Policy Start Date',
+      minWidth: 130,
+      render: (c) => (c.insuranceStartDate ? <span>{c.insuranceStartDate}</span> : dash),
+    },
+    {
+      key: 'insuranceExpiryDate',
+      label: 'Policy Expiry Date',
+      minWidth: 130,
+      render: (c) => (c.insuranceExpiryDate ? <span>{c.insuranceExpiryDate}</span> : dash),
+    },
+    {
+      key: 'insuranceStatus',
+      label: 'Insurance Status',
+      minWidth: 130,
+      render: (c) => <StatusPill value={c.insuranceStatus || 'Pending'} />,
+    },
+    {
+      key: 'insuranceDocument',
+      label: 'Insurance Document',
+      minWidth: 145,
+      render: (c) => <DocPill doc={c.insuranceDocument} label="Policy" />,
+    },
+    // Inspection
+    {
+      key: 'inspectionStatus',
+      label: 'Inspection Status',
+      minWidth: 135,
+      render: (c) => <StatusPill value={c.inspectionStatus || 'Pending'} />,
+    },
+    {
+      key: 'inspectionReference',
+      label: 'Inspection Reference',
+      minWidth: 155,
+      maxWidth: 210,
+      wrap: true,
+      render: (c) => (c.inspectionReference ? <span>{c.inspectionReference}</span> : dash),
+    },
+    {
+      key: 'inspectionDate',
+      label: 'Inspection Date',
+      minWidth: 125,
+      render: (c) => (c.inspectionDate ? <span>{c.inspectionDate}</span> : dash),
+    },
+    {
+      key: 'inspectionDueDate',
+      label: 'Inspection Due Date',
+      minWidth: 145,
+      render: (c) => (c.inspectionDueDate ? <span>{c.inspectionDueDate}</span> : dash),
+    },
+    {
+      key: 'inspectionRemarks',
+      label: 'Inspection Remarks',
+      minWidth: 160,
+      maxWidth: 240,
+      wrap: true,
+      render: (c) =>
+        c.inspectionRemarks ? (
+          <span style={{ lineHeight: 1.35, overflowWrap: 'anywhere' }}>{c.inspectionRemarks}</span>
+        ) : (
+          dash
+        ),
+    },
+    // Summary
+    {
+      key: 'progress',
+      label: 'Progress',
+      minWidth: 118,
+      render: (_c, { pct }) => (
+        <div className="progress-cell">
+          <div className="progress-track" style={{ width: 60 }}>
+            <div
+              className={`progress-fill ${pct === 100 ? 'good' : pct < 50 ? 'bad' : 'risk'}`}
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+          <span style={{ fontSize: 10.5 }}>{pct}%</span>
+        </div>
+      ),
+    },
+    {
+      key: 'overallStatus',
+      label: 'Overall Status',
+      minWidth: 125,
+      render: (c) => <StatusPill value={c.overallStatus} />,
+    },
+    {
+      key: 'actions',
+      label: 'Actions',
+      width: 120,
+      minWidth: 120,
+      align: 'right',
+      stickyRight: true,
+      render: (c) => (
+        <div className="row-actions" style={{ justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
+          <Link href={`/contract-compliance/${c.id}`} className="action-icon-btn" title="View Full Dashboard">
+            <Eye className="w-3.5 h-3.5" />
+          </Link>
+          <button
+            type="button"
+            className="action-icon-btn"
+            title="Edit Contract Form"
+            onClick={() => openEditModal(c)}
+          >
+            <Pencil className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            className="action-icon-btn"
+            title="View Checklist"
+            onClick={() => openCompliance(c)}
+          >
+            <ClipboardList className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            className="action-icon-btn danger"
+            title="Delete Contract"
+            onClick={() => handleDeleteContract(c.id, c.contractName)}
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      ),
+    },
+  ]
 
   return (
     <div className="page-wrap">
@@ -393,62 +893,6 @@ export function ContractList() {
                 Clear Filters
               </button>
             )}
-
-            {/* View Mode Toggle */}
-            <div className="table-filter-group" style={{ padding: '4px 6px' }}>
-              <button
-                type="button"
-                onClick={() => setViewMode('detailed')}
-                style={{
-                  border: 0,
-                  background: viewMode === 'detailed' ? '#168e80' : 'transparent',
-                  color: viewMode === 'detailed' ? '#ffffff' : '#57727d',
-                  padding: '4px 8px',
-                  borderRadius: 5,
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                Detailed (All Fields)
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('compact')}
-                style={{
-                  border: 0,
-                  background: viewMode === 'compact' ? '#168e80' : 'transparent',
-                  color: viewMode === 'compact' ? '#ffffff' : '#57727d',
-                  padding: '4px 8px',
-                  borderRadius: 5,
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                Compact
-              </button>
-            </div>
-
-            {/* Expand / Collapse All Rows */}
-            <button
-              type="button"
-              className="outline-btn btn-sm"
-              onClick={toggleExpandAll}
-              style={{ fontSize: 11, padding: '6px 10px' }}
-            >
-              {isAllExpanded ? (
-                <>
-                  <Minimize2 className="w-3.5 h-3.5 text-slate-500" />
-                  <span>Collapse All</span>
-                </>
-              ) : (
-                <>
-                  <Maximize2 className="w-3.5 h-3.5 text-slate-500" />
-                  <span>Expand All Details</span>
-                </>
-              )}
-            </button>
           </div>
         </div>
 
@@ -465,231 +909,45 @@ export function ContractList() {
         >
           <table
             style={{
-              width: '100%',
-              minWidth: viewMode === 'detailed' ? 1720 : 1240,
+              width: 'max-content',
+              minWidth: '100%',
               borderCollapse: 'separate',
               borderSpacing: 0,
             }}
           >
             <thead>
               <tr style={{ background: '#f8fafb' }}>
-                <th
-                  style={{
-                    width: 36,
-                    textAlign: 'center',
-                    padding: '10px 6px',
-                    position: 'sticky',
-                    top: 0,
-                    zIndex: 10,
-                    background: '#f8fafb',
-                    borderBottom: '1px solid #e2eaed',
-                  }}
-                >
-                  #
-                </th>
-                <th
-                  style={{
-                    minWidth: 132,
-                    position: 'sticky',
-                    top: 0,
-                    zIndex: 10,
-                    background: '#f8fafb',
-                    borderBottom: '1px solid #e2eaed',
-                  }}
-                >
-                  Serial No.
-                </th>
-                <th
-                  style={{
-                    minWidth: 118,
-                    position: 'sticky',
-                    top: 0,
-                    zIndex: 10,
-                    background: '#f8fafb',
-                    borderBottom: '1px solid #e2eaed',
-                  }}
-                >
-                  Registered Date
-                </th>
-                <th
-                  style={{
-                    minWidth: 200,
-                    position: 'sticky',
-                    top: 0,
-                    zIndex: 10,
-                    background: '#f8fafb',
-                    borderBottom: '1px solid #e2eaed',
-                  }}
-                >
-                  Contract / Package & Scheme
-                </th>
-                <th
-                  style={{
-                    minWidth: 140,
-                    position: 'sticky',
-                    top: 0,
-                    zIndex: 10,
-                    background: '#f8fafb',
-                    borderBottom: '1px solid #e2eaed',
-                  }}
-                >
-                  Circle & Division
-                </th>
-                <th
-                  style={{
-                    minWidth: 110,
-                    position: 'sticky',
-                    top: 0,
-                    zIndex: 10,
-                    background: '#f8fafb',
-                    borderBottom: '1px solid #e2eaed',
-                  }}
-                >
-                  Entity
-                </th>
-                <th
-                  style={{
-                    minWidth: 140,
-                    position: 'sticky',
-                    top: 0,
-                    zIndex: 10,
-                    background: '#f8fafb',
-                    borderBottom: '1px solid #e2eaed',
-                  }}
-                >
-                  Capacity & Value (₹)
-                </th>
-                <th
-                  style={{
-                    minWidth: 150,
-                    position: 'sticky',
-                    top: 0,
-                    zIndex: 10,
-                    background: '#f8fafb',
-                    borderBottom: '1px solid #e2eaed',
-                  }}
-                >
-                  LOA Details
-                </th>
-                <th
-                  style={{
-                    minWidth: 160,
-                    position: 'sticky',
-                    top: 0,
-                    zIndex: 10,
-                    background: '#f8fafb',
-                    borderBottom: '1px solid #e2eaed',
-                  }}
-                >
-                  PBG (10% Security)
-                </th>
-                <th
-                  style={{
-                    minWidth: 150,
-                    position: 'sticky',
-                    top: 0,
-                    zIndex: 10,
-                    background: '#f8fafb',
-                    borderBottom: '1px solid #e2eaed',
-                  }}
-                >
-                  Agreement Details
-                </th>
-                {viewMode === 'detailed' && (
-                  <>
+                {columns.map((col) => {
+                  const style: React.CSSProperties = col.stickyRight
+                    ? {
+                        ...thBaseStyle,
+                        width: col.width,
+                        minWidth: col.minWidth,
+                        textAlign: 'right',
+                        right: 0,
+                        zIndex: 30,
+                        borderRight: 'none',
+                        borderLeft: '1px solid #e2eaed',
+                        boxShadow: '-3px 0 6px rgba(0, 0, 0, 0.05)',
+                        padding: '10px 12px',
+                      }
+                    : {
+                        ...thBaseStyle,
+                        width: col.width,
+                        minWidth: col.minWidth,
+                        maxWidth: col.maxWidth,
+                        textAlign: col.align || 'left',
+                      }
+                  return (
                     <th
-                      style={{
-                        minWidth: 140,
-                        position: 'sticky',
-                        top: 0,
-                        zIndex: 10,
-                        background: '#f8fafb',
-                        borderBottom: '1px solid #e2eaed',
-                      }}
+                      key={col.key}
+                      className={col.stickyRight ? 'sticky-action-header' : undefined}
+                      style={style}
                     >
-                      GTP Approval
+                      {col.label}
                     </th>
-                    <th
-                      style={{
-                        minWidth: 130,
-                        position: 'sticky',
-                        top: 0,
-                        zIndex: 10,
-                        background: '#f8fafb',
-                        borderBottom: '1px solid #e2eaed',
-                      }}
-                    >
-                      Drawings
-                    </th>
-                    <th
-                      style={{
-                        minWidth: 160,
-                        position: 'sticky',
-                        top: 0,
-                        zIndex: 10,
-                        background: '#f8fafb',
-                        borderBottom: '1px solid #e2eaed',
-                      }}
-                    >
-                      Insurance Details
-                    </th>
-                    <th
-                      style={{
-                        minWidth: 140,
-                        position: 'sticky',
-                        top: 0,
-                        zIndex: 10,
-                        background: '#f8fafb',
-                        borderBottom: '1px solid #e2eaed',
-                      }}
-                    >
-                      Inspection Call
-                    </th>
-                  </>
-                )}
-                <th
-                  style={{
-                    minWidth: 100,
-                    position: 'sticky',
-                    top: 0,
-                    zIndex: 10,
-                    background: '#f8fafb',
-                    borderBottom: '1px solid #e2eaed',
-                  }}
-                >
-                  Progress
-                </th>
-                <th
-                  style={{
-                    minWidth: 110,
-                    position: 'sticky',
-                    top: 0,
-                    zIndex: 10,
-                    background: '#f8fafb',
-                    borderBottom: '1px solid #e2eaed',
-                  }}
-                >
-                  Overall Status
-                </th>
-                <th
-                  className="sticky-action-header"
-                  style={{
-                    width: 130,
-                    minWidth: 130,
-                    textAlign: 'right',
-                    position: 'sticky',
-                    top: 0,
-                    right: 0,
-                    zIndex: 30,
-                    background: '#f8fafb',
-                    borderBottom: '1px solid #e2eaed',
-                    borderLeft: '1px solid #e2eaed',
-                    boxShadow: '-3px 0 6px rgba(0, 0, 0, 0.05)',
-                    padding: '10px 12px',
-                  }}
-                >
-                  Actions
-                </th>
+                  )
+                })}
               </tr>
             </thead>
             <tbody>
@@ -697,590 +955,52 @@ export function ContractList() {
                 const milestones = complianceItems(c)
                 const doneCount = milestones.filter((m) => m.done).length
                 const pct = Math.round((doneCount / milestones.length) * 100)
-                const isExpanded = !!expandedRows[c.id]
                 const pbgAmt = c.pbgAmount || Math.round((c.contractValue || 0) * 0.1)
 
                 return (
-                  <React.Fragment key={c.id}>
-                    {/* Main Row */}
-                    <tr
-                      style={{
-                        borderBottom: isExpanded ? '1px dashed #d5e4e7' : '1px solid #edf2f4',
-                        background: isExpanded ? '#f6faf9' : 'transparent',
-                        transition: 'background 0.15s ease',
-                      }}
-                    >
-                      {/* Expand Toggle */}
-                      <td style={{ textAlign: 'center', padding: '8px 4px' }}>
-                        <button
-                          type="button"
-                          className="action-icon-btn"
-                          style={{ padding: 3, border: 0, background: 'transparent' }}
-                          title={isExpanded ? 'Collapse row' : 'Expand full contract details'}
-                          onClick={() => toggleRow(c.id)}
-                        >
-                          {isExpanded ? (
-                            <ChevronUp className="w-4 h-4 text-teal-700" />
-                          ) : (
-                            <ChevronDown className="w-4 h-4 text-slate-500" />
-                          )}
-                        </button>
-                      </td>
-
-                      {/* Unique Serial Number */}
-                      <td>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const sn = c.serialNo || c.id
-                            if (sn && typeof navigator !== 'undefined' && navigator.clipboard) {
-                              void navigator.clipboard.writeText(sn)
-                            }
-                          }}
-                          title="Permanent Unique Serial No. (Click to copy)"
-                          style={{
-                            border: '1px solid #bce4dc',
-                            background: '#eefaf7',
-                            color: '#0e6f63',
-                            borderRadius: 6,
-                            padding: '3px 8px',
-                            fontSize: 10.5,
-                            fontWeight: 700,
-                            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-                            cursor: 'pointer',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          {c.serialNo || c.id}
-                        </button>
-                      </td>
-
-                      {/* Registered Date */}
-                      <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 600, color: '#274751', whiteSpace: 'nowrap' }}>
-                          <Calendar className="w-3 h-3 text-teal-600 shrink-0" />
-                          <span>{fmtRegDate(c.createdAt)}</span>
-                        </div>
-                      </td>
-
-                      {/* Contract Name & Scheme */}
-                      <td>
-                        <Link href={`/contract-compliance/${c.id}`} className="contract-title-link">
-                          <strong style={{ color: '#13323c' }}>{c.contractName}</strong>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2 }}>
-                            <span className="chip" style={{ fontSize: 9.5, padding: '1px 5px' }}>
-                              {c.packageCode}
-                            </span>
-                            {c.packageName && (
-                              <span style={{ fontSize: 10, color: '#687f88' }}>
-                                {c.packageName}
-                              </span>
-                            )}
-                          </div>
-                        </Link>
-                      </td>
-
-                      {/* Location: Circle & Division */}
-                      <td>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                          <span style={{ fontWeight: 600, color: '#274751', fontSize: 11.5 }}>
-                            📍 {c.circle || '—'}
-                          </span>
-                          <span style={{ fontSize: 10, color: '#7a8e96' }}>
-                            Div: {c.division || '—'}
-                          </span>
-                        </div>
-                      </td>
-
-                      {/* Entity */}
-                      <td>
-                        <span className="entity-chip">{c.entity}</span>
-                      </td>
-
-                      {/* Capacity & Contract Value */}
-                      <td>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                          <strong style={{ color: '#106f62', fontSize: 12 }}>
-                            {c.kwp ? `${c.kwp} kWp` : '—'}
-                          </strong>
-                          <span style={{ fontSize: 10.5, color: '#33505a', fontWeight: 600 }}>
-                            {fmtInr(c.contractValue)}
-                          </span>
-                        </div>
-                      </td>
-
-                      {/* LOA Details */}
-                      <td>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                            <span style={{ fontSize: 11, fontWeight: 600, color: '#274751' }}>
-                              {c.loaNumber || '—'}
-                            </span>
-                          </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10, color: '#73878f' }}>
-                            <span>Issue: {c.loaDate || '—'}</span>
-                          </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
-                            <StatusPill value={c.loaAcceptanceStatus || 'Pending'} />
-                            <DocPill doc={c.loaDocument} label="LOA PDF" />
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* PBG Details */}
-                      <td>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                            <span style={{ fontSize: 11, fontWeight: 600, color: '#274751' }}>
-                              {c.pbgNumber || '—'}
-                            </span>
-                            <StatusPill value={c.pbgStatus || 'Pending'} />
-                          </div>
-                          <span style={{ fontSize: 10.5, color: '#047857', fontWeight: 600 }}>
-                            {fmtInr(pbgAmt)} (10%)
-                          </span>
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 10, color: '#73878f' }}>
-                            <span>Exp: {c.pbgExpiryDate || '—'}</span>
-                            <DocPill doc={c.pbgDocument} label="PBG" />
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* Agreement Details */}
-                      <td>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                            <span style={{ fontSize: 11, fontWeight: 600, color: '#274751' }}>
-                              {c.agreementNumber || '—'}
-                            </span>
-                            <StatusPill value={c.agreementStatus || 'Pending'} />
-                          </div>
-                          <span style={{ fontSize: 10, color: '#73878f' }}>
-                            Agr Date: {c.agreementDate || '—'}
-                          </span>
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 10, color: '#73878f' }}>
-                            <span>Signed: {c.signedDate || '—'}</span>
-                            <DocPill doc={c.agreementDocument} label="Agreement" />
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* Detailed View Only Columns */}
-                      {viewMode === 'detailed' && (
-                        <>
-                          {/* GTP */}
-                          <td>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                              <StatusPill value={c.gtpStatus || 'Not Submitted'} />
-                              <span style={{ fontSize: 9.5, color: '#73878f' }}>
-                                Appr: {c.gtpApprovedDate || '—'}
-                              </span>
-                              <DocPill doc={c.gtpDocument} label="GTP Doc" />
-                            </div>
-                          </td>
-
-                          {/* Drawings */}
-                          <td>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                              <StatusPill value={c.drawingStatus || 'Not Submitted'} />
-                              <span style={{ fontSize: 9.5, color: '#73878f' }}>
-                                Appr: {c.drawingApprovedDate || '—'}
-                              </span>
-                              <DocPill doc={c.drawingDocument} label="Drawings" />
-                            </div>
-                          </td>
-
-                          {/* Insurance */}
-                          <td>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                                <span style={{ fontSize: 10.5, fontWeight: 600, color: '#274751' }}>
-                                  {c.insuranceProvider || '—'}
-                                </span>
-                                <StatusPill value={c.insuranceStatus || 'Pending'} />
-                              </div>
-                              <span style={{ fontSize: 9.5, color: '#73878f' }}>
-                                Pol: {c.insurancePolicyNumber || '—'}
-                              </span>
-                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 9.5, color: '#73878f' }}>
-                                <span>Exp: {c.insuranceExpiryDate || '—'}</span>
-                                <DocPill doc={c.insuranceDocument} label="Policy" />
-                              </div>
-                            </div>
-                          </td>
-
-                          {/* Inspection */}
-                          <td>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                              <StatusPill value={c.inspectionStatus || 'Pending'} />
-                              <span style={{ fontSize: 9.5, color: '#73878f' }}>
-                                Ref: {c.inspectionReference || '—'}
-                              </span>
-                              <span style={{ fontSize: 9.5, color: '#73878f' }}>
-                                Date: {c.inspectionDate || '—'}
-                              </span>
-                            </div>
-                          </td>
-                        </>
-                      )}
-
-                      {/* Progress */}
-                      <td>
-                        <div className="progress-cell">
-                          <div className="progress-track" style={{ width: 60 }}>
-                            <div
-                              className={`progress-fill ${
-                                pct === 100 ? 'good' : pct < 50 ? 'bad' : 'risk'
-                              }`}
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
-                          <span style={{ fontSize: 10.5 }}>{pct}%</span>
-                        </div>
-                      </td>
-
-                      {/* Overall Status */}
-                      <td>
-                        <StatusPill value={c.overallStatus} />
-                      </td>
-
-                      {/* Actions */}
-                      <td
-                        className={`text-right sticky-action-cell ${isExpanded ? 'is-expanded' : ''}`}
-                        style={{
-                          width: 130,
-                          minWidth: 130,
-                          position: 'sticky',
-                          right: 0,
-                          zIndex: 15,
-                          background: isExpanded ? '#f6faf9' : '#ffffff',
-                          borderBottom: isExpanded ? '1px dashed #d5e4e7' : '1px solid #edf2f4',
-                          borderLeft: '1px solid #e2eaed',
-                          boxShadow: '-3px 0 6px rgba(0, 0, 0, 0.05)',
-                          padding: '8px 12px',
-                        }}
-                      >
-                        <div
-                          className="row-actions"
-                          style={{ justifyContent: 'flex-end', flexWrap: 'nowrap' }}
-                        >
-                          <button
-                            type="button"
-                            className="action-icon-btn"
-                            title={isExpanded ? 'Collapse fields' : 'Expand all fields'}
-                            onClick={() => toggleRow(c.id)}
-                            style={{ color: isExpanded ? '#168e80' : undefined }}
-                          >
-                            {isExpanded ? (
-                              <ChevronUp className="w-3.5 h-3.5" />
-                            ) : (
-                              <ChevronDown className="w-3.5 h-3.5" />
-                            )}
-                          </button>
-                          <Link
-                            href={`/contract-compliance/${c.id}`}
-                            className="action-icon-btn"
-                            title="View Full Dashboard"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                          </Link>
-                          <button
-                            type="button"
-                            className="action-icon-btn"
-                            title="Edit Contract Form"
-                            onClick={() => openEditModal(c)}
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            className="action-icon-btn"
-                            title="View Checklist"
-                            onClick={() => openCompliance(c)}
-                          >
-                            <ClipboardList className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            className="action-icon-btn danger"
-                            title="Delete Contract"
-                            onClick={() => handleDeleteContract(c.id, c.contractName)}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-
-                    {/* EXPANDED INLINE DETAIL CARD ROW: Shows all fields filled in Add New Contract Package */}
-                    {isExpanded && (
-                      <tr
-                        style={{
-                          background: '#f8fcfa',
-                          borderBottom: '2px solid #bfe3dc',
-                        }}
-                      >
+                  <tr
+                    key={c.id}
+                    style={{
+                      borderBottom: '1px solid #edf2f4',
+                      transition: 'background 0.15s ease',
+                    }}
+                  >
+                    {columns.map((col) => {
+                      const tdStyle: React.CSSProperties = col.stickyRight
+                        ? {
+                            ...tdBaseStyle,
+                            width: col.width,
+                            minWidth: col.minWidth,
+                            position: 'sticky',
+                            right: 0,
+                            zIndex: 15,
+                            background: '#ffffff',
+                            borderRight: 'none',
+                            borderLeft: '1px solid #e2eaed',
+                            boxShadow: '-3px 0 6px rgba(0, 0, 0, 0.05)',
+                            padding: '8px 12px',
+                            textAlign: 'right',
+                          }
+                        : {
+                            ...tdBaseStyle,
+                            width: col.width,
+                            minWidth: col.minWidth,
+                            maxWidth: col.maxWidth,
+                            textAlign: col.align || 'left',
+                            whiteSpace: col.wrap ? 'normal' : 'nowrap',
+                          }
+                      return (
                         <td
-                          colSpan={viewMode === 'detailed' ? 17 : 13}
-                          style={{ padding: '16px 20px' }}
+                          key={col.key}
+                          data-label={col.label}
+                          className={col.stickyRight ? 'text-right sticky-action-cell' : undefined}
+                          style={tdStyle}
                         >
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid #dce8eb', paddingBottom: 8 }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                                <FileCheck2 className="w-4 h-4 text-teal-700" />
-                                <strong style={{ fontSize: 13, color: '#13323c' }}>
-                                  Full Record Details: {c.contractName} ({c.packageCode})
-                                </strong>
-                                <span
-                                  style={{
-                                    fontSize: 10,
-                                    fontWeight: 700,
-                                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-                                    background: '#eefaf7',
-                                    color: '#0e6f63',
-                                    border: '1px solid #bce4dc',
-                                    borderRadius: 6,
-                                    padding: '2px 7px',
-                                  }}
-                                >
-                                  Serial: {c.serialNo || c.id}
-                                </span>
-                                <span style={{ fontSize: 10.5, color: '#64748b' }}>
-                                  Registered: {fmtRegDate(c.createdAt)}
-                                </span>
-                              </div>
-                              <div style={{ display: 'flex', gap: 8 }}>
-                                <button
-                                  type="button"
-                                  className="outline-btn btn-sm"
-                                  onClick={() => openEditModal(c)}
-                                  style={{ padding: '4px 10px', fontSize: 11 }}
-                                >
-                                  <Pencil className="w-3.5 h-3.5" />
-                                  <span>Edit in Form</span>
-                                </button>
-                                <Link
-                                  href={`/contract-compliance/${c.id}`}
-                                  className="primary-btn btn-sm"
-                                  style={{ padding: '4px 10px', fontSize: 11 }}
-                                >
-                                  <Eye className="w-3.5 h-3.5" />
-                                  <span>Open Package</span>
-                                </Link>
-                              </div>
-                            </div>
-
-                            {/* 4 Categorized Information Blocks */}
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 12 }}>
-                              {/* 1. Basic Information */}
-                              <div style={{ background: '#ffffff', border: '1px solid #dbe6e9', borderRadius: 8, padding: '12px 14px' }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8, color: '#106f62', fontWeight: 700, fontSize: 12 }}>
-                                  <Building className="w-3.5 h-3.5" />
-                                  <span>1. Basic Contract Information</span>
-                                </div>
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px 12px', fontSize: 11 }}>
-                                  <div>
-                                    <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>Package Name</span>
-                                    <strong style={{ color: '#1c3640' }}>{c.contractName}</strong>
-                                  </div>
-                                  <div>
-                                    <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>Package Code</span>
-                                    <strong style={{ color: '#1c3640' }}>{c.packageCode}</strong>
-                                  </div>
-                                  <div>
-                                    <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>Executing Entity</span>
-                                    <span style={{ color: '#1c3640' }}>{c.entity}</span>
-                                  </div>
-                                  <div>
-                                    <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>Package Scheme</span>
-                                    <span style={{ color: '#1c3640' }}>{c.packageName || '—'}</span>
-                                  </div>
-                                  <div>
-                                    <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>Total Capacity</span>
-                                    <strong style={{ color: '#047857' }}>{c.kwp} kWp</strong>
-                                  </div>
-                                  <div>
-                                    <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>Contract Value</span>
-                                    <strong style={{ color: '#047857' }}>{fmtInr(c.contractValue)}</strong>
-                                  </div>
-                                  <div>
-                                    <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>Circle</span>
-                                    <span style={{ color: '#1c3640' }}>{c.circle || '—'}</span>
-                                  </div>
-                                  <div>
-                                    <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>Division</span>
-                                    <span style={{ color: '#1c3640' }}>{c.division || '—'}</span>
-                                  </div>
-                                </div>
-                              </div>
-
-                              {/* 2. LOA Details */}
-                              <div style={{ background: '#ffffff', border: '1px solid #dbe6e9', borderRadius: 8, padding: '12px 14px' }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8, color: '#106f62', fontWeight: 700, fontSize: 12 }}>
-                                  <FileCheck2 className="w-3.5 h-3.5" />
-                                  <span>2. Letter of Award (LOA)</span>
-                                </div>
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px 12px', fontSize: 11 }}>
-                                  <div>
-                                    <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>LOA Number</span>
-                                    <strong style={{ color: '#1c3640' }}>{c.loaNumber || '—'}</strong>
-                                  </div>
-                                  <div>
-                                    <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>LOA Issue Date</span>
-                                    <span style={{ color: '#1c3640' }}>{c.loaDate || '—'}</span>
-                                  </div>
-                                  <div>
-                                    <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>LOA Acceptance Date</span>
-                                    <span style={{ color: '#1c3640' }}>{c.loaAcceptanceDate || '—'}</span>
-                                  </div>
-                                  <div>
-                                    <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>Acceptance Status</span>
-                                    <StatusPill value={c.loaAcceptanceStatus || 'Pending'} />
-                                  </div>
-                                  <div style={{ gridColumn: 'span 2', marginTop: 4 }}>
-                                    <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>LOA Document</span>
-                                    <DocPill doc={c.loaDocument} label={c.loaDocument ? 'View Uploaded LOA PDF' : 'Not uploaded'} />
-                                  </div>
-                                </div>
-                              </div>
-
-                              {/* 3. PBG & Agreement */}
-                              <div style={{ background: '#ffffff', border: '1px solid #dbe6e9', borderRadius: 8, padding: '12px 14px' }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8, color: '#106f62', fontWeight: 700, fontSize: 12 }}>
-                                  <Shield className="w-3.5 h-3.5" />
-                                  <span>3. PBG & Agreement</span>
-                                </div>
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px 12px', fontSize: 11 }}>
-                                  <div>
-                                    <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>PBG Number</span>
-                                    <strong style={{ color: '#1c3640' }}>{c.pbgNumber || '—'}</strong>
-                                  </div>
-                                  <div>
-                                    <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>PBG Amount (10%)</span>
-                                    <strong style={{ color: '#047857' }}>{fmtInr(pbgAmt)}</strong>
-                                  </div>
-                                  <div>
-                                    <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>PBG Issue Date</span>
-                                    <span style={{ color: '#1c3640' }}>{c.pbgIssueDate || '—'}</span>
-                                  </div>
-                                  <div>
-                                    <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>PBG Expiry Date</span>
-                                    <span style={{ color: '#1c3640' }}>{c.pbgExpiryDate || '—'}</span>
-                                  </div>
-                                  <div>
-                                    <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>PBG Status</span>
-                                    <StatusPill value={c.pbgStatus || 'Pending'} />
-                                  </div>
-                                  <div>
-                                    <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>PBG Document</span>
-                                    <DocPill doc={c.pbgDocument} label="PBG Doc" />
-                                  </div>
-                                  <div style={{ borderTop: '1px solid #f0f4f5', paddingTop: 4, gridColumn: 'span 2', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px 12px' }}>
-                                    <div>
-                                      <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>Agreement Number</span>
-                                      <strong style={{ color: '#1c3640' }}>{c.agreementNumber || '—'}</strong>
-                                    </div>
-                                    <div>
-                                      <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>Agreement Status</span>
-                                      <StatusPill value={c.agreementStatus || 'Pending'} />
-                                    </div>
-                                    <div>
-                                      <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>Agreement Date</span>
-                                      <span style={{ color: '#1c3640' }}>{c.agreementDate || '—'}</span>
-                                    </div>
-                                    <div>
-                                      <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>Signed Date</span>
-                                      <span style={{ color: '#1c3640' }}>{c.signedDate || '—'}</span>
-                                    </div>
-                                    <div style={{ gridColumn: 'span 2' }}>
-                                      <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>Signed Agreement Document</span>
-                                      <DocPill doc={c.agreementDocument} label="Agreement PDF" />
-                                    </div>
-                                  </div>
-                                </div>
-                              </div>
-
-                              {/* 4. GTP, Drawings, Insurance & Inspection */}
-                              <div style={{ background: '#ffffff', border: '1px solid #dbe6e9', borderRadius: 8, padding: '12px 14px' }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8, color: '#106f62', fontWeight: 700, fontSize: 12 }}>
-                                  <Layers className="w-3.5 h-3.5" />
-                                  <span>4. GTP, Drawings, Insurance & Inspection</span>
-                                </div>
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px 12px', fontSize: 11 }}>
-                                  <div>
-                                    <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>GTP Status</span>
-                                    <StatusPill value={c.gtpStatus || 'Not Submitted'} />
-                                  </div>
-                                  <div>
-                                    <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>GTP Approved Date</span>
-                                    <span style={{ color: '#1c3640' }}>{c.gtpApprovedDate || '—'}</span>
-                                  </div>
-                                  <div>
-                                    <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>GTP Approved By</span>
-                                    <span style={{ color: '#1c3640' }}>{c.gtpApprovedBy || '—'}</span>
-                                  </div>
-                                  <div>
-                                    <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>GTP Document</span>
-                                    <DocPill doc={c.gtpDocument} label="GTP Document" />
-                                  </div>
-                                  <div style={{ borderTop: '1px solid #f0f4f5', paddingTop: 4, gridColumn: 'span 2', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px 12px' }}>
-                                    <div>
-                                      <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>Drawings Status</span>
-                                      <StatusPill value={c.drawingStatus || 'Not Submitted'} />
-                                    </div>
-                                    <div>
-                                      <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>Drawings Approved Date</span>
-                                      <span style={{ color: '#1c3640' }}>{c.drawingApprovedDate || '—'}</span>
-                                    </div>
-                                    <div style={{ gridColumn: 'span 2' }}>
-                                      <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>Drawings Document</span>
-                                      <DocPill doc={c.drawingDocument} label="Approved Drawings" />
-                                    </div>
-                                  </div>
-                                  <div style={{ borderTop: '1px solid #f0f4f5', paddingTop: 4, gridColumn: 'span 2', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px 12px' }}>
-                                    <div>
-                                      <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>Insurance Provider</span>
-                                      <span style={{ color: '#1c3640' }}>{c.insuranceProvider || '—'}</span>
-                                    </div>
-                                    <div>
-                                      <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>Policy Number</span>
-                                      <span style={{ color: '#1c3640' }}>{c.insurancePolicyNumber || '—'}</span>
-                                    </div>
-                                    <div>
-                                      <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>Policy Dates</span>
-                                      <span style={{ color: '#1c3640' }}>{c.insuranceStartDate || '—'} to {c.insuranceExpiryDate || '—'}</span>
-                                    </div>
-                                    <div>
-                                      <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>Insurance Status</span>
-                                      <StatusPill value={c.insuranceStatus || 'Pending'} />
-                                    </div>
-                                  </div>
-                                  <div style={{ borderTop: '1px solid #f0f4f5', paddingTop: 4, gridColumn: 'span 2', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px 12px' }}>
-                                    <div>
-                                      <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>Inspection Call Status</span>
-                                      <StatusPill value={c.inspectionStatus || 'Pending'} />
-                                    </div>
-                                    <div>
-                                      <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>Inspection Reference</span>
-                                      <span style={{ color: '#1c3640' }}>{c.inspectionReference || '—'}</span>
-                                    </div>
-                                    <div>
-                                      <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>Inspection Date</span>
-                                      <span style={{ color: '#1c3640' }}>{c.inspectionDate || '—'}</span>
-                                    </div>
-                                    <div>
-                                      <span style={{ color: '#7a8e96', display: 'block', fontSize: 10 }}>Inspection Due Date</span>
-                                      <span style={{ color: '#1c3640' }}>{c.inspectionDueDate || '—'}</span>
-                                    </div>
-                                  </div>
-                                </div>
-                              </div>
-                            </div>
-                          </div>
+                          {col.render(c, { pct, pbgAmt })}
                         </td>
-                      </tr>
-                    )}
-                  </React.Fragment>
+                      )
+                    })}
+                  </tr>
                 )
               })}
             </tbody>

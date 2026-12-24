@@ -18,7 +18,9 @@ export function ReceivingTab() {
   const [show, setShow] = useState<'transit' | 'received'>('transit')
   const [open, setOpen] = useState<Dispatch | null>(null)
 
-  const list = dispatches.filter((d) => (show === 'transit' ? d.status === 'Dispatched' : d.status === 'Received'))
+  const list = dispatches
+    .filter((d) => (show === 'transit' ? d.status === 'Dispatched' : d.status === 'Received'))
+    .sort((a, b) => (b.createdAt || b.dispatchedAt || b.plannedDate || '').localeCompare(a.createdAt || a.dispatchedAt || a.plannedDate || '') || (b.id || '').localeCompare(a.id || ''))
   const paged = usePaged(list, 20)
 
   return (
@@ -40,13 +42,19 @@ export function ReceivingTab() {
                 <tr>
                   <th>Serial No.</th>
                   <th>Register Date</th>
-                  <th>Vehicle / plan</th>
-                  <th>Lot / IP</th>
-                  <th>Dispatched</th>
-                  <th>Received sites</th>
+                  <th>Vehicle No.</th>
+                  <th>Plan No.</th>
+                  <th>Challan No.</th>
+                  <th>Lot</th>
+                  <th>IP</th>
+                  <th>Dispatched At</th>
+                  <th>Receipt SLA</th>
+                  <th>Received Sites</th>
+                  <th>Total Sites</th>
                   <th>Issues</th>
                   <th>Status</th>
-                  <th className="text-right">Action</th>
+                  <th>Received At</th>
+                  <th className="text-right sticky-action-header">Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -58,37 +66,23 @@ export function ReceivingTab() {
                   const late = d.status === 'Dispatched' && hrs > settings.sla.vehicleReceiveHours
                   return (
                     <tr key={d.id}>
-                      <td><SerialBadge value={cSerial.forLot(d.lotId) || d.serialNo} fallback={d.id} /></td>
-                      <td><RegDateCell value={d.createdAt || d.plannedDate} /></td>
-                      <td className="strong-cell">
-                        {d.vehicleNo}
-                        <br />
-                        <small className="muted">
-                          {d.dispatchNo} · challan {d.challanNo}
-                        </small>
+                      <td data-label="Serial No."><SerialBadge value={cSerial.forLot(d.lotId) || d.serialNo} fallback={d.id} /></td>
+                      <td data-label="Register Date"><RegDateCell value={d.createdAt || d.plannedDate} /></td>
+                      <td data-label="Vehicle No." className="strong-cell">{d.vehicleNo || '—'}</td>
+                      <td data-label="Plan No.">{d.dispatchNo || '—'}</td>
+                      <td data-label="Challan No.">{d.challanNo || '—'}</td>
+                      <td data-label="Lot">{lots.find((l) => l.id === d.lotId)?.lotNo || '—'}</td>
+                      <td data-label="IP">{ips.find((i) => i.id === d.ipId)?.name || '—'}</td>
+                      <td data-label="Dispatched At">{fmtDateTime(d.dispatchedAt)}</td>
+                      <td data-label="Receipt SLA">{late ? <Chip tone="bad">Not received in {Math.floor(hrs)} h</Chip> : '—'}</td>
+                      <td data-label="Received Sites" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{rec.length}</td>
+                      <td data-label="Total Sites" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{sites.length}</td>
+                      <td data-label="Issues">{issues ? <Chip tone="warn">{issues} with shortage / damage</Chip> : '—'}</td>
+                      <td data-label="Status">
+                        <Chip tone={d.status === 'Received' ? 'good' : 'info'}>{d.status === 'Received' ? 'Received' : 'In transit'}</Chip>
                       </td>
-                      <td>
-                        {lots.find((l) => l.id === d.lotId)?.lotNo}
-                        <br />
-                        <small className="muted">{ips.find((i) => i.id === d.ipId)?.name}</small>
-                      </td>
-                      <td>
-                        {fmtDateTime(d.dispatchedAt)}
-                        {late && (
-                          <>
-                            <br />
-                            <Chip tone="bad">Not received in {Math.floor(hrs)} h</Chip>
-                          </>
-                        )}
-                      </td>
-                      <td>
-                        {rec.length} / {sites.length}
-                      </td>
-                      <td>{issues ? <Chip tone="warn">{issues} with shortage / damage</Chip> : '—'}</td>
-                      <td>
-                        <Chip tone={d.status === 'Received' ? 'good' : 'info'}>{d.status === 'Received' ? `Received ${fmtDateTime(d.receivedAt)}` : 'In transit'}</Chip>
-                      </td>
-                      <td className="text-right">
+                      <td data-label="Received At">{d.receivedAt ? fmtDateTime(d.receivedAt) : '—'}</td>
+                      <td data-label="Action" className="text-right sticky-action-cell">
                         <button type="button" className={d.status === 'Dispatched' ? 'primary-btn btn-sm' : 'outline-btn btn-sm'} onClick={() => setOpen(d)}>
                           {d.status === 'Dispatched' ? 'Acknowledge receipt' : 'View'}
                         </button>

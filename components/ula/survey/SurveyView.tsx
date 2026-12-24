@@ -50,7 +50,10 @@ export function SurveyView() {
   const [review, setReview] = useState<Beneficiary | null>(null)
   const [report, setReport] = useState<Lot | null>(null)
 
-  const lockedLots = lots.filter((l) => l.listLocked)
+  const lockedLots = useMemo(
+    () => lots.filter((l) => l.listLocked).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')),
+    [lots]
+  )
   const inScope = useMemo(() => {
     const lockedIds = new Set(lots.filter((l) => l.listLocked).map((l) => l.id))
     return all.filter((b) => lockedIds.has(b.lotId))
@@ -85,7 +88,11 @@ export function SurveyView() {
   const blocked = buckets.toSurvey.filter((b) => !assigned(b)).length
 
   const current = tab === 'To survey' ? buckets.toSurvey : tab === 'Awaiting review' ? buckets.awaiting : tab === 'CSPDCL review' ? buckets.cspdcl : tab === 'Dropped' ? buckets.dropped : []
-  const rows = applyQueueFilter(current, filter).sort((a, b) => surveyDue(a).localeCompare(surveyDue(b)))
+  const rows = applyQueueFilter(current, filter).sort(
+    (a, b) =>
+      (b.createdAt || b.updatedAt || b.survey.surveyDate || '').localeCompare(a.createdAt || a.updatedAt || a.survey.surveyDate || '') ||
+      (b.id || '').localeCompare(a.id || '')
+  )
   const paged = usePaged(rows, 25)
 
   return (
@@ -124,13 +131,36 @@ export function SurveyView() {
                     <tr>
                       <th>Serial No.</th>
                       <th>Register Date</th>
-                      <th>Application / Name</th>
+                      <th>Beneficiary Name</th>
+                      <th>Application No.</th>
+                      <th>Sub-division</th>
+                      <th>District</th>
                       <th>Lot</th>
-                      <th>kW</th>
+                      <th>Capacity (kW)</th>
                       <th>IP</th>
-                      {tab === 'CSPDCL review' ? <th>Reason not feasible</th> : tab === 'Dropped' ? <th>Reason</th> : <th>Survey due (D5)</th>}
-                      <th>Status</th>
-                      <th className="text-right">Action</th>
+                      {tab === 'CSPDCL review' ? (
+                        <th>Reason Not Feasible</th>
+                      ) : tab === 'Dropped' ? (
+                        <th>Reason</th>
+                      ) : (
+                        <>
+                          <th>Survey Due (D5)</th>
+                          <th>Days Left</th>
+                        </>
+                      )}
+                      {tab === 'CSPDCL review' ? (
+                        <>
+                          <th>Status</th>
+                          <th>With CSPDCL Since</th>
+                        </>
+                      ) : (
+                        <>
+                          <th>Status</th>
+                          {tab !== 'Dropped' && <th>Existing RTS</th>}
+                          {tab === 'Awaiting review' && <th>Submitted At</th>}
+                        </>
+                      )}
+                      <th className="text-right sticky-action-header">Action</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -139,48 +169,50 @@ export function SurveyView() {
                       const ok = assigned(b)
                       return (
                         <tr key={b.id}>
-                          <td><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
-                          <td><RegDateCell value={b.createdAt} /></td>
-                          <td>
-                            <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left' }} onClick={() => setView(b.id)}>
+                          <td data-label="Serial No."><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
+                          <td data-label="Register Date"><RegDateCell value={b.createdAt} /></td>
+                          <td data-label="Beneficiary Name">
+                            <button type="button" className="cell-title" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left', cursor: 'pointer' }} onClick={() => setView(b.id)}>
                               <strong>{b.name}</strong>
-                              <small>
-                                {b.appNo} · {b.subDivision || b.district}
-                              </small>
                             </button>
                           </td>
-                          <td>{lotMap.get(b.lotId)?.lotNo}</td>
-                          <td>{b.sanctionedKw}</td>
-                          <td>{b.ipId ? ipMap.get(b.ipId)?.name : <Chip tone="bad">No work order</Chip>}</td>
+                          <td data-label="Application No.">{b.appNo || '—'}</td>
+                          <td data-label="Sub-division">{b.subDivision || '—'}</td>
+                          <td data-label="District">{b.district || '—'}</td>
+                          <td data-label="Lot">{lotMap.get(b.lotId)?.lotNo || '—'}</td>
+                          <td data-label="Capacity (kW)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{b.sanctionedKw}</td>
+                          <td data-label="IP">{b.ipId ? ipMap.get(b.ipId)?.name : <Chip tone="bad">No work order</Chip>}</td>
                           {tab === 'CSPDCL review' ? (
-                            <td style={{ maxWidth: 260 }}>{b.survey.feasibilityRemarks || '—'}</td>
+                            <td data-label="Reason Not Feasible" style={{ maxWidth: 260, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{b.survey.feasibilityRemarks || '—'}</td>
                           ) : tab === 'Dropped' ? (
-                            <td style={{ maxWidth: 260 }}>{b.survey.existingRts === 'Yes' ? 'Existing rooftop solar' : `CSPDCL rejected ${fmtDate(b.survey.cspdclReviewDate)}: ${b.survey.cspdclReviewRemarks || ''}`}</td>
+                            <td data-label="Reason" style={{ maxWidth: 260, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{b.survey.existingRts === 'Yes' ? 'Existing rooftop solar' : `CSPDCL rejected ${fmtDate(b.survey.cspdclReviewDate)}: ${b.survey.cspdclReviewRemarks || ''}`}</td>
                           ) : (
-                            <td>
-                              <div className="cell-title">
-                                <strong>{fmtDate(due)}</strong>
-                                <DaysChip days={daysBetween(today(), due)} />
-                              </div>
-                            </td>
+                            <>
+                              <td data-label="Survey Due (D5)"><strong>{fmtDate(due)}</strong></td>
+                              <td data-label="Days Left"><DaysChip days={daysBetween(today(), due)} /></td>
+                            </>
                           )}
-                          <td>
-                            {tab === 'CSPDCL review' ? (
-                              <Chip tone="warn">Awaiting CSPDCL since {fmtDate(b.survey.acceptedAt)}</Chip>
-                            ) : (
-                              <>
+                          {tab === 'CSPDCL review' ? (
+                            <>
+                              <td data-label="Status"><Chip tone="warn">Awaiting CSPDCL</Chip></td>
+                              <td data-label="With CSPDCL Since">{fmtDate(b.survey.acceptedAt)}</td>
+                            </>
+                          ) : (
+                            <>
+                              <td data-label="Status">
                                 <Chip tone={b.survey.status === 'Returned' ? 'bad' : b.survey.status === 'Submitted' ? 'info' : b.survey.status === 'Accepted' ? 'good' : 'warn'}>{b.survey.status}</Chip>
-                                {b.survey.existingRts === 'Yes' && tab !== 'Dropped' && (
-                                  <>
-                                    {' '}
-                                    <Chip tone="bad">RTS exists</Chip>
-                                  </>
-                                )}
-                                {b.survey.submittedAt && tab === 'Awaiting review' && <small className="muted"> {fmtDateTime(b.survey.submittedAt)}</small>}
-                              </>
-                            )}
-                          </td>
-                          <td className="text-right">
+                              </td>
+                              {tab !== 'Dropped' && (
+                                <td data-label="Existing RTS">
+                                  {b.survey.existingRts === 'Yes' ? <Chip tone="bad">Yes</Chip> : b.survey.existingRts || '—'}
+                                </td>
+                              )}
+                              {tab === 'Awaiting review' && (
+                                <td data-label="Submitted At">{b.survey.submittedAt ? fmtDateTime(b.survey.submittedAt) : '—'}</td>
+                              )}
+                            </>
+                          )}
+                          <td data-label="Action" className="text-right sticky-action-cell">
                             <div className="row-actions">
                               <button type="button" className="action-icon-btn" title="View record" onClick={() => setView(b.id)}>
                                 <Eye className="w-3.5 h-3.5" />
@@ -319,14 +351,21 @@ function LotReports({ lots, onMark }: { lots: Lot[]; onMark: (l: Lot) => void })
         <table>
           <thead>
             <tr>
-              <th>Lot</th>
-              <th>D0 / D5</th>
-              <th>Sites</th>
+              <th>Lot No.</th>
+              <th>District</th>
+              <th>D0 Allotment Date</th>
+              <th>D5 Target Date</th>
+              <th>Total Sites</th>
               <th>Submitted</th>
               <th>Accepted</th>
-              <th>Feasible / Not / Ineligible</th>
-              <th>Report to CSPDCL</th>
-              <th className="text-right">Actions</th>
+              <th>Feasible</th>
+              <th>Not Feasible</th>
+              <th>Ineligible</th>
+              <th>Report Status</th>
+              <th>Report Sent Date</th>
+              <th>Report Ref</th>
+              <th>Lot Due Date</th>
+              <th className="text-right sticky-action-header">Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -342,35 +381,27 @@ function LotReports({ lots, onMark }: { lots: Lot[]; onMark: (l: Lot) => void })
               const s = summarizeLot(lot, all, settings)
               return (
                 <tr key={lot.id}>
-                  <td className="strong-cell">
-                    {lot.lotNo}
-                    <br />
-                    <small className="muted">{lot.district}</small>
-                  </td>
-                  <td>
-                    {fmtDate(lot.allotmentDate)} / {fmtDate(d5)}
-                  </td>
-                  <td>{list.length}</td>
-                  <td>{submitted}</td>
-                  <td>
-                    {accepted.length} / {list.length}
-                  </td>
-                  <td>
-                    {feasible} / {notFeasible} / {ineligible}
-                  </td>
-                  <td>
+                  <td data-label="Lot No." className="strong-cell">{lot.lotNo}</td>
+                  <td data-label="District">{lot.district || '—'}</td>
+                  <td data-label="D0 Allotment Date">{fmtDate(lot.allotmentDate)}</td>
+                  <td data-label="D5 Target Date">{fmtDate(d5)}</td>
+                  <td data-label="Total Sites" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{list.length}</td>
+                  <td data-label="Submitted" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{submitted}</td>
+                  <td data-label="Accepted" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{accepted.length}</td>
+                  <td data-label="Feasible" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{feasible}</td>
+                  <td data-label="Not Feasible" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{notFeasible}</td>
+                  <td data-label="Ineligible" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{ineligible}</td>
+                  <td data-label="Report Status">
                     {lot.feasibilityReportDate ? (
-                      <div className="cell-title">
-                        <Chip tone={lot.feasibilityReportDate > d5 ? 'warn' : 'good'}>Sent {fmtDate(lot.feasibilityReportDate)}</Chip>
-                        <small>
-                          {lot.feasibilityReportRef || ''} · lot due {fmtDate(s.dueDate)}
-                        </small>
-                      </div>
+                      <Chip tone={lot.feasibilityReportDate > d5 ? 'warn' : 'good'}>Sent</Chip>
                     ) : (
                       <DaysChip days={daysBetween(today(), d5)} />
                     )}
                   </td>
-                  <td className="text-right">
+                  <td data-label="Report Sent Date">{lot.feasibilityReportDate ? fmtDate(lot.feasibilityReportDate) : '—'}</td>
+                  <td data-label="Report Ref">{lot.feasibilityReportRef || '—'}</td>
+                  <td data-label="Lot Due Date">{fmtDate(s.dueDate)}</td>
+                  <td data-label="Actions" className="text-right sticky-action-cell">
                     <div className="row-actions">
                       <button type="button" className="outline-btn btn-sm" onClick={() => exportReport(lot)} disabled={!list.length}>
                         <FileDown className="w-3 h-3" /> Export report

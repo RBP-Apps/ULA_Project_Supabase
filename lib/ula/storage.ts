@@ -395,6 +395,21 @@ export function patchMany<T extends { id: string }>(c: CollectionName, ids: stri
   return true
 }
 
+export async function patchManyAsync<T extends { id: string }>(
+  c: CollectionName,
+  ids: string[],
+  fn: (r: T) => T
+): Promise<boolean> {
+  if (!ids.length) return true
+  const set = new Set(ids)
+  const updatedRecords: T[] = []
+  for (const r of getAll<T>(c)) {
+    if (set.has(r.id)) updatedRecords.push(fn(r))
+  }
+  if (!updatedRecords.length) return true
+  return upsertManyAsync(c, updatedRecords)
+}
+
 export function remove(c: CollectionName, id: string): boolean {
   setMemoryKey(
     COLLECTIONS[c],

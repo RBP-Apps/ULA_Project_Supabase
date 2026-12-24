@@ -127,56 +127,39 @@ export function PaymentTrackerView() {
                   <tr>
                     <th>Serial No.</th>
                     <th>Register Date</th>
-                    <th>Lot / invoice</th>
+                    <th>Lot No.</th>
+                    <th>Package Code</th>
+                    <th>Invoice No.</th>
                     <th>Expected</th>
                     <th>Received (gross)</th>
+                    <th>Latest UTR</th>
                     <th>Deductions</th>
                     <th>Outstanding</th>
-                    <th>Current desk</th>
-                    <th>Last action</th>
-                    <th className="text-right">Action</th>
+                    <th>Current Desk</th>
+                    <th>Open Queries</th>
+                    <th>Last Action</th>
+                    <th>Idle Days</th>
+                    <th className="text-right sticky-action-header">Action</th>
                   </tr>
                 </thead>
                 <tbody>
                   {paged.slice.map(({ p, lot, docket, s }) => (
                     <tr key={p.id}>
-                      <td><SerialBadge value={contracts.find((c) => c.id === lot?.contractId)?.serialNo || contracts.find((c) => c.id === lot?.contractId)?.id || p.serialNo} fallback={p.id} /></td>
-                      <td><RegDateCell value={p.createdAt || lot?.createdAt} /></td>
-                      <td>
-                        <div className="cell-title">
-                          <strong>{lot?.lotNo || 'Deleted lot'}</strong>
-                          <small>
-                            {contracts.find((c) => c.id === lot?.contractId)?.packageCode || '—'} · Inv {docket?.invoiceNo || '—'}
-                          </small>
-                        </div>
-                      </td>
-                      <td>{fmtInr(s.expected)}</td>
-                      <td>
-                        <div className="cell-title">
-                          <span>{fmtInr(s.gross)}</span>
-                          {p.receipts.length > 0 && p.receipts[p.receipts.length - 1].utr && (
-                            <small className="muted">UTR: {p.receipts[p.receipts.length - 1].utr}</small>
-                          )}
-                        </div>
-                      </td>
-                      <td>{s.deductions ? fmtInr(s.deductions) : '—'}</td>
-                      <td>{p.closed ? <Chip tone="good">Closed</Chip> : <Chip tone={s.outstanding > 0 ? 'warn' : 'good'}>{fmtInr(s.outstanding)}</Chip>}</td>
-                      <td>
-                        {s.desk}
-                        {s.openQueries > 0 && (
-                          <>
-                            <br />
-                            <Chip tone="warn">{s.openQueries} open query</Chip>
-                          </>
-                        )}
-                      </td>
-                      <td>
-                        <div className="cell-title">
-                          <strong>{fmtDate(s.lastActivity)}</strong>
-                          {!p.closed && (s.idle ? <Chip tone="bad">Idle {s.idleDays}d</Chip> : <small>{s.idleDays}d ago</small>)}
-                        </div>
-                      </td>
-                      <td className="text-right">
+                      <td data-label="Serial No."><SerialBadge value={contracts.find((c) => c.id === lot?.contractId)?.serialNo || contracts.find((c) => c.id === lot?.contractId)?.id || p.serialNo} fallback={p.id} /></td>
+                      <td data-label="Register Date"><RegDateCell value={p.createdAt || lot?.createdAt} /></td>
+                      <td data-label="Lot No."><strong>{lot?.lotNo || 'Deleted lot'}</strong></td>
+                      <td data-label="Package Code">{contracts.find((c) => c.id === lot?.contractId)?.packageCode || '—'}</td>
+                      <td data-label="Invoice No.">{docket?.invoiceNo || '—'}</td>
+                      <td data-label="Expected" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{fmtInr(s.expected)}</td>
+                      <td data-label="Received (gross)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{fmtInr(s.gross)}</td>
+                      <td data-label="Latest UTR">{p.receipts.length > 0 && p.receipts[p.receipts.length - 1].utr ? p.receipts[p.receipts.length - 1].utr : '—'}</td>
+                      <td data-label="Deductions" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{s.deductions ? fmtInr(s.deductions) : '—'}</td>
+                      <td data-label="Outstanding">{p.closed ? <Chip tone="good">Closed</Chip> : <Chip tone={s.outstanding > 0 ? 'warn' : 'good'}>{fmtInr(s.outstanding)}</Chip>}</td>
+                      <td data-label="Current Desk">{s.desk || '—'}</td>
+                      <td data-label="Open Queries">{s.openQueries > 0 ? <Chip tone="warn">{s.openQueries}</Chip> : '0'}</td>
+                      <td data-label="Last Action">{fmtDate(s.lastActivity)}</td>
+                      <td data-label="Idle Days">{!p.closed ? (s.idle ? <Chip tone="bad">{s.idleDays}d</Chip> : `${s.idleDays}d`) : '—'}</td>
+                      <td data-label="Action" className="text-right sticky-action-cell">
                         <button type="button" className="outline-btn btn-sm" onClick={() => setOpen(p.id)}>
                           <FolderOpen className="w-3 h-3" /> Open file
                         </button>

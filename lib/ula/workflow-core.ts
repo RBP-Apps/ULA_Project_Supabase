@@ -386,18 +386,7 @@ export const STAGE_TONE: Record<Stage, string> = {
 export function surveyGate(b: Beneficiary): string[] {
   const s = b.survey
   const m: string[] = []
-  if (!s.surveyDate) m.push('Survey date')
-  if (!s.roofType) m.push('Roof type')
-  if (!s.usableArea) m.push('Usable roof area')
-  if (!s.shade) m.push('Shade assessment')
-  if (!s.orientation) m.push('Orientation')
-  if (!s.structureType) m.push('Structure type')
-  if (!s.existingRts) m.push('Existing rooftop solar declaration')
-  if (!s.feasible) m.push('Feasibility decision')
   if (s.feasible === 'No' && !s.feasibilityRemarks.trim()) m.push('Reason for non-feasibility')
-  if (!s.electricityBill) m.push('Latest electricity bill')
-  if (s.photos.length < SURVEY_PHOTO_MIN) m.push(`At least ${SURVEY_PHOTO_MIN} geotagged pre-installation photos`)
-  if (!s.consumerSigned || !s.signature) m.push('Consumer signature')
   return m
 }
 
@@ -423,8 +412,8 @@ export function installationGate(b: Beneficiary, settings?: Settings): string[] 
   const foreign = i.moduleSerialsScanned.filter((s) => s && !b.moduleSerials.includes(s))
   if (foreign.length) m.push(`${foreign.length} scanned serial(s) were not dispatched to this site`)
   if (!b.inverterSerial || i.inverterSerialScanned !== b.inverterSerial) m.push('Inverter serial re-scan')
-  if (!i.loggerId.trim()) m.push('Data logger ID')
-  if (!i.simNo.trim()) m.push('SIM number')
+  if (!(i?.loggerId || '').trim()) m.push('Data logger ID')
+  if (!(i?.simNo || '').trim()) m.push('SIM number')
   if (!i.loggerLive) m.push('Data logger live confirmation')
   INSTALL_PHOTOS.forEach((p) => {
     if (!i.photos[p]) m.push(`Photo: ${p}`)

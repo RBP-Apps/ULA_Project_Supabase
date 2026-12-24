@@ -29,6 +29,7 @@ import {
   matchesRegDate,
 } from '../ui'
 import { StatusPill } from '@/components/contracts/StatusPill'
+import { DynamicSelect } from '../DynamicSelect'
 import { useBeneficiaries, useIps, useIpMap, useLotMap, useContractSerial } from '@/lib/ula/data'
 import { useCollection, upsert, patch, remove, newId, nextNumber, logActivity, getAll } from '@/lib/ula/storage'
 import { stageOf, fmtDate, fmtInr, fmtInrShort, today, nowIso, daysBetween, downloadCsv } from '@/lib/ula/workflow'
@@ -198,14 +199,19 @@ export function IpPaymentView() {
                     <tr>
                       <th>Serial No.</th>
                       <th>Register Date</th>
-                      <th>Bill</th>
+                      <th>Bill No.</th>
+                      <th>Bill Date</th>
                       <th>IP</th>
                       <th>Sites</th>
                       <th>Gross</th>
                       <th>Deductions</th>
-                      <th>Net payable</th>
+                      <th>Net Payable</th>
                       <th>Status</th>
-                      <th className="text-right">Actions</th>
+                      <th>Approval SLA</th>
+                      <th>Payment Ref</th>
+                      <th>Paid Date</th>
+                      <th>Remarks</th>
+                      <th className="text-right sticky-action-header">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -214,44 +220,25 @@ export function IpPaymentView() {
                       const late = b.status === 'Submitted' && b.submittedAt && daysBetween(b.submittedAt, today()) > APPROVAL_LIMIT_DAYS
                       return (
                         <tr key={b.id}>
-                          <td><SerialBadge value={billSerial(b)} fallback={b.id} /></td>
-                          <td><RegDateCell value={b.createdAt || b.billDate} /></td>
-                          <td>
-                            <div className="cell-title">
-                              <strong>{b.billNo}</strong>
-                              <small>{fmtDate(b.billDate)}</small>
-                            </div>
+                          <td data-label="Serial No."><SerialBadge value={billSerial(b)} fallback={b.id} /></td>
+                          <td data-label="Register Date"><RegDateCell value={b.createdAt || b.billDate} /></td>
+                          <td data-label="Bill No."><strong>{b.billNo}</strong></td>
+                          <td data-label="Bill Date">{fmtDate(b.billDate)}</td>
+                          <td data-label="IP">{ipMap.get(b.ipId)?.name || 'Unknown IP'}</td>
+                          <td data-label="Sites" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{b.beneficiaryIds.length}</td>
+                          <td data-label="Gross" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{fmtInr(b.gross)}</td>
+                          <td data-label="Deductions" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{ded ? fmtInr(ded) : '—'}</td>
+                          <td data-label="Net Payable" className="strong-cell" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{fmtInr(billNet(b))}</td>
+                          <td data-label="Status">
+                            <Chip tone={b.status === 'Paid' || b.status === 'Approved' ? 'good' : b.status === 'Rejected' ? 'bad' : b.status === 'Submitted' ? 'info' : 'warn'}>{b.status}</Chip>
                           </td>
-                          <td>{ipMap.get(b.ipId)?.name || 'Unknown IP'}</td>
-                          <td>{b.beneficiaryIds.length}</td>
-                          <td>{fmtInr(b.gross)}</td>
-                          <td>{ded ? fmtInr(ded) : '—'}</td>
-                          <td className="strong-cell">{fmtInr(billNet(b))}</td>
-                          <td>
-                            <StatusPill value={b.status === 'Paid' ? 'Completed' : b.status === 'Submitted' ? 'Submitted' : b.status === 'Draft' ? 'Pending' : b.status} />
-                            <small> {b.status}</small>
-                            {late && (
-                              <>
-                                <br />
-                                <Chip tone="bad">Approval pending {daysBetween(b.submittedAt!, today())}d</Chip>
-                              </>
-                            )}
-                            {b.status === 'Paid' && (
-                              <>
-                                <br />
-                                <small className="muted">
-                                  {b.paymentRef} · {fmtDate(b.paidAt)}
-                                </small>
-                              </>
-                            )}
-                            {b.status === 'Rejected' && b.remarks && (
-                              <>
-                                <br />
-                                <small className="muted">{b.remarks}</small>
-                              </>
-                            )}
+                          <td data-label="Approval SLA">
+                            {late ? <Chip tone="bad">Pending {daysBetween(b.submittedAt!, today())}d</Chip> : '—'}
                           </td>
-                          <td className="text-right">
+                          <td data-label="Payment Ref">{b.paymentRef || '—'}</td>
+                          <td data-label="Paid Date">{b.paidAt ? fmtDate(b.paidAt) : '—'}</td>
+                          <td data-label="Remarks" style={{ maxWidth: 220, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{b.remarks || '—'}</td>
+                          <td data-label="Actions" className="text-right sticky-action-cell">
                             <div className="row-actions">
                               <button type="button" className="action-icon-btn" title={b.status === 'Draft' ? 'Edit' : 'View'} onClick={() => setEdit(b)}>
                                 {b.status === 'Draft' ? <Pencil className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -304,12 +291,13 @@ export function IpPaymentView() {
                     <tr>
                       <th>Serial No.</th>
                       <th>Register Date</th>
-                      <th>Beneficiary</th>
+                      <th>Beneficiary Name</th>
+                      <th>Application No.</th>
                       <th>Lot</th>
                       <th>IP</th>
-                      <th>kW</th>
+                      <th>Capacity (kW)</th>
                       <th>Commissioned</th>
-                      <th>IP amount</th>
+                      <th>IP Amount</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -317,19 +305,15 @@ export function IpPaymentView() {
                       const ip = b.ipId ? ipMap.get(b.ipId) : undefined
                       return (
                         <tr key={b.id}>
-                          <td><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
-                          <td><RegDateCell value={b.createdAt} /></td>
-                          <td>
-                            <div className="cell-title">
-                              <strong>{b.name}</strong>
-                              <small>{b.appNo}</small>
-                            </div>
-                          </td>
-                          <td>{lotMap.get(b.lotId)?.lotNo}</td>
-                          <td>{ip?.name || 'Unknown IP'}</td>
-                          <td>{b.sanctionedKw}</td>
-                          <td>{fmtDate(b.commissioning.commissionedDate)}</td>
-                          <td>{ip?.ratePerKw ? fmtInr(ip.ratePerKw * b.sanctionedKw) : <Chip tone="warn">IP rate not set</Chip>}</td>
+                          <td data-label="Serial No."><SerialBadge value={cSerial.forLot(b.lotId) || b.serialNo || b.referenceNo} fallback={b.id} /></td>
+                          <td data-label="Register Date"><RegDateCell value={b.createdAt} /></td>
+                          <td data-label="Beneficiary Name"><strong>{b.name}</strong></td>
+                          <td data-label="Application No.">{b.appNo || '—'}</td>
+                          <td data-label="Lot">{lotMap.get(b.lotId)?.lotNo || '—'}</td>
+                          <td data-label="IP">{ip?.name || 'Unknown IP'}</td>
+                          <td data-label="Capacity (kW)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{b.sanctionedKw}</td>
+                          <td data-label="Commissioned">{fmtDate(b.commissioning.commissionedDate)}</td>
+                          <td data-label="IP Amount" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{ip?.ratePerKw ? fmtInr(ip.ratePerKw * b.sanctionedKw) : <Chip tone="warn">IP rate not set</Chip>}</td>
                         </tr>
                       )
                     })}
@@ -519,9 +503,10 @@ function IpBillModal({ initial, onClose }: { initial?: IpBill; onClose: () => vo
                 <thead>
                   <tr>
                     <th></th>
-                    <th>Beneficiary</th>
+                    <th>Beneficiary Name</th>
+                    <th>Application No.</th>
                     <th>Lot</th>
-                    <th>kW</th>
+                    <th>Capacity (kW)</th>
                     <th>Commissioned</th>
                     <th>Amount</th>
                   </tr>
@@ -529,19 +514,15 @@ function IpBillModal({ initial, onClose }: { initial?: IpBill; onClose: () => vo
                 <tbody>
                   {(readOnly ? selected : candidates).map((x) => (
                     <tr key={x.id}>
-                      <td>
+                      <td data-label="Select">
                         <input type="checkbox" disabled={readOnly} checked={b.beneficiaryIds.includes(x.id)} onChange={(e) => toggle(x.id, e.target.checked)} aria-label={`Include ${x.name}`} />
                       </td>
-                      <td>
-                        <div className="cell-title">
-                          <strong>{x.name}</strong>
-                          <small>{x.appNo}</small>
-                        </div>
-                      </td>
-                      <td>{lotMap.get(x.lotId)?.lotNo}</td>
-                      <td>{x.sanctionedKw}</td>
-                      <td>{fmtDate(x.commissioning.commissionedDate)}</td>
-                      <td>{fmtInr(x.sanctionedKw * (ip?.ratePerKw || 0))}</td>
+                      <td data-label="Beneficiary Name"><strong>{x.name}</strong></td>
+                      <td data-label="Application No.">{x.appNo || '—'}</td>
+                      <td data-label="Lot">{lotMap.get(x.lotId)?.lotNo || '—'}</td>
+                      <td data-label="Capacity (kW)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{x.sanctionedKw}</td>
+                      <td data-label="Commissioned">{fmtDate(x.commissioning.commissionedDate)}</td>
+                      <td data-label="Amount" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{fmtInr(x.sanctionedKw * (ip?.ratePerKw || 0))}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -571,7 +552,7 @@ function IpBillModal({ initial, onClose }: { initial?: IpBill; onClose: () => vo
         <div className="stack" style={{ gap: 8 }}>
           {b.deductions.map((d) => (
             <div key={d.id} className="form-grid" style={{ gridTemplateColumns: '1fr 1fr 2fr auto', alignItems: 'end' }}>
-              <SelectField label="Reason" disabled={readOnly} value={d.reason} options={['Rework', 'Shortage', 'Damage', 'Other']} onChange={(v) => setB({ ...b, deductions: b.deductions.map((x) => (x.id === d.id ? { ...x, reason: (v || 'Other') as Deduction['reason'] } : x)) })} />
+              <DynamicSelect category="deduction_reason" label="Reason" disabled={readOnly} value={d.reason} onChange={(v) => setB({ ...b, deductions: b.deductions.map((x) => (x.id === d.id ? { ...x, reason: (v || 'Other') as Deduction['reason'] } : x)) })} />
               <NumberField label="Amount (₹)" disabled={readOnly} min={0} value={d.amount} onChange={(v) => setB({ ...b, deductions: b.deductions.map((x) => (x.id === d.id ? { ...x, amount: v } : x)) })} />
               <TextField label="Note" disabled={readOnly} value={d.note} onChange={(v) => setB({ ...b, deductions: b.deductions.map((x) => (x.id === d.id ? { ...x, note: v } : x)) })} />
               {!readOnly && (

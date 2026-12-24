@@ -24,7 +24,7 @@ export const PAGE_TABS: Record<string, readonly string[]> = {
   '/ip-payment': ['Bills', 'Eligible sites'],
   '/cmc': ['Schedule', 'Visit log', 'Complaints', 'CMC billing', 'Handover'],
   '/reports': ['kW by stage', 'Lots at risk & LD', 'Completeness', 'CSPDCL delays', 'Receivables', 'IP performance', 'Activity log'],
-  '/settings': ['General & SLA', 'Areas', 'Installation Partners', 'Warehouses', 'Items & BOM', 'Data & Backup'],
+  '/settings': ['General & SLA', 'Areas', 'Dropdown Management', 'Installation Partners', 'Warehouses', 'Items & BOM', 'Data & Backup'],
 }
 
 /** Always-accessible core routes so users can always land on a working screen. */
