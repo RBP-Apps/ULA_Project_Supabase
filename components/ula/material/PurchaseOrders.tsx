@@ -18,7 +18,6 @@ import {
   usePaged,
   Pager,
   confirmAction,
-  reportSave,
   toast,
   useUserName,
   FileChip,
@@ -28,8 +27,8 @@ import {
   matchesRegDate,
 } from '../ui'
 import { useLots, usePurchaseOrders, useItems, useWarehouses, useContractSerial } from '@/lib/ula/data'
-import { upsert, upsertMany, remove, newId, nextNumber, logActivity } from '@/lib/ula/storage'
-import { today, fmtDate, fmtInr, nowIso, daysBetween, downloadCsv } from '@/lib/ula/workflow'
+import { upsertAsync, upsertManyAsync, removeAsync, newId, nextNumber, logActivity } from '@/lib/ula/storage'
+import { today, fmtDate, fmtInr, daysBetween, downloadCsv } from '@/lib/ula/workflow'
 import type { PurchaseOrder, StockMove } from '@/lib/ula/types'
 import { isOpenPo } from './stock'
 import { DynamicSelect } from '../DynamicSelect'
@@ -55,6 +54,7 @@ export function PurchaseOrdersTab() {
   const [inspect, setInspect] = useState<{ po: PurchaseOrder; mode: 'call' | 'result' } | null>(null)
   const [grn, setGrn] = useState<PurchaseOrder | null>(null)
   const [view, setView] = useState<PurchaseOrder | null>(null)
+  const [busy, setBusy] = useState(false)
   const t = today()
 
   const blank = (): PurchaseOrder => ({ id: '', poNo: '', lotId: '', vendor: '', lines: [], raisedAt: '', expectedDate: '', status: 'Requested', remarks: '' })
@@ -72,7 +72,8 @@ export function PurchaseOrdersTab() {
     .sort((a, b) => (b.createdAt || b.raisedAt || '').localeCompare(a.createdAt || a.raisedAt || ''))
   const paged = usePaged(filtered, 20)
 
-  const raisePo = (p: PurchaseOrder) => {
+  const raisePo = async (p: PurchaseOrder) => {
+    if (busy) return
     const miss: string[] = []
     if (!p.vendor.trim()) miss.push('vendor')
     if (!p.expectedDate) miss.push('expected delivery date')
@@ -80,17 +81,25 @@ export function PurchaseOrdersTab() {
     if (miss.length) return toast(`Edit the request first: ${miss.join(', ')} required to raise a PO.`, 'error')
     const poNo = nextNumber(pos.filter((x) => x.poNo.startsWith('PO-')).map((x) => x.poNo), 'PO')
     const prNo = p.poNo
-    if (reportSave(upsert('purchaseOrders', { ...p, poNo, status: 'PO Raised', raisedAt: nowIso(), remarks: [p.remarks, prNo ? `From ${prNo}` : ''].filter(Boolean).join(' · ') }), `${poNo} raised on ${p.vendor}`))
-      logActivity(user, 'PurchaseOrder', p.id, `${prNo} converted to ${poNo}`)
+    setBusy(true)
+    const ok = await upsertAsync<PurchaseOrder>('purchaseOrders', { ...p, poNo, status: 'PO Raised', raisedAt: today(), remarks: [p.remarks, prNo ? `From ${prNo}` : ''].filter(Boolean).join(' · ') })
+    setBusy(false)
+    if (!ok) return
+    toast(`${poNo} raised on ${p.vendor}`, 'success')
+    logActivity(user, 'PurchaseOrder', p.id, `${prNo} converted to ${poNo}`)
   }
 
-  const cancel = (p: PurchaseOrder) => {
+  const cancel = async (p: PurchaseOrder) => {
     if (!confirmAction(`Cancel ${p.poNo}?`)) return
-    if (reportSave(upsert('purchaseOrders', { ...p, status: 'Cancelled' }), `${p.poNo} cancelled`)) logActivity(user, 'PurchaseOrder', p.id, 'Cancelled')
+    if (!(await upsertAsync<PurchaseOrder>('purchaseOrders', { ...p, status: 'Cancelled' }))) return
+    toast(`${p.poNo} cancelled`, 'success')
+    logActivity(user, 'PurchaseOrder', p.id, 'Cancelled')
   }
-  const del = (p: PurchaseOrder) => {
+  const del = async (p: PurchaseOrder) => {
     if (!confirmAction(`Delete request ${p.poNo}?`)) return
-    if (reportSave(remove('purchaseOrders', p.id), `${p.poNo} deleted`)) logActivity(user, 'PurchaseOrder', p.id, 'Request deleted')
+    if (!(await removeAsync('purchaseOrders', p.id))) return
+    toast(`${p.poNo} deleted`, 'success')
+    logActivity(user, 'PurchaseOrder', p.id, 'Request deleted')
   }
 
   return (
@@ -195,7 +204,7 @@ export function PurchaseOrdersTab() {
                           </button>
                         )}
                         {p.status === 'Requested' && (
-                          <button type="button" className="outline-btn btn-sm" onClick={() => raisePo(p)}>
+                          <button type="button" className="outline-btn btn-sm" disabled={busy} onClick={() => void raisePo(p)}>
                             <Send className="w-3 h-3" /> Raise PO
                           </button>
                         )}
@@ -215,12 +224,12 @@ export function PurchaseOrdersTab() {
                           </button>
                         )}
                         {isOpenPo(p) && p.status !== 'Requested' && (
-                          <button type="button" className="action-icon-btn danger" title="Cancel" onClick={() => cancel(p)}>
+                          <button type="button" className="action-icon-btn danger" title="Cancel" onClick={() => void cancel(p)}>
                             <XCircle className="w-3.5 h-3.5" />
                           </button>
                         )}
                         {p.status === 'Requested' && (
-                          <button type="button" className="action-icon-btn danger" title="Delete request" onClick={() => del(p)}>
+                          <button type="button" className="action-icon-btn danger" title="Delete request" onClick={() => void del(p)}>
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         )}
@@ -255,8 +264,10 @@ export function PoFormModal({ initial, onClose }: { initial: PurchaseOrder; onCl
   const user = useUserName()
   const [p, setP] = useState<PurchaseOrder>(initial)
   const raised = p.status !== 'Requested'
+  const [saving, setSaving] = useState(false)
 
-  const save = () => {
+  const save = async () => {
+    if (saving) return
     const lines = p.lines.filter((l) => l.itemCode)
     if (!lines.length) return toast('Add at least one item line', 'error')
     if (lines.some((l) => !(l.qty > 0))) return toast('Every line needs a quantity greater than 0', 'error')
@@ -269,11 +280,17 @@ export function PoFormModal({ initial, onClose }: { initial: PurchaseOrder; onCl
       lines,
       id: p.id || newId('PO'),
       poNo: p.poNo || nextNumber(pos.filter((x) => x.poNo.startsWith('PR-')).map((x) => x.poNo), 'PR'),
+      raisedAt: p.raisedAt || today(),
+      createdAt: p.createdAt || new Date().toISOString(),
     }
-    if (reportSave(upsert('purchaseOrders', saved), `${saved.poNo} saved`)) {
-      logActivity(user, 'PurchaseOrder', saved.id, isNew ? 'Purchase request created' : 'Edited')
-      onClose()
-    }
+    // The form stays open with everything typed until the database confirms the save.
+    setSaving(true)
+    const ok = await upsertAsync('purchaseOrders', saved)
+    setSaving(false)
+    if (!ok) return
+    toast(`${saved.poNo} saved`, 'success')
+    logActivity(user, 'PurchaseOrder', saved.id, isNew ? 'Purchase request created' : 'Edited')
+    onClose()
   }
 
   return (
@@ -281,14 +298,14 @@ export function PoFormModal({ initial, onClose }: { initial: PurchaseOrder; onCl
       eyebrow={raised ? 'Purchase order' : 'Purchase request'}
       title={p.poNo || 'New purchase request'}
       onClose={onClose}
-      onSubmit={save}
+      onSubmit={() => void save()}
       footer={
         <>
-          <button type="button" className="secondary-btn" onClick={onClose}>
+          <button type="button" className="secondary-btn" onClick={onClose} disabled={saving}>
             Cancel
           </button>
-          <button type="submit" className="primary-btn">
-            <Save className="w-4 h-4" /> Save
+          <button type="submit" className="primary-btn" disabled={saving}>
+            <Save className="w-4 h-4" /> {saving ? 'Saving…' : 'Save'}
           </button>
         </>
       }
@@ -329,29 +346,37 @@ function InspectionModal({ po, mode, onClose }: { po: PurchaseOrder; mode: 'call
   const [result, setResult] = useState<'' | 'Cleared' | 'Failed'>('')
   const [remarks, setRemarks] = useState(po.inspection?.remarks || '')
   const notice = calledAt && date ? daysBetween(calledAt, date) : 0
+  const [saving, setSaving] = useState(false)
 
-  const save = () => {
+  const persist = async (next: PurchaseOrder, message: string, action: string) => {
+    if (saving) return
+    setSaving(true)
+    const ok = await upsertAsync('purchaseOrders', next)
+    setSaving(false)
+    if (!ok) return
+    toast(message, 'success')
+    logActivity(user, 'PurchaseOrder', po.id, action)
+    onClose()
+  }
+
+  const save = async () => {
     if (mode === 'call') {
       if (!calledAt || !date) return toast('Call date and inspection date are required', 'error')
       if (date < calledAt) return toast('Inspection date cannot be before the call date', 'error')
-      const ok = upsert('purchaseOrders', { ...po, status: 'Inspection Called', inspection: { calledAt, date, result: '', remarks } })
-      if (reportSave(ok, `Inspection called for ${po.poNo} on ${fmtDate(date)}`)) {
-        logActivity(user, 'PurchaseOrder', po.id, `Pre-dispatch inspection called for ${date}`)
-        onClose()
-      }
+      await persist({ ...po, status: 'Inspection Called', inspection: { calledAt, date, result: '', remarks } }, `Inspection called for ${po.poNo} on ${fmtDate(date)}`, `Pre-dispatch inspection called for ${date}`)
     } else {
       if (!result) return toast('Select the inspection result', 'error')
       if (!date) return toast('Inspection date is required', 'error')
       if (result === 'Failed' && !remarks.trim()) return toast('Give the reason for failure', 'error')
-      const ok = upsert('purchaseOrders', {
-        ...po,
-        status: result === 'Cleared' ? 'Inspected' : 'Inspection Called',
-        inspection: { calledAt: po.inspection?.calledAt || calledAt, date, result, remarks },
-      })
-      if (reportSave(ok, result === 'Cleared' ? `${po.poNo} cleared — ready for GRN` : `${po.poNo} failed inspection; re-inspection needed`)) {
-        logActivity(user, 'PurchaseOrder', po.id, `Inspection ${result}${remarks ? `: ${remarks}` : ''}`)
-        onClose()
-      }
+      await persist(
+        {
+          ...po,
+          status: result === 'Cleared' ? 'Inspected' : 'Inspection Called',
+          inspection: { calledAt: po.inspection?.calledAt || calledAt, date, result, remarks },
+        },
+        result === 'Cleared' ? `${po.poNo} cleared — ready for GRN` : `${po.poNo} failed inspection; re-inspection needed`,
+        `Inspection ${result}${remarks ? `: ${remarks}` : ''}`
+      )
     }
   }
 
@@ -361,14 +386,14 @@ function InspectionModal({ po, mode, onClose }: { po: PurchaseOrder; mode: 'call
       eyebrow={po.poNo}
       title={mode === 'call' ? 'Call pre-dispatch inspection' : 'Record inspection result'}
       onClose={onClose}
-      onSubmit={save}
+      onSubmit={() => void save()}
       footer={
         <>
-          <button type="button" className="secondary-btn" onClick={onClose}>
+          <button type="button" className="secondary-btn" onClick={onClose} disabled={saving}>
             Cancel
           </button>
-          <button type="submit" className="primary-btn">
-            <Save className="w-4 h-4" /> Save
+          <button type="submit" className="primary-btn" disabled={saving}>
+            <Save className="w-4 h-4" /> {saving ? 'Saving…' : 'Save'}
           </button>
         </>
       }
@@ -393,12 +418,14 @@ function GrnModal({ po, onClose }: { po: PurchaseOrder; onClose: () => void }) {
   const user = useUserName()
   const hasModules = po.lines.some((l) => items.find((i) => i.code === l.itemCode)?.category === 'Module')
   const [g, setG] = useState<NonNullable<PurchaseOrder['grn']>>({
-    grnNo: nextNumber(pos.map((p) => p.grn?.grnNo || ''), 'GRN'),
+    // If the stock of an earlier GRN was deleted, its number and certificates are used again
+    ...(po.grn || {}),
+    grnNo: po.grn?.grnNo || nextNumber(pos.map((p) => p.grn?.grnNo || ''), 'GRN'),
     date: today(),
     warehouseId: whs.length === 1 ? whs[0].id : '',
     received: po.lines.map((l) => ({ itemCode: l.itemCode, qty: l.qty })),
-    almmModel: '',
-    remarks: '',
+    almmModel: po.grn?.almmModel || '',
+    remarks: po.grn?.remarks || '',
   })
 
   const missing: string[] = []
@@ -416,7 +443,10 @@ function GrnModal({ po, onClose }: { po: PurchaseOrder; onClose: () => void }) {
     if (!g.cellInvoice) missing.push('Cell GST invoice (modules)')
   }
 
-  const save = () => {
+  const [posting, setPosting] = useState(false)
+
+  const save = async () => {
+    if (posting) return
     if (missing.length) return toast('Complete the GRN first', 'error')
     // A PO takes one GRN. A short receipt short-closes the PO; the balance is recorded and
     // reappears as shortfall in the lot BOM so it can be re-ordered.
@@ -427,13 +457,17 @@ function GrnModal({ po, onClose }: { po: PurchaseOrder; onClose: () => void }) {
     if (short.length && !confirmAction(`Short receipt: ${shortText} not received.\n\nPosting this GRN short-closes ${po.poNo}; the balance will show again as shortfall in the lot BOM for re-ordering. Continue?`)) return
     const moves: StockMove[] = g.received
       .filter((r) => r.qty > 0)
-      .map((r) => ({ id: newId('SM'), date: g.date, itemCode: r.itemCode, warehouseId: g.warehouseId, qty: r.qty, refType: 'GRN', refId: po.id, remarks: `${g.grnNo} against ${po.poNo}` }))
+      .map((r) => ({ id: `SM-GRN-${po.id}-${r.itemCode}`, date: g.date, itemCode: r.itemCode, warehouseId: g.warehouseId, qty: r.qty, refType: 'GRN', refId: po.id, remarks: `${g.grnNo} against ${po.poNo}` }))
     const remarks = short.length ? `${po.remarks ? po.remarks + ' · ' : ''}Short-closed at GRN ${g.grnNo}: ${shortText} not received` : po.remarks
-    const ok = upsertMany('stockMoves', moves) && upsert('purchaseOrders', { ...po, status: 'Received', grn: g, remarks })
-    if (reportSave(ok, `${g.grnNo} posted — ${moves.length} item(s) added to stock${short.length ? ' (PO short-closed)' : ''}`)) {
-      logActivity(user, 'PurchaseOrder', po.id, `GRN ${g.grnNo} posted${short.length ? `; short-closed (${shortText})` : ''}`)
-      onClose()
-    }
+    // Stock first, then the PO. The stock ids are fixed per PO and item, so posting again after a
+    // failed second step replaces the same rows instead of adding the stock twice.
+    setPosting(true)
+    const ok = (await upsertManyAsync('stockMoves', moves)) && (await upsertAsync<PurchaseOrder>('purchaseOrders', { ...po, status: 'Received', grn: g, remarks }))
+    setPosting(false)
+    if (!ok) return
+    toast(`${g.grnNo} posted — ${moves.length} item(s) added to stock${short.length ? ' (PO short-closed)' : ''}`, 'success')
+    logActivity(user, 'PurchaseOrder', po.id, `GRN ${g.grnNo} posted${short.length ? `; short-closed (${shortText})` : ''}`)
+    onClose()
   }
 
   return (
@@ -441,14 +475,14 @@ function GrnModal({ po, onClose }: { po: PurchaseOrder; onClose: () => void }) {
       eyebrow={po.poNo}
       title="Goods receipt (GRN)"
       onClose={onClose}
-      onSubmit={save}
+      onSubmit={() => void save()}
       footer={
         <>
           <button type="button" className="secondary-btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="primary-btn" disabled={missing.length > 0}>
-            <PackageCheck className="w-4 h-4" /> Post GRN
+          <button type="submit" className="primary-btn" disabled={missing.length > 0 || posting}>
+            <PackageCheck className="w-4 h-4" /> {posting ? 'Posting…' : 'Post GRN'}
           </button>
         </>
       }

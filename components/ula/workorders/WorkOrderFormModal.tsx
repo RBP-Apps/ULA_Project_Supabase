@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from 'react'
 import { Save, ClipboardList } from 'lucide-react'
-import { Modal, TextField, DateField, SelectField, TextArea, FormSection, NoteBanner, Chip, reportSave, toast, useUserName } from '../ui'
+import { Modal, TextField, DateField, SelectField, SearchableSelectField, TextArea, FormSection, NoteBanner, Chip, reportSave, toast, useUserName } from '../ui'
 import { useLots, useBeneficiaries, useIps, useWorkOrders, updateBeneficiariesAsync } from '@/lib/ula/data'
 import { upsertAsync, newId, nextNumber, logActivity } from '@/lib/ula/storage'
 import { summarizeLot, useSettings, stageOf, nowIso, fmtDate } from '@/lib/ula/workflow'
@@ -16,7 +16,17 @@ export function WorkOrderFormModal({ initial, onClose }: { initial?: WorkOrder; 
   const wos = useWorkOrders()
   const settings = useSettings()
   const user = useUserName()
-  const lockedLots = lots.filter((l) => l.listLocked)
+  const lockedLots = useMemo(
+    () =>
+      lots
+        .filter((l) => l.listLocked)
+        .sort(
+          (a, b) =>
+            (b.createdAt || b.allotmentDate || '').localeCompare(a.createdAt || a.allotmentDate || '') ||
+            (b.serialNo || b.id).localeCompare(a.serialNo || a.id)
+        ),
+    [lots]
+  )
 
   const [wo, setWo] = useState<WorkOrder>(
     initial || {
@@ -166,7 +176,7 @@ export function WorkOrderFormModal({ initial, onClose }: { initial?: WorkOrder; 
       {ips.filter((i) => i.active).length === 0 && <NoteBanner>No active installation partner. Onboard one in Settings → Installation Partners.</NoteBanner>}
       <FormSection title="Work order details" icon={ClipboardList}>
         <div className="form-grid">
-          <SelectField
+          <SearchableSelectField
             label="Lot (locked lists only)"
             required
             disabled={isEdit}
@@ -178,6 +188,7 @@ export function WorkOrderFormModal({ initial, onClose }: { initial?: WorkOrder; 
               setSub('')
             }}
             options={lockedLots.map((l) => ({ value: l.id, label: `${l.lotNo} · ${l.district}` }))}
+            searchPlaceholder="Search lot no., district…"
           />
           <SelectField
             label="Installation partner"

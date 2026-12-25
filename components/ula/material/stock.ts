@@ -1,5 +1,5 @@
 // Pure rules shared with the server-side AI assistant (no 'use client').
-import type { Beneficiary, BomTemplate, Dispatch, ItemMaster, Lot, PurchaseOrder, StockMove } from '@/lib/ula/types'
+import type { Beneficiary, BomTemplate, Dispatch, ItemMaster, Lot, PurchaseOrder, StockMinLevel, StockMove, StockReturn } from '@/lib/ula/types'
 import type { Contract } from '@/lib/types'
 import { stageOf } from '@/lib/ula/workflow-core'
 
@@ -20,6 +20,30 @@ export function balanceByItemWarehouse(moves: StockMove[]): Map<string, number> 
     map.set(k, (map.get(k) || 0) + (Number(m.qty) || 0))
   }
   return map
+}
+
+export interface LowStock {
+  itemCode: string
+  warehouseId: string
+  stock: number
+  minQty: number
+}
+
+/** Materials below their minimum level, by godown. */
+export function lowStock(moves: StockMove[], levels: StockMinLevel[]): LowStock[] {
+  const bal = balanceByItemWarehouse(moves)
+  return levels
+    .map((l) => ({ itemCode: l.itemCode, warehouseId: l.warehouseId, minQty: Number(l.minQty) || 0, stock: bal.get(`${l.itemCode}|${l.warehouseId}`) || 0 }))
+    .filter((l) => l.stock < l.minQty)
+}
+
+/** What was issued to the IP on one dispatch, what came back, and what can still come back. */
+export function returnableFromIp(dispatchId: string, moves: StockMove[], returns: StockReturn[]) {
+  const issued = new Map<string, number>()
+  for (const m of moves) if (m.refType === 'Dispatch' && m.refId === dispatchId) issued.set(m.itemCode, (issued.get(m.itemCode) || 0) - (Number(m.qty) || 0))
+  const back = new Map<string, number>()
+  for (const r of returns) if (r.dispatchId === dispatchId) for (const l of r.lines) back.set(l.itemCode, (back.get(l.itemCode) || 0) + (Number(l.good) || 0) + (Number(l.damaged) || 0))
+  return Array.from(issued, ([itemCode, qty]) => ({ itemCode, issued: qty, returned: back.get(itemCode) || 0, balance: qty - (back.get(itemCode) || 0) })).filter((r) => r.issued > 0)
 }
 
 export function activeSites(bens: Beneficiary[], lotId?: string): Beneficiary[] {

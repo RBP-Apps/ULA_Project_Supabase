@@ -9,6 +9,7 @@ import {
   Modal,
   EmptyBlock,
   Chip,
+  toast,
   SerialBadge,
   RegDateCell,
   GateBox,
@@ -305,8 +306,8 @@ function JirModal({ id, onClose }: { id: string; onClose: () => void }) {
   const uploadDay = b.portal.uploadedAt?.slice(0, 10) || ''
 
   const save = () => {
-    if (c.inspectionDate && uploadDay && c.inspectionDate < uploadDay) return void alert('Inspection date cannot be before the portal upload date.')
-    if (c.inspectionDate && c.inspectionDate > today()) return void alert('Inspection date cannot be in the future.')
+    if (c.inspectionDate && uploadDay && c.inspectionDate < uploadDay) return void toast('Inspection date cannot be before the portal upload date.', 'error')
+    if (c.inspectionDate && c.inspectionDate > today()) return void toast('Inspection date cannot be in the future.', 'error')
     const ok = updateBeneficiary(id, (x) => ({ ...x, commissioning: c }), user, missing.length ? 'JIR details saved (incomplete)' : `JIR completed — inspected ${c.inspectionDate} by AE ${c.aeName}`)
     if (reportSave(ok, missing.length ? 'JIR details saved — still incomplete' : 'JIR complete — site moves to commissioning')) onClose()
   }

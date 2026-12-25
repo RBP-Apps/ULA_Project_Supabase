@@ -50,6 +50,7 @@ import {
 import { patchAsync, removeAsync, upsertAsync, newId, logActivity } from '@/lib/ula/storage'
 import { useAuth } from '@/lib/auth-context'
 import {
+  ldLabel,
   summarizeLot,
   lotDistrictShareTotals,
   useSettings,
@@ -327,22 +328,22 @@ export function LotDetail({ lot }: { lot: Lot }) {
           <button type="button" className="outline-btn" onClick={() => setEditLot(true)}>
             <Pencil className="w-3.5 h-3.5" /> Edit lot
           </button>
+          {(!lot.listLocked || canApproveCorrections) && (
+            <button type="button" className="outline-btn" onClick={() => setImporting(true)}>
+              <Upload className="w-3.5 h-3.5" /> Import Excel/CSV
+            </button>
+          )}
           {!lot.listLocked ? (
-            <>
-              <button type="button" className="outline-btn" onClick={() => setImporting(true)}>
-                <Upload className="w-3.5 h-3.5" /> Import Excel/CSV
-              </button>
-              <button
-                type="button"
-                className="primary-btn"
-                onClick={() => void lockList()}
-                disabled={!list.length}
-                title={list.length ? '' : 'Import the beneficiary list first'}
-              >
-                <Lock className="w-3.5 h-3.5" /> Lock list
-              </button>
-            </>
-          ) : (
+            <button
+              type="button"
+              className="primary-btn"
+              onClick={() => void lockList()}
+              disabled={!list.length}
+              title={list.length ? '' : 'Import the beneficiary list first'}
+            >
+              <Lock className="w-3.5 h-3.5" /> Lock list
+            </button>
+          ) : !canApproveCorrections ? (
             <button
               type="button"
               className="outline-btn"
@@ -351,7 +352,7 @@ export function LotDetail({ lot }: { lot: Lot }) {
             >
               <ShieldAlert className="w-3.5 h-3.5" /> Request addition
             </button>
-          )}
+          ) : null}
         </div>
       </div>
 
@@ -387,8 +388,8 @@ export function LotDetail({ lot }: { lot: Lot }) {
         />
         <MiniStat
           label="LD (unfinished / accrued)"
-          value={summary.ldAmount ? fmtInr(summary.ldAmount) : '—'}
-          tone={summary.ldAmount ? 'bad' : 'good'}
+          value={ldLabel(summary, fmtInr)}
+          tone={summary.ldWeeks ? 'bad' : 'good'}
           hint={
             summary.ldAccrued > summary.ldAmount
               ? `Total accrued ${fmtInrShort(summary.ldAccrued)}`
@@ -404,7 +405,7 @@ export function LotDetail({ lot }: { lot: Lot }) {
         <div className="mt-3 p-3 rounded-lg border border-amber-300 bg-amber-50 text-xs text-amber-900 flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
           <span>
-            <strong>{summary.unsupportedSites} site(s)</strong> have unsupported capacity ({summary.unsupportedKwList.join(', ')} kW) not found in the approved contract rate card. No rate is assumed (counted as ₹0 in lot value).
+            <strong>{summary.unsupportedSites} site(s)</strong> have unsupported capacity ({summary.unsupportedKwList.join(', ')} kW) not found in the approved contract rate card. No rate is assumed: lot value and LD leave these sites out until the rate is added.
           </span>
         </div>
       )}
@@ -590,7 +591,7 @@ export function LotDetail({ lot }: { lot: Lot }) {
             <button type="button" className="outline-btn" onClick={exportCsv} disabled={!list.length}>
               <Download className="w-3.5 h-3.5" /> CSV
             </button>
-            {!lot.listLocked && (
+            {(!lot.listLocked || canApproveCorrections) && (
               <button type="button" className="outline-btn" onClick={() => setEditBen({})}>
                 <Plus className="w-3.5 h-3.5" /> Add one
               </button>
@@ -730,12 +731,13 @@ export function LotDetail({ lot }: { lot: Lot }) {
         )}
       </section>
 
-      {importing && !lot.listLocked && <BeneficiaryImport lot={lot} onClose={() => setImporting(false)} />}
+      {importing && (!lot.listLocked || canApproveCorrections) && <BeneficiaryImport lot={lot} onClose={() => setImporting(false)} />}
       {editBen && (
         <BeneficiaryFormModal
           lot={lot}
           initial={editBen.ben}
           requestCorrectionMode={Boolean(editBen.correction)}
+          canBypassLock={canApproveCorrections}
           onClose={() => setEditBen(null)}
         />
       )}

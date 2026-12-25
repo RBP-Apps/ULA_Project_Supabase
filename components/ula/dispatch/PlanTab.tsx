@@ -69,7 +69,7 @@ export function PlanTab() {
 
   const del = (d: Dispatch) => {
     if (!confirmAction(`Delete dispatch plan ${d.dispatchNo}? Its sites return to the planning queue.`)) return
-    const ok = updateBeneficiaries(d.beneficiaryIds, (b) => (b.dispatchedAt ? b : { ...b, dispatchId: undefined }), user, `Removed from plan ${d.dispatchNo}`) && remove('dispatches', d.id)
+    const ok = updateBeneficiaries(d.beneficiaryIds, (b) => (b.dispatchedAt ? b : { ...b, dispatchId: null as unknown as undefined }), user, `Removed from plan ${d.dispatchNo}`) && remove('dispatches', d.id)
     if (reportSave(ok, `${d.dispatchNo} deleted`)) logActivity(user, 'Dispatch', d.id, 'Plan deleted')
   }
 
@@ -211,7 +211,7 @@ function PlanModal({ initial, onClose }: { initial: Dispatch; onClose: () => voi
     const ok =
       upsert('dispatches', saved) &&
       updateBeneficiaries(ids, (b) => ({ ...b, dispatchId: saved.id }), user, `Planned on ${saved.dispatchNo}`) &&
-      (removed.length ? updateBeneficiaries(removed, (b) => ({ ...b, dispatchId: undefined }), user, `Removed from ${saved.dispatchNo}`) : true)
+      (removed.length ? updateBeneficiaries(removed, (b) => ({ ...b, dispatchId: null as unknown as undefined }), user, `Removed from ${saved.dispatchNo}`) : true)
     if (reportSave(ok, `${saved.dispatchNo} ${isNew ? 'created' : 'updated'} — awaiting Project approval`)) {
       logActivity(user, 'Dispatch', saved.id, isNew ? `Plan created (${ids.length} sites)` : 'Plan edited')
       onClose()

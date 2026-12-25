@@ -17,7 +17,7 @@ import type {
   MonitoringRecord,
 } from './types'
 import { useCollection } from './storage'
-import { useContracts } from './data'
+import { useContracts, useStockCounts, useStockMinLevels, useStockMoves, useStockTransfers } from './data'
 import { useSettings } from './workflow'
 import { buildWorkItems, type WorkItem } from './alerts-core'
 
@@ -36,9 +36,13 @@ export function useWorkItems(): WorkItem[] {
   const tickets = useCollection<ComplaintTicket>('tickets')
   const monitoring = useCollection<MonitoringRecord>('monitoring')
   const contracts = useContracts()
+  const moves = useStockMoves()
+  const minLevels = useStockMinLevels()
+  const transfers = useStockTransfers()
+  const counts = useStockCounts()
   const settings = useSettings()
   return useMemo(
-    () => buildWorkItems({ lots, bens, wos, pos, dispatches, dockets, payments, ipBills, visits, tickets, monitoring, contracts, settings }),
-    [lots, bens, wos, pos, dispatches, dockets, payments, ipBills, visits, tickets, monitoring, contracts, settings]
+    () => buildWorkItems({ lots, bens, wos, pos, dispatches, dockets, payments, ipBills, visits, tickets, monitoring, contracts, settings, moves, minLevels, transfers, counts }),
+    [lots, bens, wos, pos, dispatches, dockets, payments, ipBills, visits, tickets, monitoring, contracts, settings, moves, minLevels, transfers, counts]
   )
 }

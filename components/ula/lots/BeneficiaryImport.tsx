@@ -6,7 +6,7 @@ import { Upload, Download, CheckCircle2, AlertTriangle, ClipboardPaste, Loader2 
 import { Modal, NoteBanner, Chip, toast, useUserName } from '../ui'
 import { useBeneficiaries, useContracts } from '@/lib/ula/data'
 import { upsertManyAsync, newId, logActivity } from '@/lib/ula/storage'
-import { blankBeneficiary, parseDelimited, downloadCsv, getApprovedRateForKw, useSettings } from '@/lib/ula/workflow'
+import { ALLOWED_KW, blankBeneficiary, bpNumberError, sameDistrict, parseDelimited, downloadCsv, getApprovedRateForKw, useSettings } from '@/lib/ula/workflow'
 import type { Beneficiary, Lot } from '@/lib/ula/types'
 
 // Column aliases so the CSPDCL Excel/CSV sheet can be uploaded or pasted directly.
@@ -72,6 +72,8 @@ export function BeneficiaryImport({ lot, onClose }: { lot: Lot; onClose: () => v
       }
     }
     const seen = new Set<string>()
+    const seenBp = new Set<string>()
+    const bpOwner = new Map(all.filter((b) => b.consumerNo).map((b) => [b.consumerNo.trim().toUpperCase(), b]))
     const out: ParsedRow[] = []
     for (let i = 1; i < rows.length; i++) {
       const r = rows[i]
@@ -94,22 +96,32 @@ export function BeneficiaryImport({ lot, onClose }: { lot: Lot; onClose: () => v
       }
       const kw = Number(values.sanctionedKw)
       if (values.sanctionedKw) {
-        if (!isFinite(kw) || kw <= 0) {
-          errors.push('Sanctioned kW must be a positive number')
+        if (!ALLOWED_KW.includes(kw)) {
+          errors.push(`${values.sanctionedKw} kW is not allowed (only ${ALLOWED_KW.join(' or ')} kW)`)
         } else {
           const rateInfo = getApprovedRateForKw(kw, settings, contract)
           if (!rateInfo.supported) {
-            warnings.push(`Unsupported capacity (${kw} kW) — not in approved rate card (value will be ₹0 until rate is added)`)
+            warnings.push(`Unsupported capacity (${kw} kW) — not in approved rate card (add the rate before billing)`)
           }
         }
       }
+      const bp = (values.consumerNo || '').toUpperCase()
+      if (bp) {
+        const bad = bpNumberError(bp)
+        if (bad) errors.push(bad)
+        if (seenBp.has(bp)) errors.push('Duplicate BP number in this file')
+        const owner = bpOwner.get(bp)
+        if (owner) errors.push(`BP number already exists on ${owner.name} (${owner.appNo})`)
+        seenBp.add(bp)
+      }
+      if (values.district && !sameDistrict(values.district, lot.district)) errors.push(`District "${values.district}" is not the lot district (${lot.district})`)
       const mob = (values.mobile || '').replace(/\D/g, '')
       if (values.mobile && mob.length !== 10 && mob.length !== 12) warnings.push('Mobile is not 10 digits')
       if (!values.district) warnings.push(`District blank — lot district (${lot.district}) will be used`)
       out.push({ line: i + 1, values, errors, warnings })
     }
     return { error: '', rows: out, mapping }
-  }, [sheetRows, text, existingAppNos, lot.id, lot.district, settings, contract])
+  }, [sheetRows, text, all, existingAppNos, lot.id, lot.district, settings, contract])
 
   const valid = parsed?.rows.filter((r) => !r.errors.length) || []
   const invalid = parsed?.rows.filter((r) => r.errors.length) || []

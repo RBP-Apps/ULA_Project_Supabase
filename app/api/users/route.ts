@@ -1,11 +1,28 @@
 import { NextResponse } from 'next/server'
 import { dbDelete, dbInsert, dbSelect, dbUpdate, dbUpsert } from '@/lib/server/supabase'
+import { ESCALATES_TO } from '@/lib/ula/alerts-core'
+import { isDirector } from '@/lib/server/access'
+import { isAdminTitle } from '@/lib/permissions'
 import {
   canManageUsers,
+  computeIsAdmin,
   getAuthenticatedUser,
   hashPassword,
   sanitizeUser,
+  type AuthenticatedUser,
 } from '@/lib/server/auth'
+
+const MIN_PASSWORD = 10
+
+type Target = { role: string; ulaRole?: string }
+const directorLevel = (t: Target) => isAdminTitle(t.role) || t.ulaRole === 'Director / Management'
+
+/** Nobody can create, change or remove an account that has more rights than their own. */
+function rankError(actor: AuthenticatedUser, target: Target): string | null {
+  if (directorLevel(target) && !isDirector(actor)) return 'Permission denied: only the Director can manage Director and administrator accounts.'
+  if (computeIsAdmin(target.role, target.ulaRole) && !actor.isAdmin) return 'Permission denied: only the Director or Project Head can manage this account.'
+  return null
+}
 
 export async function GET(req: Request) {
   const user = await getAuthenticatedUser(req)
@@ -51,14 +68,26 @@ export async function POST(req: Request) {
   const allowedPages = Array.isArray(body?.allowedPages) ? body.allowedPages : ['/dashboard']
   const ulaRole = String(body?.ulaRole ?? '').trim()
   const ipId = body?.ipId ? String(body.ipId) : null
+  const warehouseId = body?.warehouseId ? String(body.warehouseId) : null
 
   if (!name || !email || !email.includes('@')) {
     return NextResponse.json({ error: 'Valid name and email are required.' }, { status: 400 })
   }
+  if (ulaRole && !Object.prototype.hasOwnProperty.call(ESCALATES_TO, ulaRole)) {
+    return NextResponse.json({ error: `Unknown role: ${ulaRole}.` }, { status: 400 })
+  }
+  if (ulaRole === 'IP (Installation Partner)' && !ipId) {
+    return NextResponse.json({ error: 'Select the Installation Partner this login belongs to.' }, { status: 400 })
+  }
+  if (ulaRole === 'Godown Incharge' && !warehouseId) {
+    return NextResponse.json({ error: 'Select the godown this login belongs to.' }, { status: 400 })
+  }
+  const wanted = rankError(actor, { role, ulaRole })
+  if (wanted) return NextResponse.json({ error: wanted }, { status: 403 })
 
   // Check if user already exists
   const existingRes = await dbSelect<any[]>('app_users', {
-    select: 'id,email',
+    select: 'id,email,role',
     query: `email=ilike.${encodeURIComponent(email)}`,
     limit: 1,
   })
@@ -67,9 +96,17 @@ export async function POST(req: Request) {
   }
   const exists = Boolean(existingRes.data && existingRes.data.length > 0)
 
-  if (!exists && password.length < 6) {
+  if (exists) {
+    const curRole = await dbSelect<any[]>('role_assignments', { query: `id=eq.${encodeURIComponent(email)}`, limit: 1 })
+    if (curRole.error) return NextResponse.json({ error: curRole.error }, { status: 503 })
+    const existing = rankError(actor, { role: String(existingRes.data![0].role || ''), ulaRole: curRole.data?.[0]?.role })
+    if (existing) return NextResponse.json({ error: existing }, { status: 403 })
+  }
+  if (!exists && !ulaRole) return NextResponse.json({ error: 'Select a role for the new user.' }, { status: 400 })
+
+  if ((!exists || password) && password.length < MIN_PASSWORD) {
     return NextResponse.json(
-      { error: 'Password must be at least 6 characters long for a new user.' },
+      { error: `Password must be at least ${MIN_PASSWORD} characters long.` },
       { status: 400 }
     )
   }
@@ -128,6 +165,7 @@ export async function POST(req: Request) {
       name,
       role: ulaRole,
       ip_id: ulaRole === 'IP (Installation Partner)' ? ipId : null,
+      ...(warehouseId || ulaRole === 'Godown Incharge' ? { warehouse_id: ulaRole === 'Godown Incharge' ? warehouseId : null } : {}),
       active,
       allowed_pages: allowedPages,
     }
@@ -156,11 +194,20 @@ export async function DELETE(req: Request) {
   if (!email) {
     return NextResponse.json({ error: 'Missing email parameter.' }, { status: 400 })
   }
+  if (email === actor.email) return NextResponse.json({ error: 'You cannot delete your own account.' }, { status: 400 })
+  const [uRes, rRes] = await Promise.all([
+    dbSelect<any[]>('app_users', { select: 'id,role', query: `email=eq.${encodeURIComponent(email)}`, limit: 1 }),
+    dbSelect<any[]>('role_assignments', { query: `id=eq.${encodeURIComponent(email)}`, limit: 1 }),
+  ])
+  if (uRes.error || rRes.error) return NextResponse.json({ error: uRes.error || rRes.error }, { status: 503 })
+  const blocked = rankError(actor, { role: String(uRes.data?.[0]?.role || ''), ulaRole: rRes.data?.[0]?.role })
+  if (blocked) return NextResponse.json({ error: blocked }, { status: 403 })
 
   const delUserRes = await dbDelete('app_users', `email=eq.${encodeURIComponent(email)}`)
   if (delUserRes.error) {
     return NextResponse.json({ error: delUserRes.error }, { status: delUserRes.status || 500 })
   }
-  await dbDelete('role_assignments', `id=eq.${encodeURIComponent(email)}`)
+  const delRole = await dbDelete('role_assignments', `id=eq.${encodeURIComponent(email)}`)
+  if (delRole.error) return NextResponse.json({ error: `The login was deleted, but not its role: ${delRole.error}` }, { status: 500 })
   return NextResponse.json({ success: true })
 }

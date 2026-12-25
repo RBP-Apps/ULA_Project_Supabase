@@ -29,7 +29,8 @@ import {
 } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import { useAuth } from '@/lib/auth-context'
-import { useMyRole } from '@/components/ula/users/roles'
+import { useAllowedPages, useMyRole } from '@/components/ula/users/roles'
+import { isAdminTitle, isPagePermitted } from '@/lib/permissions'
 import { complianceItems } from '@/lib/contracts-store'
 import {
   useBeneficiaries,
@@ -43,6 +44,7 @@ import {
 import { syncWithSupabase, useCollection, useDbStatus } from '@/lib/ula/storage'
 import type { PaymentFollowUp, UlaRole } from '@/lib/ula/types'
 import {
+  ldLabel,
   annexGSteps,
   fmtDate,
   fmtInrShort,
@@ -204,11 +206,10 @@ export function DashboardView() {
   const [page, setPage] = useState(1)
   const [viewBenId, setViewBenId] = useState<string | null>(null)
 
-  const allowedPages = myRole?.allowedPages || user?.allowedPages
-  const isAdmin = Boolean(user?.isAdmin || /admin|director/i.test(user?.role || ''))
+  const allowedPages = useAllowedPages()
+  const isAdmin = Boolean(user?.isAdmin || isAdminTitle(user?.role))
   const canOpen = (href: string) => {
-    if (isAdmin || !allowedPages || allowedPages.length === 0 || allowedPages.includes('*')) return true
-    return allowedPages.some((p) => href === p || href.startsWith(`${p}/`))
+    return isPagePermitted(href.split('?')[0], allowedPages, isAdmin)
   }
 
   const lotById = useMemo(() => new Map(lots.map((l) => [l.id, l])), [lots])
@@ -1204,7 +1205,7 @@ export function DashboardView() {
                     <td data-label="District">{s.lot.district || '—'}</td>
                     <td data-label="Due"><DaysChip days={s.daysLeft} /></td>
                     <td data-label="Done">{s.commissioned}/{s.activeSites}</td>
-                    <td data-label="LD">{s.ldAmount ? <Chip tone="bad">{fmtInrShort(s.ldAmount)}</Chip> : '—'}</td>
+                    <td data-label="LD">{s.ldWeeks ? <Chip tone="bad">{ldLabel(s, fmtInrShort)}</Chip> : '—'}</td>
                   </tr>
                 ))}
               </tbody>

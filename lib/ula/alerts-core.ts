@@ -14,8 +14,13 @@ import type {
   ComplaintTicket,
   MonitoringRecord,
   Settings,
+  StockCount,
+  StockMinLevel,
+  StockMove,
+  StockTransfer,
   UlaRole,
 } from './types'
+import { lowStock } from '@/components/ula/material/stock'
 import type { Contract } from '../types'
 import {
   addDays,
@@ -23,6 +28,7 @@ import {
   daysBetween,
   hoursSince,
   isCommissioned,
+  ldLabel,
   stageOf,
   summarizeLot,
   today,
@@ -60,6 +66,8 @@ export const ESCALATES_TO: Record<UlaRole, UlaRole | null> = {
   'Liaison team (district)': 'Project Head',
   'Billing / Accounts': 'Director / Management',
   'O&M team': 'Project Head',
+  'Godown Incharge': 'Purchase / Stores',
+  'HO (Head Office)': 'Director / Management',
 }
 
 export const ALL_ROLES = Object.keys(ESCALATES_TO) as UlaRole[]
@@ -108,6 +116,10 @@ export interface WorkItemInputs {
   monitoring: MonitoringRecord[]
   contracts: Contract[]
   settings: Settings
+  moves?: StockMove[]
+  minLevels?: StockMinLevel[]
+  transfers?: StockTransfer[]
+  counts?: StockCount[]
 }
 
 const STAGE_OWNER: Partial<Record<Stage, UlaRole>> = {
@@ -233,7 +245,7 @@ export function buildWorkItems(x: WorkItemInputs, asOf = today()): WorkItem[] {
     if (!lot.materialReadyAt && !s.allCommissioned)
       out.push({ id: `lot-mat-${lot.id}`, role: 'Purchase / Stores', module: 'Material', title: `Material Ready: ${lot.lotNo}`, detail: `${s.activeSites} sites · ${s.kw} kW`, href: '/material-purchase', arrivedAt: lot.allotmentDate, dueDate: addDays(lot.allotmentDate, sla.materialReadyTargetDay), severity: 'medium', lotId: lot.id })
     if (s.overdue)
-      out.push({ id: `lot-ld-${lot.id}`, role: 'Project Head', module: 'LD', title: `Lot ${lot.lotNo} past due — LD running`, detail: `${s.ldWeeks} week(s) · ₹${Math.round(s.ldAmount).toLocaleString('en-IN')} at stake`, href: `/lots/${lot.id}`, arrivedAt: s.dueDate, dueDate: s.dueDate, severity: 'high', lotId: lot.id, alertOnly: true })
+      out.push({ id: `lot-ld-${lot.id}`, role: 'Project Head', module: 'LD', title: `Lot ${lot.lotNo} past due — LD running`, detail: `${s.ldWeeks} week(s) · ${ldLabel(s, (n) => `₹${Math.round(n).toLocaleString('en-IN')}`)}${s.ldAmount ? ' at stake' : ''}`, href: `/lots/${lot.id}`, arrivedAt: s.dueDate, dueDate: s.dueDate, severity: 'high', lotId: lot.id, alertOnly: true })
     const docket = x.dockets.find((d) => d.lotId === lot.id)
     if (s.allCommissioned && docket?.status !== 'Submitted') {
       const lastComm = x.bens
@@ -257,6 +269,16 @@ export function buildWorkItems(x: WorkItemInputs, asOf = today()): WorkItem[] {
     if (p.status === 'Received' || p.status === 'Cancelled' || !p.expectedDate) continue
     out.push({ id: `po-${p.id}`, role: 'Purchase / Stores', module: 'Purchase', title: `${p.poNo || 'Purchase request'} — ${p.status}`, detail: `${p.vendor || 'Vendor not set'} · expected ${p.expectedDate}`, href: '/material-purchase', arrivedAt: p.raisedAt || asOf, dueDate: p.expectedDate, severity: 'medium', lotId: p.lotId || undefined })
   }
+
+  // ---- stock: shortages, transfers to receive, counts to approve ----
+  for (const l of lowStock(x.moves || [], x.minLevels || []))
+    out.push({ id: `stock-low-${l.warehouseId}-${l.itemCode}`, role: 'Purchase / Stores', module: 'Stock', title: `Low stock: ${l.itemCode}`, detail: `${l.stock} in stock, minimum ${l.minQty}`, href: '/material-purchase?tab=Stock', arrivedAt: asOf, dueDate: asOf, severity: 'high', alertOnly: true })
+  for (const t of x.transfers || [])
+    if (t.status === 'In Transit')
+      out.push({ id: `stock-trf-${t.id}`, role: 'Godown Incharge', module: 'Stock', title: `Receive transfer ${t.transferNo}`, detail: `${t.lines.length} material(s) in transit`, href: '/material-purchase?tab=Transfers', arrivedAt: t.date, dueDate: '', severity: 'medium' })
+  for (const c of x.counts || [])
+    if (c.status === 'Pending approval')
+      out.push({ id: `stock-cnt-${c.id}`, role: 'Project Head', module: 'Stock', title: `Approve stock count ${c.countNo}`, detail: `${c.lines.filter((l) => l.difference !== 0).length} difference(s)`, href: '/material-purchase?tab=Stock%20Count', arrivedAt: c.date, dueDate: '', severity: 'medium' })
 
   // ---- dispatch plans awaiting approval / dispatch ----
   for (const d of x.dispatches) {

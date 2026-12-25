@@ -16,7 +16,7 @@ import {
 } from '../ui'
 import { useBeneficiaries, useContracts } from '@/lib/ula/data'
 import { patchAsync, upsertAsync, newId, logActivity } from '@/lib/ula/storage'
-import { blankBeneficiary, getApprovedRateForKw, nowIso, useSettings } from '@/lib/ula/workflow'
+import { ALLOWED_KW, blankBeneficiary, bpNumberError, sameDistrict, getApprovedRateForKw, nowIso, useSettings } from '@/lib/ula/workflow'
 import type { Beneficiary, DistrictShareRecord, Lot, LotCorrectionRequest } from '@/lib/ula/types'
 
 const DS_STATUS_OPTS = ['Pending', 'Partial', 'Received', 'Not Applicable'] as const
@@ -32,11 +32,13 @@ export function BeneficiaryFormModal({
   initial,
   onClose,
   requestCorrectionMode = false,
+  canBypassLock = false,
 }: {
   lot: Lot
   initial?: Beneficiary
   onClose: () => void
   requestCorrectionMode?: boolean
+  canBypassLock?: boolean
 }) {
   const all = useBeneficiaries()
   const contracts = useContracts()
@@ -94,7 +96,7 @@ export function BeneficiaryFormModal({
     if (saving) return
     const e: Record<string, string> = {}
 
-    if (lot.listLocked && !isEditing && !requestCorrectionMode) {
+    if (lot.listLocked && !isEditing && !requestCorrectionMode && !canBypassLock) {
       toast(
         'This beneficiary list is locked (Sec-1 cl. 2.4). Submit a Correction Request for authorized approval instead.',
         'error'
@@ -112,10 +114,16 @@ export function BeneficiaryFormModal({
       if (!b.address.trim()) e.address = 'Required'
       if (!/^\d{10}$/.test((b.mobile || '').replace(/\D/g, '').slice(-10)))
         e.mobile = 'Enter a 10-digit mobile number'
-      if (!b.consumerNo.trim()) e.consumerNo = 'Required'
-      if (!(b.sanctionedKw > 0)) e.sanctionedKw = 'Must be greater than 0'
+      // A wrong value already on record can stay while other details are edited; a new one must be right
+      if (!initial || b.consumerNo.trim() !== initial.consumerNo.trim()) {
+        const owner = all.find((x) => x.id !== b.id && x.consumerNo.trim().toUpperCase() === b.consumerNo.trim().toUpperCase())
+        const bad = bpNumberError(b.consumerNo) || (owner ? `This BP number already exists on ${owner.name} (${owner.appNo})` : null)
+        if (bad) e.consumerNo = bad
+      }
+      if ((!initial || b.sanctionedKw !== initial.sanctionedKw) && !ALLOWED_KW.includes(b.sanctionedKw)) e.sanctionedKw = `Only ${ALLOWED_KW.join(' kW or ')} kW is allowed`
     }
     if (!b.district.trim()) e.district = 'Required'
+    else if ((!initial || b.district !== initial.district) && !sameDistrict(b.district, lot.district)) e.district = `Must be the lot district (${lot.district})`
     if (ds.receivedAmount > ds.applicableAmount && ds.applicableAmount > 0) {
       e.dsReceived = 'Received district share cannot exceed applicable amount'
     }
@@ -187,6 +195,7 @@ export function BeneficiaryFormModal({
         ...b,
         id: b.id || newId('BEN'),
         appNo: b.appNo.trim(),
+        consumerNo: b.consumerNo.trim(),
         districtShare:
           ds.applicableAmount > 0 || ds.receivedAmount > 0 || ds.referenceNo || ds.remarks || ds.status === 'Not Applicable'
             ? normalizedDs
@@ -250,6 +259,12 @@ export function BeneficiaryFormModal({
         <NoteBanner>
           <Lock className="w-3.5 h-3.5 inline mr-1" />
           The beneficiary list for this lot is locked (Sec-1 cl. 2.4). Identity fields are protected; you can update administrative mapping and government District Share below, or use <strong>Request Correction</strong> for identity changes.
+        </NoteBanner>
+      )}
+      {lot.listLocked && !isEditing && canBypassLock && !submittingCorrection && (
+        <NoteBanner>
+          <Lock className="w-3.5 h-3.5 inline mr-1" />
+          Existing beneficiaries in this lot remain <strong>locked</strong>. As an authorized Admin / Director / Project Head, you can add a new beneficiary directly (recorded in audit log).
         </NoteBanner>
       )}
       {submittingCorrection && (

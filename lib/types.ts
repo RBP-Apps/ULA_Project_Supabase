@@ -31,6 +31,7 @@ export interface User {
   active?: boolean
   ulaRole?: string
   ipId?: string
+  warehouseId?: string
   allowedPages?: string[]
   isAdmin?: boolean
 }

@@ -6,7 +6,8 @@
 
 import { useMemo } from 'react'
 import { useAuth } from '@/lib/auth-context'
-import { useMyRole } from '@/components/ula/users/roles'
+import { useAllowedPages, useMyRole } from '@/components/ula/users/roles'
+import { isAdminTitle, isPagePermitted } from '@/lib/permissions'
 import { complianceItems } from '@/lib/contracts-store'
 import {
   useBeneficiaries,
@@ -118,10 +119,7 @@ export function emitGuideCommand(cmd: GuideCommand) {
 // ---------------- Authorization helper ----------------
 
 function isPathAllowed(path: string, allowedPages: string[] | undefined, isAdmin: boolean): boolean {
-  if (isAdmin) return true
-  if (!allowedPages || allowedPages.length === 0 || allowedPages.includes('*')) return true
-  if (path === '/dashboard' || path === '/guidance') return true
-  return allowedPages.some((p) => path === p || path.startsWith(`${p}/`))
+  return isPagePermitted(path.split('?')[0], allowedPages, isAdmin)
 }
 
 function clampPct(done: number, total: number): number {
@@ -219,13 +217,13 @@ export function useSmartWorkflow(pathname?: string): SmartWorkflowSnapshot {
   const dockets = useCollection<Docket>('dockets')
   const payments = useCollection<PaymentFollowUp>('payments')
 
-  const allowedPages = myRole?.allowedPages || user?.allowedPages
+  const allowedPages = useAllowedPages()
   const ulaRole = myRole?.role || user?.ulaRole
   const isAdmin = Boolean(
     user?.isAdmin ||
       ulaRole === 'Director / Management' ||
       ulaRole === 'Project Head' ||
-      /admin|director/i.test(user?.role || '')
+      isAdminTitle(user?.role)
   )
   const userRoleLabel = ulaRole || user?.role || 'User'
 

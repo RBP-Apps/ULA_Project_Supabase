@@ -68,7 +68,7 @@ export function QcQueue() {
     <div className="page-wrap">
       <PageHeader
         eyebrow="Execution · Stage 9"
-        title="QC"
+        title="Quality Control"
         description="Review photos beside the IP checklist. Only QC-passed sites go to Portal Update and IP billing; rejections return to the IP with a reason."
       />
 

@@ -1,13 +1,15 @@
 'use client'
 
 import React, { useMemo, useState } from 'react'
-import { Plus, Save, Boxes } from 'lucide-react'
+import { AlertTriangle, BellRing, Pencil, Plus, Save, Boxes, Trash2 } from 'lucide-react'
 import { Modal, NumberField, DateField, SelectField, TextArea, EmptyBlock, Chip, usePaged, Pager, reportSave, toast, useUserName } from '../ui'
-import { useStockMoves, useItems, useWarehouses } from '@/lib/ula/data'
-import { upsert, newId, logActivity } from '@/lib/ula/storage'
+import { useStockMoves, useItems, useWarehouses, useStockMinLevels } from '@/lib/ula/data'
+import { upsertAsync, newId, logActivity } from '@/lib/ula/storage'
 import { today, fmtDate, downloadCsv } from '@/lib/ula/workflow'
 import type { StockMove } from '@/lib/ula/types'
-import { balanceByItemWarehouse, stockBalance } from './stock'
+import { balanceByItemWarehouse, lowStock, stockBalance } from './stock'
+import { DeleteEntryModal, EditEntryModal, MinLevelModal } from './StockRegisters'
+import { useStockRights } from '../users/roles'
 import { DynamicSelect } from '../DynamicSelect'
 
 export function StockTab() {
@@ -15,16 +17,24 @@ export function StockTab() {
   const items = useItems()
   const whs = useWarehouses()
   const [adjust, setAdjust] = useState(false)
+  const levels = useStockMinLevels()
+  const rights = useStockRights()
+  const [minFor, setMinFor] = useState<{ itemCode: string; warehouseId: string } | null>(null)
+  const [editing, setEditing] = useState<StockMove | null>(null)
+  const [deleting, setDeleting] = useState<StockMove | null>(null)
+  const mayChange = moves.some((m) => rights.canChange(m))
   const [itemF, setItemF] = useState('')
   const [whF, setWhF] = useState('')
   const [typeF, setTypeF] = useState('')
 
   const bal = useMemo(() => balanceByItemWarehouse(moves), [moves])
-  const ledger = useMemo(
+  const entries = useMemo(
     () => [...moves].filter((m) => (!itemF || m.itemCode === itemF) && (!whF || m.warehouseId === whF) && (!typeF || m.refType === typeF)).sort((a, b) => (a.date < b.date ? 1 : -1)),
     [moves, itemF, whF, typeF]
   )
-  const paged = usePaged(ledger, 25)
+  const paged = usePaged(entries, 25)
+  const low = useMemo(() => lowStock(moves, levels), [moves, levels])
+  const minOf = (code: string, wh: string) => Number(levels.find((l) => l.itemCode === code && l.warehouseId === wh)?.minQty) || 0
   const whName = (id: string) => whs.find((w) => w.id === id)?.name || id
 
   if (!items.length || !whs.length)
@@ -48,11 +58,27 @@ export function StockTab() {
             >
               Export
             </button>
-            <button type="button" className="primary-btn" onClick={() => setAdjust(true)}>
-              <Plus className="w-4 h-4" /> Opening stock / adjustment
-            </button>
+            {rights.can('min_level') && (
+              <button type="button" className="outline-btn" onClick={() => setMinFor({ itemCode: '', warehouseId: '' })}>
+                <BellRing className="w-4 h-4" /> Minimum level
+              </button>
+            )}
+            {rights.canOpen && (
+              <button type="button" className="primary-btn" onClick={() => setAdjust(true)}>
+                <Plus className="w-4 h-4" /> {rights.admin ? 'Opening stock / adjustment' : 'Opening stock'}
+              </button>
+            )}
           </div>
         </div>
+        {low.length > 0 && (
+          <div style={{ padding: '12px 18px 0' }}>
+            <div className="gate-box bad" role="alert">
+              <strong>
+                <AlertTriangle className="w-4 h-4" /> Below minimum stock: {low.map((l) => `${l.itemCode} at ${whName(l.warehouseId)} (${l.stock} of ${l.minQty})`).join(', ')}
+              </strong>
+            </div>
+          </div>
+        )}
         <div className="table-wrap">
           <table>
             <thead>
@@ -74,9 +100,21 @@ export function StockTab() {
                     <td data-label="Item Code"><strong>{i.code}</strong></td>
                     <td data-label="Item Name">{i.name}</td>
                     <td data-label="Unit">{i.unit || '—'}</td>
-                    {whs.map((w) => (
-                      <td key={w.id} data-label={w.name} style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{bal.get(`${i.code}|${w.id}`) || 0}</td>
-                    ))}
+                    {whs.map((w) => {
+                      const n = bal.get(`${i.code}|${w.id}`) || 0
+                      const min = minOf(i.code, w.id)
+                      return (
+                        <td
+                          key={w.id}
+                          data-label={w.name}
+                          style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', ...(n < min ? { background: '#fdecec', color: '#b3261e', fontWeight: 700 } : {}), ...(rights.can('min_level') ? { cursor: 'pointer' } : {}) }}
+                          onClick={rights.can('min_level') ? () => setMinFor({ itemCode: i.code, warehouseId: w.id }) : undefined}
+                        >
+                          {n}
+                          {min > 0 && <small className="muted" style={{ display: 'block', fontWeight: 400 }}>min {min}</small>}
+                        </td>
+                      )
+                    })}
                     <td data-label="Total" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{total > 0 ? <strong>{total}</strong> : <Chip tone={total < 0 ? 'bad' : undefined}>{total}</Chip>}</td>
                   </tr>
                 )
@@ -88,7 +126,7 @@ export function StockTab() {
 
       <section className="card table-card">
         <div className="toolbar-row">
-          <strong style={{ fontSize: 13 }}>Movement ledger</strong>
+          <strong style={{ fontSize: 13 }}>Stock entries</strong>
           <div className="row">
             <select className="filter-select" value={itemF} onChange={(e) => setItemF(e.target.value)} aria-label="Item">
               <option value="">All items</option>
@@ -106,13 +144,13 @@ export function StockTab() {
             </select>
             <select className="filter-select" value={typeF} onChange={(e) => setTypeF(e.target.value)} aria-label="Type">
               <option value="">All types</option>
-              {['Opening', 'GRN', 'Dispatch', 'Adjustment'].map((t) => (
+              {['Opening', 'GRN', 'Dispatch', 'Adjustment', 'Transfer Out', 'Transfer In', 'IP Return', 'Stock Count'].map((t) => (
                 <option key={t}>{t}</option>
               ))}
             </select>
           </div>
         </div>
-        {ledger.length === 0 ? (
+        {entries.length === 0 ? (
           <EmptyBlock title="No stock movements" />
         ) : (
           <>
@@ -126,6 +164,7 @@ export function StockTab() {
                     <th>Type</th>
                     <th>Qty</th>
                     <th>Remarks</th>
+                    {mayChange && <th>Action</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -139,6 +178,22 @@ export function StockTab() {
                       </td>
                       <td data-label="Qty" style={{ color: m.qty < 0 ? '#c2484d' : '#138f81', fontWeight: 700, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{m.qty > 0 ? `+${m.qty}` : m.qty}</td>
                       <td data-label="Remarks">{m.remarks || '—'}</td>
+                      {mayChange && (
+                        <td data-label="Action">
+                          {rights.canChange(m) ? (
+                            <div className="row">
+                              <button type="button" className="outline-btn" onClick={() => setEditing(m)}>
+                                <Pencil className="w-4 h-4" /> Edit
+                              </button>
+                              <button type="button" className="outline-btn" onClick={() => setDeleting(m)}>
+                                <Trash2 className="w-4 h-4" /> Delete
+                              </button>
+                            </div>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -148,29 +203,51 @@ export function StockTab() {
           </>
         )}
       </section>
-      {adjust && <AdjustModal onClose={() => setAdjust(false)} />}
+      {adjust && <AdjustModal canAdjust={rights.admin} onClose={() => setAdjust(false)} />}
+      {editing && <EditEntryModal move={editing} canAdjust={rights.admin} onClose={() => setEditing(null)} />}
+      {deleting && <DeleteEntryModal move={deleting} onClose={() => setDeleting(null)} />}
+      {minFor && <MinLevelModal {...minFor} current={minOf(minFor.itemCode, minFor.warehouseId)} onClose={() => setMinFor(null)} />}
     </div>
   )
 }
 
-function AdjustModal({ onClose }: { onClose: () => void }) {
+function AdjustModal({ canAdjust, onClose }: { canAdjust: boolean; onClose: () => void }) {
   const moves = useStockMoves()
   const items = useItems()
   const whs = useWarehouses()
   const user = useUserName()
   const [m, setM] = useState({ type: 'Opening' as 'Opening' | 'Adjustment', itemCode: '', warehouseId: whs.length === 1 ? whs[0].id : '', qty: 0, date: today(), reason: '' })
+  const [saving, setSaving] = useState(false)
   const current = m.itemCode && m.warehouseId ? stockBalance(moves, m.itemCode, m.warehouseId) : 0
 
-  const save = () => {
+  const save = async () => {
+    if (saving) return
     if (!m.itemCode || !m.warehouseId) return toast('Item and warehouse are required', 'error')
     if (!m.qty) return toast('Quantity cannot be zero', 'error')
     if (m.type === 'Opening' && m.qty < 0) return toast('Opening stock must be positive', 'error')
     if (!m.reason.trim()) return toast('Give a reason', 'error')
     if (current + m.qty < 0) return toast(`Balance would become negative (current ${current})`, 'error')
-    const rec: StockMove = { id: newId('SM'), date: m.date, itemCode: m.itemCode, warehouseId: m.warehouseId, qty: m.qty, refType: m.type, refId: '', remarks: m.reason.trim() }
-    if (reportSave(upsert('stockMoves', rec), `${m.type} of ${m.qty} ${m.itemCode} recorded`)) {
-      logActivity(user, 'Stock', rec.id, `${m.type} ${m.qty} ${m.itemCode}: ${m.reason}`)
-      onClose()
+    const safeRefType: StockMove['refType'] = m.type === 'Adjustment' ? 'Adjustment' : 'Opening'
+    const rec: StockMove = {
+      id: newId('SM'),
+      date: m.date,
+      itemCode: m.itemCode,
+      warehouseId: m.warehouseId,
+      qty: Number(m.qty),
+      refType: safeRefType,
+      refId: safeRefType === 'Opening' ? 'OPENING' : 'ADJUSTMENT',
+      remarks: m.reason.trim(),
+    }
+    setSaving(true)
+    try {
+      const ok = await upsertAsync('stockMoves', rec)
+      if (ok) {
+        toast(`${safeRefType} of ${rec.qty} ${rec.itemCode} recorded`, 'success')
+        logActivity(user, 'Stock', rec.id, `${safeRefType} ${rec.qty} ${rec.itemCode}: ${rec.remarks}`)
+        onClose()
+      }
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -179,20 +256,20 @@ function AdjustModal({ onClose }: { onClose: () => void }) {
       size="narrow"
       title="Opening stock / adjustment"
       onClose={onClose}
-      onSubmit={save}
+      onSubmit={() => void save()}
       footer={
         <>
-          <button type="button" className="secondary-btn" onClick={onClose}>
+          <button type="button" className="secondary-btn" onClick={onClose} disabled={saving}>
             Cancel
           </button>
-          <button type="submit" className="primary-btn">
-            <Save className="w-4 h-4" /> Record
+          <button type="submit" className="primary-btn" disabled={saving}>
+            <Save className="w-4 h-4" /> {saving ? 'Saving…' : 'Record'}
           </button>
         </>
       }
     >
       <div className="form-grid">
-        <DynamicSelect category="stock_move_type" label="Type" required value={m.type} onChange={(v) => setM({ ...m, type: (v || 'Opening') as typeof m.type })} />
+        {canAdjust && <DynamicSelect category="stock_move_type" label="Type" required value={m.type} onChange={(v) => setM({ ...m, type: (v || 'Opening') as typeof m.type })} />}
         <DateField label="Date" required value={m.date} onChange={(v) => setM({ ...m, date: v })} />
         <SelectField label="Item" required value={m.itemCode} onChange={(v) => setM({ ...m, itemCode: v })} options={items.map((i) => ({ value: i.code, label: `${i.code} — ${i.name}` }))} />
         <SelectField label="Warehouse" required value={m.warehouseId} onChange={(v) => setM({ ...m, warehouseId: v })} options={whs.map((w) => ({ value: w.id, label: w.name }))} />

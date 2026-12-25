@@ -1,12 +1,16 @@
 import { NextResponse } from 'next/server'
-import { dbSelect } from '@/lib/server/supabase'
+import { dbSelect, dbUpdate } from '@/lib/server/supabase'
 import {
   attachSessionCookie,
+  hashPassword,
   matchLoginScore,
   sanitizeUser,
   signSession,
   verifyPassword,
 } from '@/lib/server/auth'
+
+// The same answer for an unknown user and a wrong password, so accounts cannot be guessed
+const WRONG_LOGIN = 'Incorrect user ID or password.'
 
 export async function POST(req: Request) {
   try {
@@ -38,7 +42,7 @@ export async function POST(req: Request) {
 
     if (matches.length === 0) {
       return NextResponse.json(
-        { error: 'Invalid credentials. User not found with this username or email.' },
+        { error: WRONG_LOGIN },
         { status: 401 }
       )
     }
@@ -65,7 +69,7 @@ export async function POST(req: Request) {
         )
       }
       return NextResponse.json(
-        { error: 'Incorrect password for this user.' },
+        { error: WRONG_LOGIN },
         { status: 401 }
       )
     }
@@ -85,7 +89,15 @@ export async function POST(req: Request) {
       )
     }
 
-    const { token, maxAge } = signSession(user.id, user.email, rememberMe)
+    // Passwords stored as plain text are replaced by a hash the first time they are used
+    let storedPassword = String(matchedDbUser.password_hash || '')
+    if (!storedPassword.startsWith('scrypt$')) {
+      const hashed = hashPassword(password)
+      const up = await dbUpdate<any[]>('app_users', `id=eq.${encodeURIComponent(user.id)}`, { password_hash: hashed })
+      if (!up.error && up.data?.length) storedPassword = hashed
+    }
+
+    const { token, maxAge } = signSession(user.id, user.email, storedPassword, rememberMe)
     const res = NextResponse.json({ user })
     attachSessionCookie(req, res, token, maxAge)
     return res

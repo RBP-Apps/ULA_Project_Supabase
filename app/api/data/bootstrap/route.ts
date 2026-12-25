@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
-import { dbSelect } from '@/lib/server/supabase'
-import { getAuthenticatedUser, scopeRecordsForUser } from '@/lib/server/auth'
+import { dbSelect, dbSelectAll } from '@/lib/server/supabase'
+import { canReadCollection, getAuthenticatedUser } from '@/lib/server/auth'
+import { scopeForUser } from '@/lib/server/access'
 import { TABLE_MAP, fromDatabaseRecord } from '@/lib/server/transforms'
 
 const COLLECTION_KEYS = Object.keys(TABLE_MAP).filter((k) => k !== 'settings')
@@ -20,10 +21,7 @@ export async function GET(req: Request) {
         if (c === 'activity') {
           return dbSelect<any[]>(table, { order: 'at.desc', limit: 500 })
         }
-        if (c === 'beneficiaries') {
-          return dbSelect<any[]>(table, { order: 'created_at.desc' })
-        }
-        return dbSelect<any[]>(table)
+        return dbSelectAll(table, c === 'items' ? 'code' : 'id')
       }),
     ])
 
@@ -41,6 +39,7 @@ export async function GET(req: Request) {
       settings.districts = Array.isArray(settings.districts) ? settings.districts : []
       settings.circles = Array.isArray(settings.circles) ? settings.circles : []
       settings.divisions = Array.isArray(settings.divisions) ? settings.divisions : []
+      if (user.ulaRole === 'IP (Installation Partner)' && !user.isAdmin) settings.rateCard = []
       settings.sla = settings.sla && typeof settings.sla === 'object' ? settings.sla : {}
     }
 
@@ -59,7 +58,14 @@ export async function GET(req: Request) {
         if (c === 'items' && rec.code && !rec.id) rec.id = rec.code
         return rec
       })
-      collections[c] = scopeRecordsForUser(user, c, mapped)
+      if (c === 'beneficiaries') mapped.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+      collections[c] = mapped
+    })
+
+    // Send only what this user's role may see
+    const all = { ...collections }
+    COLLECTION_KEYS.forEach((c) => {
+      collections[c] = scopeForUser(user, c, all[c], (x) => canReadCollection(user, x), all)
     })
 
     const hasCriticalFailure = Object.keys(errors).length === COLLECTION_KEYS.length

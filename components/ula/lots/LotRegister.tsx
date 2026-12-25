@@ -3,12 +3,12 @@
 import React, { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { Plus, Search, Eye, Pencil, Trash2, BriefcaseBusiness, Lock, Download } from 'lucide-react'
-import { PageHeader, MiniStat, EmptyBlock, DaysChip, ProgressBar, Chip, usePaged, Pager, useSort, confirmAction, reportSave, useUserName, SerialBadge, RegDateCell, RegDateRangeFilter, matchesRegDate } from '../ui'
+import { PageHeader, MiniStat, EmptyBlock, DaysChip, ProgressBar, Chip, usePaged, Pager, useSort, confirmAction, reportSave, toast, useUserName, SerialBadge, RegDateCell, RegDateRangeFilter, matchesRegDate } from '../ui'
 import { LotFormModal } from './LotFormModal'
 import { ProcessActionButton } from '../ProcessAction'
 import { useContracts, useLotSummaries, useBeneficiaries, useWorkOrders } from '@/lib/ula/data'
 import { removeWhere, remove, logActivity } from '@/lib/ula/storage'
-import { fmtDate, fmtInrShort, downloadCsv, useSettings, ldRefundTracker, portfolioLdSummary, LD_REFUND_DEADLINE } from '@/lib/ula/workflow'
+import { ldLabel, fmtDate, fmtInrShort, downloadCsv, useSettings, ldRefundTracker, portfolioLdSummary, LD_REFUND_DEADLINE } from '@/lib/ula/workflow'
 import { deleteFile } from '@/lib/ula/files'
 import type { Lot, Beneficiary, WorkOrder } from '@/lib/ula/types'
 
@@ -77,7 +77,7 @@ export function LotRegister() {
     const list = bens.filter((b) => b.lotId === lot.id)
     const progressed = list.filter((b) => b.survey.status !== 'Pending' || b.dispatchId)
     if (progressed.length) {
-      alert(`Lot ${lot.lotNo} cannot be deleted: ${progressed.length} beneficiary record(s) already have survey or dispatch data.`)
+      toast(`Lot ${lot.lotNo} cannot be deleted: ${progressed.length} beneficiary record(s) already have survey or dispatch data.`, 'error')
       return
     }
     if (!confirmAction(`Delete lot ${lot.lotNo} and its ${list.length} beneficiary record(s)? This cannot be undone.`)) return
@@ -109,7 +109,7 @@ export function LotRegister() {
         Math.round(s.value),
         s.commissioned,
         s.status,
-        Math.round(s.ldAmount),
+        ldLabel(s, (n) => String(Math.round(n))),
         Math.round(s.ldAccrued),
       ]),
     ])
@@ -258,7 +258,7 @@ export function LotRegister() {
                         <td data-label="Dropped Sites" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{s.stageCounts.Dropped || 0}</td>
                         <td data-label="Value" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{fmtInrShort(s.value)}</td>
                         <td data-label="Commissioned"><ProgressBar pct={pct} /></td>
-                        <td data-label="LD">{s.ldAmount > 0 ? <Chip tone="bad">{fmtInrShort(s.ldAmount)}</Chip> : '—'}</td>
+                        <td data-label="LD">{s.ldWeeks ? <Chip tone="bad">{ldLabel(s, fmtInrShort)}</Chip> : '—'}</td>
                         <td data-label="List Status">
                           {s.lot.listLocked ? (
                             <Chip tone="good">
@@ -357,7 +357,7 @@ function LdRefundSection() {
               <tr key={r.lot.lot.id}>
                 <td data-label="Delayed Lot" className="strong-cell">{r.lot.lot.lotNo}</td>
                 <td data-label="Accrued LD">{fmtInrShort(r.lot.ldAccrued)}</td>
-                <td data-label="Unfinished LD">{fmtInrShort(r.lot.ldAmount)}</td>
+                <td data-label="Unfinished LD">{ldLabel(r.lot, fmtInrShort)}</td>
                 <td data-label="Completed">{r.completedOn ? fmtDate(r.completedOn) : '—'}</td>
                 <td data-label="Next Lot">{r.nextLot ? r.nextLot.lot.lotNo : '—'}</td>
                 <td data-label="Next Lot Due Date">{r.nextLot ? fmtDate(r.nextLot.dueDate) : '—'}</td>

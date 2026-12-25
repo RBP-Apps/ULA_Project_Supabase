@@ -26,10 +26,11 @@ import {
   Calendar,
   LucideIcon,
 } from 'lucide-react'
-import type { FileRef, RoleAssignment } from '@/lib/ula/types'
+import { useAllowedPages } from './users/roles'
+import type { FileRef } from '@/lib/ula/types'
 import { saveFile, deleteFile, openFile, getFileBlob, getPosition, formatSize, validateFile } from '@/lib/ula/files'
 import { getSettings, fmtDateTime } from '@/lib/ula/workflow'
-import { onMutationError, useCollection } from '@/lib/ula/storage'
+import { onMutationError, useCollection, writesConfirmed } from '@/lib/ula/storage'
 import { useAuth } from '@/lib/auth-context'
 import { getAllowedTabsForPage } from '@/lib/permissions'
 
@@ -64,6 +65,111 @@ function dismissToast(id: number) {
 }
 
 const EMPTY_TOASTS: ToastMsg[] = []
+
+function formatFriendlyError(raw: string): { issue: string; reason: string; action: string } {
+  const text = (raw || '').trim()
+  const lower = text.toLowerCase()
+
+  if (lower.includes('material ready')) {
+    return {
+      issue: 'Dispatch plan cannot be saved yet because Material Ready has not been sent for this lot.',
+      reason: 'Purchase / Stores must confirm that stock covers this lot before dispatch planning begins.',
+      action: 'Open Material Planning & Purchase → Material Ready tab → click "Send Material Ready" for this lot, then come back and save the dispatch plan.',
+    }
+  }
+  if (lower.includes('not yet commissioned or dropped')) {
+    return {
+      issue: 'This Work Order cannot be closed yet.',
+      reason: text,
+      action: 'Open the View (eye) icon on this Work Order to check which site is pending, and complete all stages up to Commissioned (or mark it Dropped if ineligible).',
+    }
+  }
+  if (lower.includes('already dispatched')) {
+    return {
+      issue: 'This dispatched site cannot be removed or declined.',
+      reason: text,
+      action: 'Material has already been dispatched to this site. Complete the receiving and installation workflow instead.',
+    }
+  }
+  if (lower.includes('row-level security')) {
+    return {
+      issue: 'Database security blocked this change.',
+      reason: text,
+      action: 'Ask your administrator to verify the Supabase RLS policy or server service-role key, then try again.',
+    }
+  }
+  const notNullMatch = text.match(/null value in column "([^"]+)"/i)
+  if (notNullMatch) {
+    const fieldName = notNullMatch[1].replace(/_/g, ' ')
+    return {
+      issue: 'This record was not saved.',
+      reason: `Required information is missing (${fieldName}).`,
+      action: 'Complete the form and save again. If every field is filled, share this message with your administrator.',
+    }
+  }
+  if (lower.includes('foreign key constraint')) {
+    return {
+      issue: 'This record is linked to another record.',
+      reason: text,
+      action: 'Make sure the linked parent record (Lot, Work Order, or IP) exists first, or unlink dependent sites before deleting.',
+    }
+  }
+  if (lower.includes('schema cache') || lower.includes('schema update required') || /could not find the .+ column/i.test(text)) {
+    return {
+      issue: 'Database update is required.',
+      reason: text,
+      action: 'Run the latest SQL migration file in Supabase SQL Editor, then refresh and retry.',
+    }
+  }
+  if (lower.includes('duplicate') || lower.includes('already exists') || lower.includes('already registered')) {
+    return {
+      issue: 'Duplicate value is not allowed.',
+      reason: text,
+      action: 'Check the existing record or enter a unique value before saving again.',
+    }
+  }
+  if (lower.includes('locked')) {
+    return {
+      issue: 'This beneficiary list is locked.',
+      reason: text,
+      action: 'Direct edits or deletions are disabled for locked records. Use Request correction / addition for approval (or sign in as Admin / Director / Project Head).',
+    }
+  }
+  if (lower.includes('survey or dispatch data')) {
+    return {
+      issue: 'This record cannot be deleted.',
+      reason: text,
+      action: 'Because work has already started on one or more sites, edit or decline the record instead of deleting it.',
+    }
+  }
+  if (lower.includes('unauthorized') || lower.includes('http 401')) {
+    return {
+      issue: 'Your login session has expired.',
+      reason: 'The server could not verify your active session.',
+      action: 'Please sign out, sign in again, and retry your action.',
+    }
+  }
+  if (lower.includes('permission denied') || lower.includes('http 403')) {
+    return {
+      issue: 'You do not have permission for this action.',
+      reason: text,
+      action: 'Contact your administrator if you need access to this page, tab, or action.',
+    }
+  }
+  if (lower.includes('failed to fetch') || lower.includes('network') || lower.includes('connection failed')) {
+    return {
+      issue: 'Unable to reach the server.',
+      reason: 'Your internet connection or server may be temporarily unavailable.',
+      action: 'Check your connection and click Retry / Save again in a few seconds.',
+    }
+  }
+
+  return {
+    issue: 'Could not complete this request.',
+    reason: text || 'An unexpected error occurred.',
+    action: 'Please check the entered details and try again. If the problem continues, share this message with your administrator.',
+  }
+}
 
 export function Toaster() {
   useEffect(() => {
@@ -108,41 +214,61 @@ export function Toaster() {
         </div>
       )}
 
-      {activeError && (
-        <div
-          className="center-error-backdrop"
-          role="alertdialog"
-          aria-modal="true"
-          aria-labelledby="center-error-title"
-          onMouseDown={() => dismissToast(activeError.id)}
-        >
-          <div className="center-error-modal" onMouseDown={(e) => e.stopPropagation()}>
-            <div className="center-error-icon">
-              <AlertTriangle className="w-9 h-9" />
+      {activeError && (() => {
+        const info = formatFriendlyError(activeError.text)
+        return (
+          <div
+            className="center-error-backdrop"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="center-error-title"
+            onMouseDown={() => dismissToast(activeError.id)}
+          >
+            <div className="center-error-modal" onMouseDown={(e) => e.stopPropagation()}>
+              <div className="center-error-icon">
+                <AlertTriangle className="w-9 h-9" />
+              </div>
+              <h2 id="center-error-title">Action Cannot Be Completed</h2>
+              <div className="center-error-structured">
+                <div className="ce-row">
+                  <span className="ce-label">Issue</span>
+                  <p>{info.issue}</p>
+                </div>
+                <div className="ce-row">
+                  <span className="ce-label">Reason</span>
+                  <p>{info.reason}</p>
+                </div>
+                <div className="ce-row ce-row-action">
+                  <span className="ce-label">What to do</span>
+                  <p>{info.action}</p>
+                </div>
+              </div>
+              {errors.length > 1 && (
+                <small className="center-error-more">+{errors.length - 1} more issue(s)</small>
+              )}
+              <button
+                type="button"
+                className="center-error-btn"
+                autoFocus
+                onClick={() => dismissToast(activeError.id)}
+              >
+                OK, Got It
+              </button>
             </div>
-            <h2 id="center-error-title">Action Cannot Be Completed</h2>
-            <p className="center-error-text">{activeError.text}</p>
-            {errors.length > 1 && (
-              <small className="center-error-more">+{errors.length - 1} more error(s)</small>
-            )}
-            <button
-              type="button"
-              className="center-error-btn"
-              autoFocus
-              onClick={() => dismissToast(activeError.id)}
-            >
-              OK, Got It
-            </button>
           </div>
-        </div>
-      )}
+        )
+      })()}
     </>
   )
 }
 
-/** Report the result of a database write honestly. */
+/** Show the success message only after the database has accepted every write of this action.
+ *  A rejected write shows its own error through the Toaster. */
 export function reportSave(ok: boolean, successText: string) {
-  if (ok) toast(successText, 'success')
+  if (ok)
+    void writesConfirmed().then((saved) => {
+      if (saved) toast(successText, 'success')
+    })
   else toast('Save failed: database rejected or could not be reached. Nothing was changed.', 'error')
   return ok
 }
@@ -229,10 +355,7 @@ export function Tabs<T extends string>({
 }) {
   const pathname = usePathname()
   const { user } = useAuth()
-  const roles = useCollection<RoleAssignment>('roles')
-  const myEmail = user?.email?.trim().toLowerCase()
-  const myRole = myEmail ? roles.find((r) => r.id === myEmail) : undefined
-  const allowedPages = myRole?.allowedPages || user?.allowedPages
+  const allowedPages = useAllowedPages()
 
   // Live tab-level filtering directly from DB-synced permissions (zero browser storage)
   const visibleTabs = useMemo(
@@ -521,24 +644,10 @@ export function SelectField(
     onChange: (v: string) => void
     options: (string | { value: string; label: string })[]
     placeholder?: string
+    searchPlaceholder?: string
   }
 ) {
-  return (
-    <FieldWrap {...p}>
-      <select value={p.value ?? ''} disabled={p.disabled} onChange={(e) => p.onChange(e.target.value)}>
-        <option value="">{p.placeholder || 'Select…'}</option>
-        {p.options.map((o) => {
-          const v = typeof o === 'string' ? o : o.value
-          const l = typeof o === 'string' ? o : o.label
-          return (
-            <option key={v} value={v}>
-              {l}
-            </option>
-          )
-        })}
-      </select>
-    </FieldWrap>
-  )
+  return <SearchableSelectField {...p} />
 }
 
 export function SearchableSelectField(

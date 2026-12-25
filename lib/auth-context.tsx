@@ -9,14 +9,6 @@ interface AuthContextType {
   isAuthenticated: boolean
   isLoading: boolean
   login: (identifier: string, password: string, rememberMe?: boolean) => Promise<{ success: boolean; error?: string }>
-  signup: (data: {
-    name: string
-    email: string
-    password: string
-    role?: string
-    entity?: string
-    mobile?: string
-  }) => Promise<{ success: boolean; error?: string }>
   logout: () => Promise<void>
   refreshSession: () => Promise<void>
 }
@@ -84,33 +76,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
-  const signup = async (data: {
-    name: string
-    email: string
-    password: string
-    role?: string
-    entity?: string
-    mobile?: string
-  }): Promise<{ success: boolean; error?: string }> => {
-    try {
-      const res = await fetch('/api/auth/signup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify(data),
-      })
-      const json = await res.json().catch(() => ({}))
-      if (!res.ok || !json.user) {
-        return { success: false, error: json.error || 'Failed to create account.' }
-      }
-      setUser(json.user as User)
-      startRealtimeSync()
-      return { success: true }
-    } catch (e: any) {
-      return { success: false, error: e?.message || 'Unable to reach registration server.' }
-    }
-  }
-
   const logout = async () => {
     try {
       await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' })
@@ -131,7 +96,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isAuthenticated: !!user,
         isLoading,
         login,
-        signup,
         logout,
         refreshSession,
       }}

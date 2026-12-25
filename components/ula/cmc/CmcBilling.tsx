@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from 'react'
 import { FileText, Send, BadgeCheck } from 'lucide-react'
-import { EmptyBlock, Chip, GateBox, NoteBanner, reportSave, confirmAction, useUserName, Modal, DateField, TextArea, CheckField } from '../ui'
+import { EmptyBlock, Chip, GateBox, NoteBanner, reportSave, confirmAction, toast, useUserName, Modal, DateField, TextArea, CheckField } from '../ui'
 import { useBeneficiaries, useLots } from '@/lib/ula/data'
 import { useCollection, upsert, patch, newId, logActivity } from '@/lib/ula/storage'
 import { fmtDate, fmtInr, fmtInrShort, today, useSettings } from '@/lib/ula/workflow'
@@ -47,7 +47,7 @@ export function CmcBilling({ visits }: { visits: CmcVisit[] }) {
     }
   }
   const advance = (b: CmcBill, to: CmcBill['status']) => {
-    if (to === 'Submitted' && !b.aeVerified) return alert('The AE must verify the bill before submission.')
+    if (to === 'Submitted' && !b.aeVerified) return toast('The AE must verify this CMC bill before submission.', 'error')
     if (!confirmAction(`Mark Q${b.quarter} bill as ${to}?`)) return
     if (reportSave(patch<CmcBill>('cmcBills', b.id, (x) => ({ ...x, status: to })), `Q${b.quarter} bill ${to.toLowerCase()}`)) logActivity(user, 'Lot', lot.id, `CMC bill Q${b.quarter} ${to}`)
   }

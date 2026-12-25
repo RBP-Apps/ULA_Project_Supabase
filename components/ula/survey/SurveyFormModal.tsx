@@ -27,6 +27,7 @@ import { useBeneficiaries, useLotMap, updateBeneficiary } from '@/lib/ula/data'
 import { deleteFile } from '@/lib/ula/files'
 import {
   surveyGate,
+  surveyRequirements,
   ROOF_TYPES,
   STRUCTURE_TYPES,
   ORIENTATIONS,
@@ -69,7 +70,8 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
   const lot = lots.get(b.lotId)
   const editable = s.status === 'Pending' || s.status === 'Returned'
   const reviewing = b.survey.status === 'Submitted'
-  const missing = surveyGate({ ...b, survey: s })
+  const requirements = surveyRequirements({ ...b, survey: s })
+  const missing = requirements.filter((r) => !r.done).map((r) => r.label)
   const due = lot ? addDays(lot.allotmentDate, settings.sla.surveyDays) : ''
   const isOverdue = Boolean(due && s.status !== 'Accepted' && today() > due)
   const isPendingReturned = s.status === 'Returned' && Boolean(s.returnReason)
@@ -172,7 +174,7 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
               <button type="button" className="outline-btn" onClick={saveDraft}>
                 <Save className="w-4 h-4" /> Save draft
               </button>
-              <button type="button" className="primary-btn" onClick={submit}>
+              <button type="button" className="primary-btn" onClick={submit} disabled={missing.length > 0} title={missing.length ? `${missing.length} item(s) still pending` : undefined}>
                 <Send className="w-4 h-4" /> Submit survey
               </button>
             </>
@@ -208,7 +210,7 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
           {today() > due ? ' This survey is past the tender limit.' : ''}
         </NoteBanner>
       )}
-      {editable && <GateBox missing={missing} okText="All survey items captured — ready to submit" />}
+      {editable && <GateBox missing={missing} title={`${requirements.length - missing.length} of ${requirements.length} survey items completed — ${missing.length} pending`} okText={`All ${requirements.length} survey items captured — ready to submit`} />}
       {reviewing && <NoteBanner>Submitted {fmtDateTime(s.submittedAt)} by {s.surveyor || 'surveyor'}. Review photos and details, then accept or return.</NoteBanner>}
 
       <FormSection title="Site assessment" icon={ClipboardCheck}>

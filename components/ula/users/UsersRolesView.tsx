@@ -39,14 +39,17 @@ import {
   FormSection,
 } from '../ui'
 import { fetchAppUsers, saveAppUser, deleteAppUser } from '@/lib/supabase/repository'
-import { useIps, useIpMap } from '@/lib/ula/data'
+import { useIps, useIpMap, useWarehouses } from '@/lib/ula/data'
 import { useCollection, logActivity, subscribe, syncWithSupabase } from '@/lib/ula/storage'
 import type { RoleAssignment, UlaRole } from '@/lib/ula/types'
 import { ULA_ROLES } from './roles'
 import { navItems, navGroups } from '@/lib/nav-config'
 import { useAuth } from '@/lib/auth-context'
 import {
+  isAdminTitle,
   PAGE_TABS,
+  ROLE_PAGES,
+  effectivePages,
   countPermittedPages,
   getPagePermissionSummary,
   normalizeAllowedPages,
@@ -76,39 +79,28 @@ interface UserModalState {
   appRole: string
   ulaRole: UlaRole | ''
   ipId?: string
+  warehouseId?: string
   active: boolean
   allowedPages: string[]
 }
 
-const ROLE_PAGE_PRESETS: Record<string, string[]> = {
-  'Director / Management': navItems.map((n) => n.path),
-  'Project Head': navItems.map((n) => n.path),
-  'Project Coordinator': [
-    '/dashboard',
-    '/contract-compliance',
-    '/lots',
-    '/work-orders',
-    '/survey',
-    '/portal-update',
-    '/reports',
-    '/users-roles',
-  ],
-  'Survey team / IP surveyor': ['/dashboard', '/survey', '/lots'],
-  'Engineering': ['/dashboard', '/design', '/lots', '/work-orders'],
-  'Purchase / Stores': ['/dashboard', '/material-purchase', '/dispatch', '/lots'],
-  'Dispatch team': ['/dashboard', '/material-purchase', '/dispatch'],
-  'IP (Installation Partner)': ['/dashboard', '/work-orders', '/installation', '/ip-payment'],
-  'QC team': ['/dashboard', '/installation', '/qc', '/work-orders'],
-  'Portal / Sync team': ['/dashboard', '/portal-update', '/jcr-status', '/commissioning'],
-  'Liaison team (district)': ['/dashboard', '/jcr-status', '/commissioning', '/system-info'],
-  'Billing / Accounts': ['/dashboard', '/invoicing', '/payment-tracker', '/ip-payment', '/reports'],
-  'O&M team': ['/dashboard', '/cmc', '/system-info'],
-}
+const ALL_PAGES = navItems.map((n) => n.path)
+const isAdminRole = (role: string) => role === 'Director / Management' || role === 'Project Head'
+/** Everything the role may open; a user can be given less, never more. */
+const roleCap = (role: string) => (isAdminRole(role) ? ALL_PAGES : ROLE_PAGES[role] || ['/dashboard'])
+const MIN_PASSWORD = 10
 
 export function UsersRolesView() {
   const roles = useCollection<RoleAssignment>('roles')
   const ips = useIps()
   const ipMap = useIpMap()
+  const godowns = useWarehouses()
+  /** Pages the user really gets: the saved list limited by the role. */
+  const pagesOf = (u: UserRow) => {
+    const r = roleMap.get(u.email)
+    if (isAdminRole(r?.role || '') || isAdminTitle(u.appRole)) return ALL_PAGES
+    return effectivePages(r?.role, r?.allowedPages?.length ? r.allowedPages : u.allowedPages)
+  }
   const me = useUserName()
   const { user: currentUser } = useAuth()
 
@@ -174,9 +166,7 @@ export function UsersRolesView() {
 
   const assignedCount = users.filter((u) => roleMap.get(u.email)?.active).length
   const fullAccessCount = users.filter((u) => {
-    const r = roleMap.get(u.email)
-    const raw = r?.allowedPages && r.allowedPages.length > 0 ? r.allowedPages : u.allowedPages
-    const info = countPermittedPages(raw, navItems.map((n) => n.path))
+    const info = countPermittedPages(pagesOf(u), navItems.map((n) => n.path))
     return info.pages >= navItems.length && !info.hasPartial
   }).length
 
@@ -195,19 +185,14 @@ export function UsersRolesView() {
       ulaRole: defaultRole,
       ipId: '',
       active: true,
-      allowedPages: ROLE_PAGE_PRESETS[defaultRole] || ['/dashboard'],
+      allowedPages: roleCap(defaultRole),
     })
   }
 
   // Open modal to edit an existing user
   const openEditUser = (u: UserRow) => {
     const r = roleMap.get(u.email)
-    const defaultPages =
-      r?.allowedPages && r.allowedPages.length > 0
-        ? [...r.allowedPages]
-        : u.allowedPages && u.allowedPages.length > 0
-        ? [...u.allowedPages]
-        : navItems.map((n) => n.path)
+    const defaultPages = [...pagesOf(u)]
 
     setModalUser({
       isNew: false,
@@ -220,6 +205,7 @@ export function UsersRolesView() {
       appRole: u.appRole || '',
       ulaRole: (r?.role as UlaRole) || '',
       ipId: r?.ipId || '',
+      warehouseId: r?.warehouseId || '',
       active: r ? r.active : (u.active ?? true),
       allowedPages: defaultPages,
     })
@@ -264,8 +250,8 @@ export function UsersRolesView() {
     if (!name) return toast('Full name is required', 'error')
     if (!email || !email.includes('@')) return toast('Valid email address is required', 'error')
 
-    if (modalUser.isNew && (!modalUser.password || modalUser.password.trim().length < 6)) {
-      return toast('Password must be at least 6 characters long', 'error')
+    if ((modalUser.isNew || modalUser.password) && (modalUser.password || '').trim().length < MIN_PASSWORD) {
+      return toast(`Password must be at least ${MIN_PASSWORD} characters long`, 'error')
     }
 
     if (!modalUser.ulaRole) {
@@ -274,6 +260,10 @@ export function UsersRolesView() {
 
     if (modalUser.ulaRole === 'IP (Installation Partner)' && !modalUser.ipId) {
       return toast('Select the installation partner this user belongs to', 'error')
+    }
+
+    if (modalUser.ulaRole === 'Godown Incharge' && !modalUser.warehouseId) {
+      return toast('Select the godown this user belongs to', 'error')
     }
 
     // Normalize & ensure /dashboard is always permitted
@@ -295,6 +285,7 @@ export function UsersRolesView() {
         active: modalUser.active,
         ulaRole: modalUser.ulaRole as UlaRole,
         ipId: modalUser.ulaRole === 'IP (Installation Partner)' ? modalUser.ipId : undefined,
+        warehouseId: modalUser.ulaRole === 'Godown Incharge' ? modalUser.warehouseId : undefined,
         allowedPages: finalAllowedPages,
       }
       if (modalUser.password?.trim()) {
@@ -404,7 +395,7 @@ export function UsersRolesView() {
   const handleSelectAllPages = () => {
     setModalUser((prev) => {
       if (!prev) return null
-      return { ...prev, allowedPages: navItems.map((n) => n.path) }
+      return { ...prev, allowedPages: roleCap(prev.ulaRole) }
     })
   }
 
@@ -416,7 +407,7 @@ export function UsersRolesView() {
   }
 
   const handleApplyRolePreset = (role: string) => {
-    const preset = ROLE_PAGE_PRESETS[role] || navItems.map((n) => n.path)
+    const preset = roleCap(role)
     setModalUser((prev) => {
       if (!prev) return null
       return { ...prev, allowedPages: preset }
@@ -431,10 +422,9 @@ export function UsersRolesView() {
         ulaRole: role,
         ipId: role === 'IP (Installation Partner)' ? prev.ipId : undefined,
       }
-      // If creating new user, auto-select preset pages for this role
-      if (prev.isNew && ROLE_PAGE_PRESETS[role]) {
-        next.allowedPages = ROLE_PAGE_PRESETS[role]
-      }
+      // Another role opens other pages, so the list starts again from what the role allows
+      next.warehouseId = role === 'Godown Incharge' ? prev.warehouseId : undefined
+      next.allowedPages = roleCap(role)
       return next
     })
   }
@@ -512,7 +502,7 @@ export function UsersRolesView() {
                     <th>Designation</th>
                     <th>Entity</th>
                     <th>ULA Role</th>
-                    <th>Installation Partner</th>
+                    <th>Partner / Godown</th>
                     <th>Page Access</th>
                     <th>Status</th>
                     <th className="text-right sticky-action-header">Actions</th>
@@ -521,13 +511,7 @@ export function UsersRolesView() {
                 <tbody>
                   {paged.slice.map((u) => {
                     const r = roleMap.get(u.email)
-                    const rawAllowed =
-                      r?.allowedPages && r.allowedPages.length > 0
-                        ? r.allowedPages
-                        : u.allowedPages && u.allowedPages.length > 0
-                        ? u.allowedPages
-                        : undefined
-                    const permInfo = countPermittedPages(rawAllowed, navItems.map((n) => n.path))
+                    const permInfo = countPermittedPages(pagesOf(u), navItems.map((n) => n.path))
                     const isFull = permInfo.pages >= navItems.length && !permInfo.hasPartial
 
                     return (
@@ -539,7 +523,7 @@ export function UsersRolesView() {
                         <td data-label="Designation">{u.appRole || '—'}</td>
                         <td data-label="Entity">{u.entity || '—'}</td>
                         <td data-label="ULA Role">{r?.role ? <strong>{r.role}</strong> : <Chip tone="warn">Not assigned</Chip>}</td>
-                        <td data-label="Installation Partner">{r?.ipId ? ipMap.get(r.ipId)?.name || 'Unknown IP' : '—'}</td>
+                        <td data-label="Partner / Godown">{r?.ipId ? ipMap.get(r.ipId)?.name || 'Unknown IP' : r?.warehouseId ? godowns.find((w) => w.id === r.warehouseId)?.name || 'Unknown godown' : '—'}</td>
                         <td data-label="Page Access">
                           {isFull ? (
                             <Chip tone="good">All {navItems.length} Pages</Chip>
@@ -653,7 +637,7 @@ export function UsersRolesView() {
                 type="password"
                 value={modalUser.password || ''}
                 onChange={(v) => setModalUser({ ...modalUser, password: v })}
-                placeholder={modalUser.isNew ? 'Minimum 6 characters' : 'Leave blank to keep existing password'}
+                placeholder={modalUser.isNew ? `Minimum ${MIN_PASSWORD} characters` : 'Leave blank to keep existing password'}
               />
               <TextField
                 label="Mobile Number"
@@ -706,6 +690,16 @@ export function UsersRolesView() {
               )}
             </div>
 
+            {modalUser.ulaRole === 'Godown Incharge' && (
+              <SelectField
+                label="Godown"
+                required
+                value={modalUser.warehouseId || ''}
+                onChange={(v) => setModalUser({ ...modalUser, warehouseId: v })}
+                options={godowns.map((w) => ({ value: w.id, label: w.name }))}
+                hint="User sees and moves only this godown’s stock"
+              />
+            )}
             {modalUser.ulaRole === 'IP (Installation Partner)' && (
               <div style={{ marginTop: 8 }}>
                 <CheckField
@@ -724,7 +718,7 @@ export function UsersRolesView() {
             aside={
               <div className="row" style={{ gap: 6 }}>
                 <button type="button" className="outline-btn btn-sm" onClick={handleSelectAllPages}>
-                  <CheckSquare className="w-3.5 h-3.5 mr-1" /> Select All ({navItems.length})
+                  <CheckSquare className="w-3.5 h-3.5 mr-1" /> Select all allowed
                 </button>
                 <button type="button" className="outline-btn btn-sm" onClick={handleDeselectAllPages}>
                   <Square className="w-3.5 h-3.5 mr-1" /> Clear All
@@ -742,12 +736,15 @@ export function UsersRolesView() {
             }
           >
             <p className="muted" style={{ fontSize: 11, marginBottom: 12 }}>
-              Check the pages you want to show to this user. Unchecked pages will be hidden from their sidebar and access will be restricted.
+              Check the pages you want to show to this user. Pages outside the selected role are not listed: the server refuses them for every user of that role.
             </p>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               {navGroups.map((group) => {
-                const groupItems = navItems.filter((n) => n.group === group)
+                const cap = roleCap(modalUser.ulaRole)
+                const inRole = (path: string) => cap.some((c) => c === path || c.startsWith(`${path}::`))
+                const groupItems = navItems.filter((n) => n.group === group && inRole(n.path))
+                if (!groupItems.length) return null
                 const allGroupChecked = groupItems.every(
                   (n) => getPagePermissionSummary(n.path, modalUser.allowedPages).state === 'all'
                 )
@@ -786,7 +783,7 @@ export function UsersRolesView() {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                       {groupItems.map((item) => {
                         const sum = getPagePermissionSummary(item.path, modalUser.allowedPages)
-                        const tabs = PAGE_TABS[item.path] || []
+                        const tabs = (PAGE_TABS[item.path] || []).filter((t) => cap.includes(item.path) || cap.includes(tabKey(item.path, t)))
                         const isExpanded = !!expandedPages[item.path]
                         const Icon = item.icon
                         const checked = sum.state === 'all'

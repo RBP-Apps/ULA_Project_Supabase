@@ -2,9 +2,9 @@
 
 import React, { useMemo, useState } from 'react'
 import { Truck, Save, Send, Printer, Lock } from 'lucide-react'
-import { Modal, TextField, NumberField, FormSection, EmptyBlock, Chip, GateBox, NoteBanner, usePaged, Pager, confirmAction, reportSave, toast, useUserName, SerialBadge, RegDateCell } from '../ui'
-import { useDispatches, useLots, useBeneficiaries, useIps, useWarehouses, useBomTemplates, useItems, useStockMoves, usePurchaseOrders, useContractSerial, updateBeneficiaries } from '@/lib/ula/data'
-import { upsert, upsertMany, newId, logActivity } from '@/lib/ula/storage'
+import { Modal, TextField, NumberField, FormSection, EmptyBlock, Chip, GateBox, NoteBanner, usePaged, Pager, confirmAction, toast, useUserName, SerialBadge, RegDateCell } from '../ui'
+import { useDispatches, useLots, useBeneficiaries, useIps, useWarehouses, useBomTemplates, useItems, useStockMoves, usePurchaseOrders, useContractSerial, updateBeneficiariesAsync } from '@/lib/ula/data'
+import { upsertAsync, upsertManyAsync, logActivity } from '@/lib/ula/storage'
 import { fmtDate, fmtDateTime, nowIso, today } from '@/lib/ula/workflow'
 import type { Beneficiary, Dispatch, StockMove } from '@/lib/ula/types'
 import { bomForSites, moduleQtyPerSite, stockBalance } from '../material/stock'
@@ -205,7 +205,7 @@ function DispatchModal({ dispatch, onClose }: { dispatch: Dispatch; onClose: () 
   }
 
   const writeBens = (final: boolean, at: string) =>
-    updateBeneficiaries(
+    updateBeneficiariesAsync(
       sites.map((b) => b.id),
       (b) => {
         const d = drafts[b.id]
@@ -225,18 +225,30 @@ function DispatchModal({ dispatch, onClose }: { dispatch: Dispatch; onClose: () 
       final ? `Dispatched on ${dispatch.dispatchNo} (vehicle ${v.vehicleNo}); serials locked` : undefined
     )
 
-  const saveDraft = () => {
-    const ok = upsert('dispatches', { ...dispatch, ...v }) && writeBens(false, '')
-    if (reportSave(ok, 'Draft saved — serials are not locked until the vehicle is dispatched')) logActivity(user, 'Dispatch', dispatch.id, 'Loading draft saved')
+  const [saving, setSaving] = useState(false)
+
+  const saveDraft = async () => {
+    if (saving) return
+    setSaving(true)
+    const ok = (await upsertAsync('dispatches', { ...dispatch, ...v })) && (await writeBens(false, ''))
+    setSaving(false)
+    if (!ok) return
+    toast('Draft saved — serials are not locked until the vehicle is dispatched', 'success')
+    logActivity(user, 'Dispatch', dispatch.id, 'Loading draft saved')
   }
 
-  const markDispatched = () => {
+  const markDispatched = async () => {
+    if (saving) return
     if (gateFail.length || problems.length) return toast('Resolve the listed items first', 'error')
     if (!confirmAction(`Dispatch ${dispatch.dispatchNo} with ${sites.length} sites? Serial numbers will be locked to each beneficiary.`)) return
     const at = nowIso()
-    const stockOut: StockMove[] = bom.lines.map((l) => ({ id: newId('SM'), date: today(), itemCode: l.itemCode, warehouseId: dispatch.warehouseId, qty: -l.qty, refType: 'Dispatch', refId: dispatch.id, remarks: `${dispatch.dispatchNo} · challan ${v.challanNo}` }))
-    const ok = upsertMany('stockMoves', stockOut) && writeBens(true, at) && upsert('dispatches', { ...dispatch, ...v, status: 'Dispatched', dispatchedAt: at })
-    if (reportSave(ok, `${dispatch.dispatchNo} dispatched — receipt expected from the IP`)) {
+    const stockOut: StockMove[] = bom.lines.map((l) => ({ id: `SM-DSP-${dispatch.id}-${l.itemCode}`, date: today(), itemCode: l.itemCode, warehouseId: dispatch.warehouseId, qty: -l.qty, refType: 'Dispatch', refId: dispatch.id, remarks: `${dispatch.dispatchNo} · challan ${v.challanNo}` }))
+    // Fixed stock ids: trying again after a failure never deducts the material twice
+    setSaving(true)
+    const ok = (await upsertManyAsync('stockMoves', stockOut)) && (await writeBens(true, at)) && (await upsertAsync('dispatches', { ...dispatch, ...v, status: 'Dispatched', dispatchedAt: at }))
+    setSaving(false)
+    if (ok) {
+      toast(`${dispatch.dispatchNo} dispatched — receipt expected from the IP`, 'success')
       logActivity(user, 'Dispatch', dispatch.id, `Dispatched: vehicle ${v.vehicleNo}, challan ${v.challanNo}, invoice ${v.invoiceNo}, e-way ${v.ewayBillNo}`)
       onClose()
     }
@@ -284,11 +296,11 @@ function DispatchModal({ dispatch, onClose }: { dispatch: Dispatch; onClose: () 
           </button>
           {!locked && (
             <>
-              <button type="button" className="outline-btn" onClick={saveDraft}>
+              <button type="button" className="outline-btn" disabled={saving} onClick={() => void saveDraft()}>
                 <Save className="w-4 h-4" /> Save draft
               </button>
-              <button type="button" className="primary-btn" disabled={gateFail.length > 0 || problems.length > 0} onClick={markDispatched}>
-                <Send className="w-4 h-4" /> Mark dispatched
+              <button type="button" className="primary-btn" disabled={saving || gateFail.length > 0 || problems.length > 0} onClick={() => void markDispatched()}>
+                <Send className="w-4 h-4" /> {saving ? 'Saving…' : 'Mark dispatched'}
               </button>
             </>
           )}

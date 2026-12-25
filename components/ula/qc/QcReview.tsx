@@ -4,7 +4,7 @@ import React, { useState } from 'react'
 import { CheckCircle2, XCircle, CheckSquare, Square, Camera } from 'lucide-react'
 import { Modal, FormSection, PhotoSlots, Thumb, FileChip, CheckField, TextArea, Chip, toast, reportSave, confirmAction, useUserName } from '../ui'
 import { updateBeneficiary, useLotMap, useIpMap } from '@/lib/ula/data'
-import { INSTALL_CHECKLIST, INSTALL_PHOTOS, nowIso, fmtDate, fmtDateTime, useSettings, hoursSince } from '@/lib/ula/workflow'
+import { INSTALL_CHECKLIST, INSTALL_PHOTOS, distanceMeters, nowIso, fmtDate, fmtDateTime, useSettings, hoursSince } from '@/lib/ula/workflow'
 import type { Beneficiary, QcEvent } from '@/lib/ula/types'
 
 /** Photos beside the checklist; accept or reject with reason. Read-only unless the site is waiting at QC. */
@@ -23,6 +23,13 @@ export function QcReview({ b, onClose }: { b: Beneficiary; onClose: () => void }
   const extraSerials = i.moduleSerialsScanned.filter((s) => !b.moduleSerials.includes(s))
   const invOk = !!b.inverterSerial && i.inverterSerialScanned === b.inverterSerial
   const prOk = i.prReading >= settings.minPrCommissioning
+
+  // Distance of the installation photos from the surveyed location (test report point 11)
+  const at = (p?: { lat?: number; lng?: number }) => (typeof p?.lat === 'number' && typeof p?.lng === 'number' ? { lat: p.lat, lng: p.lng } : null)
+  const surveyAt = b.survey.photos.map(at).find(Boolean) || null
+  const installPhotos = Object.values(i.photos || {}).flat().filter(Boolean) as { lat?: number; lng?: number }[]
+  const distances = surveyAt ? installPhotos.map(at).filter(Boolean).map((p) => distanceMeters(surveyAt, p!)) : []
+  const noGps = installPhotos.filter((p) => !at(p)).length
 
   const record = (result: QcEvent['result']) => {
     const ev: QcEvent = { at: nowIso(), result, by: user, remarks: reason.trim(), physicalVisit: visit }
@@ -124,6 +131,11 @@ export function QcReview({ b, onClose }: { b: Beneficiary; onClose: () => void }
                 <Tick ok={b.moduleSerials.length > 0 && !missingSerials.length && !extraSerials.length} /> Module serials: {i.moduleSerialsScanned.length} scanned / {b.moduleSerials.length} dispatched
                 {missingSerials.length > 0 && <Chip tone="bad">missing {missingSerials.join(', ')}</Chip>}
                 {extraSerials.length > 0 && <Chip tone="bad">unexpected {extraSerials.join(', ')}</Chip>}
+              </div>
+              <div className="row" style={{ flexWrap: 'wrap' }}>
+                Photo location: {distances.length ? `farthest installation photo is ${Math.max(...distances).toLocaleString('en-IN')} m from the survey photos` : 'distance cannot be checked'}
+                {!surveyAt && <Chip tone="bad">survey photos have no GPS</Chip>}
+                {noGps > 0 && <Chip tone="bad">{noGps} installation photo(s) without GPS</Chip>}
               </div>
               <div className="row" style={{ flexWrap: 'nowrap' }}>
                 <Tick ok={invOk} /> Inverter: {i.inverterSerialScanned || '—'} (dispatched {b.inverterSerial || '—'})

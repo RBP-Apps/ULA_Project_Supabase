@@ -87,7 +87,18 @@ export function WorkOrdersView() {
     if (reportSave(true, `${w.woNo} declined; ${sites.length} site(s) are unassigned again`)) logActivity(user, 'WorkOrder', w.id, `Declined: ${reason}`)
   }
   const close = (w: WorkOrder, done: number, total: number) => {
-    if (done < total) return toast(`${total - done} site(s) are not yet commissioned or dropped`, 'error')
+    if (done < total) {
+      const pending = siteList(w).filter((b) => !['Commissioned', 'Dropped'].includes(stageOf(b)))
+      const preview = pending
+        .slice(0, 3)
+        .map((b) => `${b.name} (currently at: ${stageOf(b)})`)
+        .join(', ')
+      const more = pending.length > 3 ? ` and ${pending.length - 3} more` : ''
+      return toast(
+        `${total - done} site(s) are not yet commissioned or dropped: ${preview}${more}.`,
+        'error'
+      )
+    }
     if (!confirmAction(`Close ${w.woNo}?`)) return
     if (reportSave(patch<WorkOrder>('workOrders', w.id, (x) => ({ ...x, status: 'Closed' })), `${w.woNo} closed`)) logActivity(user, 'WorkOrder', w.id, 'Closed')
   }

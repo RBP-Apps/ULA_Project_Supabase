@@ -4,7 +4,7 @@
 import crypto from 'crypto'
 import { NextResponse } from 'next/server'
 import { dbSelect } from './supabase'
-import { isPagePermitted, isTabPermitted } from '@/lib/permissions'
+import { effectivePages, isAdminTitle, isPagePermitted, isTabPermitted } from '@/lib/permissions'
 
 export const SESSION_COOKIE_NAME = 'surya_setu_session'
 const DEFAULT_MAX_AGE = 60 * 60 * 24 * 7 // 7 days
@@ -15,6 +15,8 @@ interface SessionPayload {
   userId: string
   email: string
   exp: number
+  /** Fingerprint of the password: changing the password ends every older session. */
+  pv: string
 }
 
 export interface AuthenticatedUser {
@@ -28,16 +30,14 @@ export interface AuthenticatedUser {
   active: boolean
   ulaRole?: string
   ipId?: string
+  warehouseId?: string
   allowedPages?: string[]
   isAdmin: boolean
 }
 
 function getSessionSecret(): string {
-  const secret =
-    process.env.AUTH_SESSION_SECRET ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    ''
+  // Never fall back to the public Supabase key: anyone could then sign their own admin session.
+  const secret = process.env.AUTH_SESSION_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || ''
   if (!secret) {
     throw new Error('AUTH_SESSION_SECRET is not configured on the server.')
   }
@@ -88,12 +88,17 @@ export function verifyPassword(plain: string, stored: string | null | undefined)
   return crypto.timingSafeEqual(a, b)
 }
 
-export function signSession(userId: string, email: string, rememberMe = true): { token: string; maxAge: number } {
+function passwordFingerprint(storedPassword: string): string {
+  return crypto.createHmac('sha256', getSessionSecret()).update(`pw:${storedPassword}`).digest('hex').slice(0, 24)
+}
+
+export function signSession(userId: string, email: string, storedPassword: string, rememberMe = true): { token: string; maxAge: number } {
   const maxAge = rememberMe ? REMEMBER_MAX_AGE : SHORT_MAX_AGE
   const payload: SessionPayload = {
     userId,
     email: email.toLowerCase(),
     exp: Math.floor(Date.now() / 1000) + maxAge,
+    pv: passwordFingerprint(storedPassword),
   }
   const encodedPayload = base64UrlEncode(JSON.stringify(payload))
   const sig = crypto
@@ -168,11 +173,9 @@ function readCookieFromRequest(req: Request, name: string): string | undefined {
 }
 
 export function computeIsAdmin(appRole?: string, ulaRole?: string): boolean {
-  const r = (appRole || '').toLowerCase()
   const u = (ulaRole || '').toLowerCase()
   return (
-    r.includes('admin') ||
-    r.includes('director') ||
+    isAdminTitle(appRole) ||
     u === 'director / management' ||
     u === 'project head'
   )
@@ -181,7 +184,8 @@ export function computeIsAdmin(appRole?: string, ulaRole?: string): boolean {
 export function sanitizeUser(dbUser: any, roleRow?: any): AuthenticatedUser {
   const appRole = String(dbUser.role || 'User')
   const ulaRole = roleRow?.role ? String(roleRow.role) : undefined
-  const allowedPagesRaw =
+  const isAdmin = computeIsAdmin(appRole, ulaRole)
+  const savedPages =
     Array.isArray(roleRow?.allowed_pages) && roleRow.allowed_pages.length > 0
       ? roleRow.allowed_pages
       : Array.isArray(dbUser.allowed_pages) && dbUser.allowed_pages.length > 0
@@ -200,8 +204,9 @@ export function sanitizeUser(dbUser: any, roleRow?: any): AuthenticatedUser {
     active: roleRow ? roleRow.active !== false && dbUser.active !== false : dbUser.active !== false,
     ulaRole,
     ipId: roleRow?.ip_id ? String(roleRow.ip_id) : undefined,
-    allowedPages: allowedPagesRaw,
-    isAdmin: computeIsAdmin(appRole, ulaRole),
+    warehouseId: roleRow?.warehouse_id ? String(roleRow.warehouse_id) : undefined,
+    allowedPages: isAdmin ? ['*'] : effectivePages(ulaRole, savedPages),
+    isAdmin,
   }
 }
 
@@ -218,6 +223,7 @@ export async function getAuthenticatedUser(req: Request): Promise<AuthenticatedU
   if (userRes.error || !userRes.data || userRes.data.length === 0) return null
 
   const dbUser = userRes.data[0]
+  if (payload.pv !== passwordFingerprint(String(dbUser.password_hash || ''))) return null
   const roleRes = await dbSelect<any[]>('role_assignments', {
     query: `id=eq.${encodeURIComponent(email)}`,
     limit: 1,
@@ -240,8 +246,12 @@ const COLLECTION_ROUTE_MAP: Record<string, string[]> = {
   warehouses: ['/settings', '/material-purchase', '/dispatch'],
   items: ['/settings', '/material-purchase'],
   bomTemplates: ['/settings', '/material-purchase', '/dispatch'],
-  purchaseOrders: ['/material-purchase', '/dispatch', '/invoicing'],
+  purchaseOrders: ['/material-purchase', '/invoicing'],
   stockMoves: ['/material-purchase', '/dispatch'],
+  stockTransfers: ['/material-purchase'],
+  stockReturns: ['/material-purchase'],
+  stockCounts: ['/material-purchase'],
+  stockMinLevels: ['/material-purchase'],
   dispatches: ['/dispatch', '/installation', '/invoicing'],
   dockets: ['/invoicing', '/payment-tracker'],
   payments: ['/payment-tracker', '/invoicing'],
@@ -263,15 +273,15 @@ const PARTNER_BLOCKED = new Set(['contracts', 'dockets', 'payments', 'purchaseOr
 const TAB_OF_COLLECTION: Record<string, string> = {
   'ips /settings': 'Installation Partners', 'warehouses /settings': 'Warehouses', 'items /settings': 'Items & BOM', 'bomTemplates /settings': 'Items & BOM',
   'cmcVisits /cmc': 'Visit log', 'tickets /cmc': 'Complaints', 'cmcBills /cmc': 'CMC billing', 'handovers /cmc': 'Handover',
-  'purchaseOrders /material-purchase': 'Purchase Orders', 'stockMoves /material-purchase': 'Stock', 'activity /reports': 'Activity log',
+  'purchaseOrders /material-purchase': 'Purchase Orders', 'stockMoves /material-purchase': 'Stock',
+  'stockTransfers /material-purchase': 'Transfers', 'stockReturns /material-purchase': 'IP Returns', 'stockCounts /material-purchase': 'Stock Count', 'stockMinLevels /material-purchase': 'Stock', 'activity /reports': 'Activity log',
 }
 
-/** Read permission used by the AI assistant: follows the pages and tabs the user is allowed to open. */
+/** Read permission: follows the pages and tabs the user is allowed to open. */
 export function canReadCollection(user: AuthenticatedUser, collection: string): boolean {
   if (user.isAdmin) return true
   if (user.ulaRole === 'IP (Installation Partner)' && PARTNER_BLOCKED.has(collection)) return false
   if (collection === 'roles') return canManageUsers(user)
-  if (!user.allowedPages || user.allowedPages.length === 0 || user.allowedPages.includes('*')) return true
   return (COLLECTION_ROUTE_MAP[collection] || []).some((r) => {
     const tab = TAB_OF_COLLECTION[`${collection} ${r}`]
     return tab ? isTabPermitted(r, tab, user.allowedPages) : isPagePermitted(r, user.allowedPages)
@@ -280,7 +290,6 @@ export function canReadCollection(user: AuthenticatedUser, collection: string): 
 
 export function canManageUsers(user: AuthenticatedUser): boolean {
   if (user.isAdmin) return true
-  if (user.ulaRole === 'Project Coordinator') return true
   if (isPagePermitted('/users-roles', user.allowedPages, user.isAdmin)) return true
   return false
 }
@@ -288,38 +297,6 @@ export function canManageUsers(user: AuthenticatedUser): boolean {
 export function canWriteSettings(user: AuthenticatedUser): boolean {
   if (user.isAdmin) return true
   return isPagePermitted('/settings', user.allowedPages, user.isAdmin)
-}
-
-export function canWriteCollection(user: AuthenticatedUser, collection: string): boolean {
-  if (collection === 'activity') return true
-  if (collection === 'roles') return canManageUsers(user)
-  if (collection === 'settings') return canWriteSettings(user)
-  if (user.isAdmin) return true
-  if (!user.allowedPages || user.allowedPages.length === 0 || user.allowedPages.includes('*')) return true
-
-  const routes = COLLECTION_ROUTE_MAP[collection] || []
-  return routes.some((r) => isPagePermitted(r, user.allowedPages, user.isAdmin))
-}
-
-export function canDeleteCollection(user: AuthenticatedUser, collection: string): boolean {
-  if (collection === 'activity') return user.isAdmin
-  return canWriteCollection(user, collection)
-}
-
-/** Scope sensitive collections to the partner's own records when signed in as an IP user. */
-export function scopeRecordsForUser<T extends Record<string, any>>(
-  user: AuthenticatedUser,
-  collection: string,
-  records: T[]
-): T[] {
-  if (user.ulaRole !== 'IP (Installation Partner)' || !user.ipId) return records
-  if (collection === 'workOrders' || collection === 'dispatches' || collection === 'ipBills') {
-    return records.filter((r) => r.ipId === user.ipId)
-  }
-  if (collection === 'beneficiaries') {
-    return records.filter((r) => r.ipId === user.ipId)
-  }
-  return records
 }
 
 /** Score identifier match for login (email, username, id, email prefix, name, mobile). */

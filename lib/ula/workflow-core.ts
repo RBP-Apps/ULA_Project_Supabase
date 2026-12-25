@@ -155,6 +155,23 @@ export function mergeSettings(s: Partial<Settings> | null): Settings {
   }
 }
 
+// ---------------- project limits (test report points 9 and 12) ----------------
+
+/** System sizes allowed in this project. */
+export const ALLOWED_KW = [1, 2]
+
+/** CSPDCL consumer (BP) numbers have 10 digits. Returns the problem, or null. */
+export function bpNumberError(bp: string): string | null {
+  const v = (bp || '').trim()
+  if (!v) return 'Consumer (BP) number is missing'
+  return /^\d{10}$/.test(v) ? null : `Consumer (BP) number "${v}" is not valid (10 digits needed)`
+}
+
+export function sameDistrict(a?: string, b?: string): boolean {
+  const norm = (s?: string) => (s || '').trim().replace(/\s+/g, ' ').toLowerCase()
+  return norm(a) === norm(b)
+}
+
 // ---------------- rates & values ----------------
 
 /**
@@ -426,13 +443,60 @@ export const STAGE_TONE: Record<Stage, string> = {
   Dropped: 'Rejected',
 }
 
+/** Refuses work saved ahead of its stage. Checks only what this save adds, so old records stay editable. */
+export function stageOrderError(before: Beneficiary | undefined, after: Beneficiary): string | null {
+  const stage = stageOf(after)
+  const reached = stage === 'Dropped' ? -1 : STAGES.indexOf(stage)
+  const changed = (get: (b: Beneficiary) => unknown) => Boolean(get(after)) && get(after) !== (before ? get(before) : undefined)
+  const isNew = (get: (b: Beneficiary) => unknown) => Boolean(get(after)) && !(before && get(before))
+  const steps: [boolean, Stage, string][] = [
+    [after.design?.status === 'Submitted' && changed((b) => b.design?.status), 'Design', 'Design cannot be submitted'],
+    [after.design?.status === 'Approved' && changed((b) => b.design?.status), 'Awaiting Dispatch', 'Design cannot be approved'],
+    [isNew((b) => b.dispatchedAt), 'In Transit', 'Material cannot be dispatched'],
+    [isNew((b) => b.received), 'Installation', 'Material cannot be received'],
+    [after.installation?.status === 'Submitted' && changed((b) => b.installation?.status), 'QC', 'Installation cannot be submitted'],
+    [after.qc?.status === 'Passed' && changed((b) => b.qc?.status), 'Portal Update', 'QC cannot be passed'],
+    [isNew((b) => b.portal?.uploadedAt), 'Inspection', 'Portal upload cannot be recorded'],
+    [isNew((b) => b.commissioning?.inspectionDate), 'Inspection', 'Inspection cannot be recorded'],
+    [isNew((b) => b.commissioning?.commissionedDate), 'Commissioning', 'Commissioning cannot be recorded'],
+  ]
+  const bad = steps.find(([added, needs]) => added && reached < STAGES.indexOf(needs))
+  return bad ? `${bad[2]}: this site is still at the ${stage} stage.` : null
+}
+
 // ---------------- gates (return list of missing items; empty = gate open) ----------------
 
-export function surveyGate(b: Beneficiary): string[] {
+export interface GateItem {
+  label: string
+  done: boolean
+}
+
+/** Every item the survey must carry (PDF: stage 2 gate, Survey module and the 22-item checklist). */
+export function surveyRequirements(b: Beneficiary): GateItem[] {
   const s = b.survey
-  const m: string[] = []
-  if (s.feasible === 'No' && !s.feasibilityRemarks.trim()) m.push('Reason for non-feasibility')
-  return m
+  const photos = s.photos?.length || 0
+  const items: GateItem[] = [
+    { label: 'Survey date', done: !!s.surveyDate },
+    { label: 'Roof type', done: !!s.roofType },
+    { label: 'Usable roof area', done: Number(s.usableArea) > 0 },
+    { label: 'Shade assessment', done: !!s.shade },
+    { label: 'Orientation', done: !!s.orientation },
+    { label: 'Structure type', done: !!s.structureType },
+    { label: 'Existing rooftop solar declaration', done: !!s.existingRts },
+    { label: 'Feasibility decision', done: !!s.feasible },
+    { label: 'Latest electricity bill', done: !!s.electricityBill },
+    {
+      label: `Pre-installation geotagged photos: roof, space, shade obstacles (${Math.min(photos, SURVEY_PHOTO_MIN)} of ${SURVEY_PHOTO_MIN})`,
+      done: photos >= SURVEY_PHOTO_MIN && s.photos.every((p) => typeof p.lat === 'number' && typeof p.lng === 'number'),
+    },
+    { label: 'Consumer signature', done: !!s.consumerSigned && !!s.signature },
+  ]
+  if (s.feasible === 'No') items.push({ label: 'Reason for non-feasibility', done: !!(s.feasibilityRemarks || '').trim() })
+  return items
+}
+
+export function surveyGate(b: Beneficiary): string[] {
+  return surveyRequirements(b).filter((i) => !i.done).map((i) => i.label)
 }
 
 export function designGate(b: Beneficiary): string[] {
@@ -703,6 +767,21 @@ export function summarizeLot(
     allCommissioned,
     status,
   }
+}
+
+/** LD text for screens and reports. A late lot without an approved rate never shows as ₹0. */
+export function ldLabel(s: Pick<LotSummary, 'ldWeeks' | 'ldAmount' | 'unsupportedSites' | 'unsupportedKwList'>, fmt: (n: number) => string): string {
+  if (!s.ldWeeks) return '—'
+  const missing = s.unsupportedSites ? `rate missing${s.unsupportedKwList.length ? ` for ${s.unsupportedKwList.join(', ')} kW` : ''}` : ''
+  if (!s.ldAmount) return missing ? missing.charAt(0).toUpperCase() + missing.slice(1) : '—'
+  return missing ? `${fmt(s.ldAmount)} + ${missing}` : fmt(s.ldAmount)
+}
+
+/** Distance in metres between two GPS points. */
+export function distanceMeters(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+  const rad = Math.PI / 180
+  const h = Math.sin(((b.lat - a.lat) * rad) / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(((b.lng - a.lng) * rad) / 2) ** 2
+  return Math.round(2 * 6_371_000 * Math.asin(Math.sqrt(h)))
 }
 
 /** Total LD for a package, capped at ldCapPercent of contract value, separating accrued, refund-eligible, and net LD. */

@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import { navItems, navGroups } from '@/lib/nav-config'
 import { useAuth } from '@/lib/auth-context'
-import { useMyRole } from '@/components/ula/users/roles'
+import { useAllowedPages } from '@/components/ula/users/roles'
 import { isPagePermitted } from '@/lib/permissions'
 
 interface SidebarProps {
@@ -25,10 +25,9 @@ interface SidebarProps {
 export function Sidebar({ collapsed, mobileOpen, onCloseMobile }: SidebarProps) {
   const pathname = usePathname()
   const { user, logout } = useAuth()
-  const myRole = useMyRole()
   const navRef = React.useRef<HTMLElement>(null)
 
-  const allowed = myRole?.allowedPages || user?.allowedPages
+  const allowed = useAllowedPages()
 
   const isAllowed = (path: string) => isPagePermitted(path, allowed, user?.isAdmin)
 

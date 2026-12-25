@@ -3,7 +3,7 @@
 import React, { useMemo } from 'react'
 import { Search } from 'lucide-react'
 import { RegDateRangeFilter, matchesRegDate } from '../ui'
-import { getContractSerialForLot } from '@/lib/ula/data'
+import { matchesBeneficiaryGlobalSearch } from '@/lib/ula/data'
 import type { Beneficiary, Lot, InstallationPartner } from '@/lib/ula/types'
 
 export interface QueueFilterState {
@@ -18,10 +18,9 @@ export interface QueueFilterState {
 export const EMPTY_FILTER: QueueFilterState = { q: '', lotId: '', district: '', ipId: '', fromDate: '', toDate: '' }
 
 export function applyQueueFilter(list: Beneficiary[], f: QueueFilterState) {
-  const t = f.q.trim().toLowerCase()
   return list.filter(
     (b) =>
-      (!t || [getContractSerialForLot(b.lotId), b.serialNo, b.referenceNo, b.id, b.appNo, b.name, b.consumerNo, b.mobile, b.subDivision].some((x) => x?.toLowerCase().includes(t))) &&
+      matchesBeneficiaryGlobalSearch(b, f.q) &&
       (!f.lotId || b.lotId === f.lotId) &&
       (!f.district || b.district === f.district) &&
       (!f.ipId || (f.ipId === '__none' ? !b.ipId : b.ipId === f.ipId)) &&
@@ -50,7 +49,7 @@ export function QueueFilters({
     <div className="toolbar-row">
       <div className="search-box table-search grow">
         <Search className="w-4 h-4 text-slate-400" />
-        <input placeholder="Search serial no., app no., name, consumer no., mobile…" value={value.q} onChange={(e) => onChange({ ...value, q: e.target.value })} />
+        <input placeholder="Global search: name, app no., mobile, lot, serial, IP, WO, district, status…" value={value.q} onChange={(e) => onChange({ ...value, q: e.target.value })} />
       </div>
       <div className="row">
         <select className="filter-select" value={value.lotId} onChange={(e) => onChange({ ...value, lotId: e.target.value })} aria-label="Lot">

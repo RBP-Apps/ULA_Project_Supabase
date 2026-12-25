@@ -32,7 +32,7 @@ import { patch, logActivity } from '@/lib/ula/storage'
 import { stageOf, useSettings, addDays, daysBetween, today, fmtDate, fmtDateTime, siteDueDate, downloadCsv, summarizeLot } from '@/lib/ula/workflow'
 import type { Beneficiary, Lot } from '@/lib/ula/types'
 
-const TABS = ['To survey', 'Awaiting review', 'CSPDCL review', 'Dropped', 'Lot feasibility reports'] as const
+const TABS = ['To survey', 'Awaiting review', 'CSPDCL review', 'Approved', 'Dropped', 'Lot feasibility reports'] as const
 type Tab = (typeof TABS)[number]
 
 export function SurveyView() {
@@ -64,14 +64,16 @@ export function SurveyView() {
     const toSurvey: Beneficiary[] = []
     const awaiting: Beneficiary[] = []
     const cspdcl: Beneficiary[] = []
+    const approved: Beneficiary[] = []
     const dropped: Beneficiary[] = []
     inScope.forEach((b) => {
       const st = stageOf(b)
       if (st === 'Survey') (b.survey.status === 'Submitted' ? awaiting : toSurvey).push(b)
       else if (st === 'CSPDCL Review') cspdcl.push(b)
       else if (st === 'Dropped') dropped.push(b)
+      else if (b.survey.status === 'Accepted') approved.push(b)
     })
-    return { toSurvey, awaiting, cspdcl, dropped }
+    return { toSurvey, awaiting, cspdcl, approved, dropped }
   }, [inScope])
 
   const surveyDue = (b: Beneficiary) => {
@@ -88,7 +90,18 @@ export function SurveyView() {
   const overdue = buckets.toSurvey.concat(buckets.awaiting).filter((b) => today() > surveyDue(b)).length
   const blocked = buckets.toSurvey.filter((b) => !assigned(b)).length
 
-  const current = tab === 'To survey' ? buckets.toSurvey : tab === 'Awaiting review' ? buckets.awaiting : tab === 'CSPDCL review' ? buckets.cspdcl : tab === 'Dropped' ? buckets.dropped : []
+  const current =
+    tab === 'To survey'
+      ? buckets.toSurvey
+      : tab === 'Awaiting review'
+      ? buckets.awaiting
+      : tab === 'CSPDCL review'
+      ? buckets.cspdcl
+      : tab === 'Approved'
+      ? buckets.approved
+      : tab === 'Dropped'
+      ? buckets.dropped
+      : []
   const rows = applyQueueFilter(current, filter).sort(
     (a, b) =>
       (b.createdAt || b.updatedAt || b.survey.surveyDate || '').localeCompare(a.createdAt || a.updatedAt || a.survey.surveyDate || '') ||
@@ -110,10 +123,11 @@ export function SurveyView() {
         <MiniStat label="Past D5 tender limit" value={overdue} tone={overdue ? 'bad' : 'good'} />
         <MiniStat label="Awaiting review" value={buckets.awaiting.length} active={tab === 'Awaiting review'} onClick={() => setTab('Awaiting review')} />
         <MiniStat label="With CSPDCL (not feasible)" value={buckets.cspdcl.length} tone={buckets.cspdcl.length ? 'warn' : undefined} active={tab === 'CSPDCL review'} onClick={() => setTab('CSPDCL review')} />
+        <MiniStat label="Approved" value={buckets.approved.length} tone="good" active={tab === 'Approved'} onClick={() => setTab('Approved')} />
         <MiniStat label="Dropped" value={buckets.dropped.length} active={tab === 'Dropped'} onClick={() => setTab('Dropped')} />
       </div>
 
-      <Tabs tabs={TABS} value={tab} onChange={setTab} counts={{ 'To survey': buckets.toSurvey.length, 'Awaiting review': buckets.awaiting.length, 'CSPDCL review': buckets.cspdcl.length, Dropped: buckets.dropped.length, 'Lot feasibility reports': lockedLots.length }} />
+      <Tabs tabs={TABS} value={tab} onChange={setTab} counts={{ 'To survey': buckets.toSurvey.length, 'Awaiting review': buckets.awaiting.length, 'CSPDCL review': buckets.cspdcl.length, Approved: buckets.approved.length, Dropped: buckets.dropped.length, 'Lot feasibility reports': lockedLots.length }} />
 
       {tab === 'Lot feasibility reports' ? (
         <LotReports lots={lockedLots} onMark={setReport} />
@@ -141,6 +155,11 @@ export function SurveyView() {
                       <th>IP</th>
                       {tab === 'CSPDCL review' ? (
                         <th>Reason Not Feasible</th>
+                      ) : tab === 'Approved' ? (
+                        <>
+                          <th>Survey Date</th>
+                          <th>Current Stage</th>
+                        </>
                       ) : tab === 'Dropped' ? (
                         <th>Reason</th>
                       ) : (
@@ -153,6 +172,11 @@ export function SurveyView() {
                         <>
                           <th>Status</th>
                           <th>With CSPDCL Since</th>
+                        </>
+                      ) : tab === 'Approved' ? (
+                        <>
+                          <th>Feasible</th>
+                          <th>Approved At</th>
                         </>
                       ) : (
                         <>
@@ -185,6 +209,11 @@ export function SurveyView() {
                           <td data-label="IP">{b.ipId ? ipMap.get(b.ipId)?.name : <Chip tone="bad">No work order</Chip>}</td>
                           {tab === 'CSPDCL review' ? (
                             <td data-label="Reason Not Feasible" style={{ maxWidth: 260, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{b.survey.feasibilityRemarks || '—'}</td>
+                          ) : tab === 'Approved' ? (
+                            <>
+                              <td data-label="Survey Date">{fmtDate(b.survey.surveyDate)}</td>
+                              <td data-label="Current Stage"><Chip tone="info">{stageOf(b)}</Chip></td>
+                            </>
                           ) : tab === 'Dropped' ? (
                             <td data-label="Reason" style={{ maxWidth: 260, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{b.survey.existingRts === 'Yes' ? 'Existing rooftop solar' : `CSPDCL rejected ${fmtDate(b.survey.cspdclReviewDate)}: ${b.survey.cspdclReviewRemarks || ''}`}</td>
                           ) : (
@@ -197,6 +226,13 @@ export function SurveyView() {
                             <>
                               <td data-label="Status"><Chip tone="warn">Awaiting CSPDCL</Chip></td>
                               <td data-label="With CSPDCL Since">{fmtDate(b.survey.acceptedAt)}</td>
+                            </>
+                          ) : tab === 'Approved' ? (
+                            <>
+                              <td data-label="Feasible">
+                                <Chip tone="good">{b.survey.feasible === 'No' ? 'CSPDCL Approved' : 'Yes'}</Chip>
+                              </td>
+                              <td data-label="Approved At">{fmtDateTime(b.survey.cspdclReviewDate || b.survey.acceptedAt)}</td>
                             </>
                           ) : (
                             <>
@@ -228,7 +264,7 @@ export function SurveyView() {
                                   onClick={() => setReview(b)}
                                   compact
                                 />
-                              ) : tab === 'Dropped' ? null : !ok ? (
+                              ) : tab === 'Dropped' || tab === 'Approved' ? null : !ok ? (
                                 <ProcessActionButton
                                   status="blocked"
                                   href={`/work-orders?focus=${encodeURIComponent(b.lotId)}`}

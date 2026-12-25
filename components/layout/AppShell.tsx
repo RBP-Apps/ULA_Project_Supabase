@@ -6,7 +6,7 @@ import { Sidebar } from './Sidebar'
 import { Topbar } from './Topbar'
 import { useAuth } from '@/lib/auth-context'
 import { useDbStatus, syncWithSupabase } from '@/lib/ula/storage'
-import { useMyRole } from '@/components/ula/users/roles'
+import { useAllowedPages } from '@/components/ula/users/roles'
 import { isPagePermitted } from '@/lib/permissions'
 import { Loader2, AlertTriangle, RefreshCw, ShieldAlert } from 'lucide-react'
 import { Toaster } from '@/components/ula/ui'
@@ -19,7 +19,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const contentRef = useRef<HTMLElement>(null)
   const { isAuthenticated, isLoading, user } = useAuth()
   const dbStatus = useDbStatus()
-  const myRole = useMyRole()
+  const allowed = useAllowedPages()
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
 
@@ -80,7 +80,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   // Enforce allowedPages (page-level & tab-level) route restriction using backend-verified permissions
-  const allowed = myRole?.allowedPages || user?.allowedPages
   const isRouteAllowed = isPagePermitted(pathname, allowed, user?.isAdmin)
 
   return (

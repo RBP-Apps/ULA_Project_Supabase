@@ -332,9 +332,57 @@ export interface StockMove {
   itemCode: string
   warehouseId: string
   qty: number // + in, - out
-  refType: 'GRN' | 'Dispatch' | 'Adjustment' | 'Opening'
+  refType: 'GRN' | 'Dispatch' | 'Adjustment' | 'Opening' | 'Transfer Out' | 'Transfer In' | 'IP Return' | 'Stock Count'
   refId: string
   remarks: string
+}
+
+export interface StockTransfer {
+  id: string
+  transferNo: string
+  fromWarehouseId: string
+  toWarehouseId: string
+  date: string
+  lines: { itemCode: string; qty: number; received?: number; damaged?: number }[]
+  vehicleNo: string
+  remarks: string
+  status: 'In Transit' | 'Received'
+  sentBy: string
+  receivedBy: string
+  receivedAt: string
+}
+
+export interface StockReturn {
+  id: string
+  returnNo: string
+  ipId: string
+  dispatchId: string
+  warehouseId: string
+  date: string
+  lines: { itemCode: string; good: number; damaged: number }[]
+  remarks: string
+  receivedBy: string
+}
+
+export interface StockCount {
+  id: string
+  countNo: string
+  warehouseId: string
+  date: string
+  lines: { itemCode: string; system: number; physical: number; difference: number; reason: string }[]
+  remarks: string
+  status: 'Pending approval' | 'Approved' | 'Rejected'
+  countedBy: string
+  decidedBy: string
+  decidedAt: string
+  decisionRemarks: string
+}
+
+export interface StockMinLevel {
+  id: string
+  itemCode: string
+  warehouseId: string
+  minQty: number
 }
 
 // ---------- Dispatch ----------
@@ -504,12 +552,15 @@ export type UlaRole =
   | 'Liaison team (district)'
   | 'Billing / Accounts'
   | 'O&M team'
+  | 'Godown Incharge'
+  | 'HO (Head Office)'
 
 export interface RoleAssignment {
   id: string // user email (lowercase)
   name: string
   role: UlaRole
   ipId?: string
+  warehouseId?: string
   active: boolean
   allowedPages?: string[]
 }

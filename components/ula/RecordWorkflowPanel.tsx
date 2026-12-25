@@ -4,7 +4,8 @@ import React, { useMemo } from 'react'
 import Link from 'next/link'
 import { ArrowRight, CheckCircle2, CircleDot, LockKeyhole } from 'lucide-react'
 import { useAuth } from '@/lib/auth-context'
-import { useMyRole } from '@/components/ula/users/roles'
+import { useAllowedPages, useMyRole } from '@/components/ula/users/roles'
+import { isPagePermitted } from '@/lib/permissions'
 import type { Beneficiary, Settings, UlaRole } from '@/lib/ula/types'
 import {
   commissioningGate,
@@ -49,7 +50,7 @@ function pendingItems(b: Beneficiary, stage: Stage, settings: Settings): string[
 }
 
 function isAllowed(path: string, allowedPages: string[] | undefined, isAdmin: boolean) {
-  return isAdmin || !allowedPages || allowedPages.length === 0 || allowedPages.includes('*') || allowedPages.some((p) => path === p || path.startsWith(`${p}/`))
+  return isPagePermitted(path.split('?')[0], allowedPages, isAdmin)
 }
 
 /** Read-only record workspace driven entirely by the existing derived workflow. */
@@ -61,7 +62,7 @@ export function RecordWorkflowPanel({ beneficiary }: { beneficiary: Beneficiary 
   const currentIndex = STEPS.findIndex((step) => step.matches.includes(stage))
   const activeStep = currentIndex >= 0 ? STEPS[currentIndex] : null
   const nextStep = currentIndex >= 0 ? STEPS[currentIndex + 1] : null
-  const allowedPages = myRole?.allowedPages || user?.allowedPages
+  const allowedPages = useAllowedPages()
   const admin = Boolean(user?.isAdmin || myRole?.role === 'Director / Management' || myRole?.role === 'Project Head')
   const missing = useMemo(() => pendingItems(beneficiary, stage, settings), [beneficiary, stage, settings])
 

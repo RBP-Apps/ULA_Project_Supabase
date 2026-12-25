@@ -15,33 +15,70 @@ import type {
   WorkOrder,
   PurchaseOrder,
   StockMove,
+  StockTransfer,
+  StockReturn,
+  StockCount,
+  StockMinLevel,
   Dispatch,
 } from './types'
 import { useCollection, patch, patchMany, patchManyAsync, logActivity, getById, getAll } from './storage'
 import { nowIso, summarizeLot, useSettings, type LotSummary } from './workflow'
 
-// ---- contracts (served from database via /api/data/contracts) ----
+function sortByLatest<T extends { id: string; createdAt?: string; updatedAt?: string; serialNo?: string }>(
+  list: T[]
+): T[] {
+  return [...list].sort(
+    (a, b) =>
+      (b.createdAt || b.updatedAt || '').localeCompare(a.createdAt || a.updatedAt || '') ||
+      (b.serialNo || b.id).localeCompare(a.serialNo || a.id)
+  )
+}
+
+// ---- contracts (served from database via /api/data/contracts, latest first) ----
 
 export function useContracts(): Contract[] {
-  return useCollection<Contract>('contracts')
+  const raw = useCollection<Contract>('contracts')
+  return useMemo(() => sortByLatest(raw), [raw])
 }
 
 export function getContracts(): Contract[] {
-  return typeof window === 'undefined' ? [] : getAll<Contract>('contracts')
+  return typeof window === 'undefined' ? [] : sortByLatest(getAll<Contract>('contracts'))
 }
 
-// ---- collections ----
+// ---- collections (entity lists sorted latest-first so every dropdown starts with newest record) ----
 
-export const useLots = () => useCollection<Lot>('lots')
+export function useLots(): Lot[] {
+  const raw = useCollection<Lot>('lots')
+  return useMemo(() => sortByLatest(raw), [raw])
+}
 export const useBeneficiaries = () => useCollection<Beneficiary>('beneficiaries')
-export const useIps = () => useCollection<InstallationPartner>('ips')
-export const useWarehouses = () => useCollection<Warehouse>('warehouses')
+export function useIps(): InstallationPartner[] {
+  const raw = useCollection<InstallationPartner>('ips')
+  return useMemo(() => sortByLatest(raw), [raw])
+}
+export function useWarehouses(): Warehouse[] {
+  const raw = useCollection<Warehouse>('warehouses')
+  return useMemo(() => sortByLatest(raw), [raw])
+}
 export const useItems = () => useCollection<ItemMaster & { id: string }>('items')
 export const useBomTemplates = () => useCollection<BomTemplate>('bomTemplates')
-export const useWorkOrders = () => useCollection<WorkOrder>('workOrders')
-export const usePurchaseOrders = () => useCollection<PurchaseOrder>('purchaseOrders')
+export function useWorkOrders(): WorkOrder[] {
+  const raw = useCollection<WorkOrder>('workOrders')
+  return useMemo(() => sortByLatest(raw), [raw])
+}
+export function usePurchaseOrders(): PurchaseOrder[] {
+  const raw = useCollection<PurchaseOrder>('purchaseOrders')
+  return useMemo(() => sortByLatest(raw), [raw])
+}
 export const useStockMoves = () => useCollection<StockMove>('stockMoves')
-export const useDispatches = () => useCollection<Dispatch>('dispatches')
+export const useStockTransfers = () => useCollection<StockTransfer>('stockTransfers')
+export const useStockReturns = () => useCollection<StockReturn>('stockReturns')
+export const useStockCounts = () => useCollection<StockCount>('stockCounts')
+export const useStockMinLevels = () => useCollection<StockMinLevel>('stockMinLevels')
+export function useDispatches(): Dispatch[] {
+  const raw = useCollection<Dispatch>('dispatches')
+  return useMemo(() => sortByLatest(raw), [raw])
+}
 
 /** Lot summaries (clock, value, LD, stage counts) recomputed from live database records using contract rate card. */
 export function useLotSummaries(): LotSummary[] {
@@ -102,6 +139,62 @@ export function getContractSerialForLot(lotId?: string): string {
   if (!lot) return ''
   const c = getById<Contract>('contracts', lot.contractId)
   return c ? c.serialNo || c.id : ''
+}
+
+/** Deep global search helper across all linked beneficiary, lot, contract, IP, WO & execution fields. */
+export function matchesBeneficiaryGlobalSearch(b: Beneficiary, query: string): boolean {
+  const t = (query || '').trim().toLowerCase()
+  if (!t) return true
+  const lot = typeof window !== 'undefined' ? getById<Lot>('lots', b.lotId) : undefined
+  const contract = lot && typeof window !== 'undefined' ? getById<Contract>('contracts', lot.contractId) : undefined
+  const ip = b.ipId && typeof window !== 'undefined' ? getById<InstallationPartner>('ips', b.ipId) : undefined
+  const wo = b.workOrderId && typeof window !== 'undefined' ? getById<WorkOrder>('workOrders', b.workOrderId) : undefined
+
+  const haystack: unknown[] = [
+    contract?.serialNo,
+    contract?.id,
+    contract?.packageCode,
+    contract?.contractName,
+    lot?.serialNo,
+    lot?.lotNo,
+    lot?.allotmentLetterNo,
+    lot?.circle,
+    ip?.name,
+    wo?.woNo,
+    b.id,
+    b.serialNo,
+    b.referenceNo,
+    b.appNo,
+    b.name,
+    b.consumerNo,
+    b.mobile,
+    b.address,
+    b.district,
+    b.division,
+    b.subDivision,
+    b.aeName,
+    b.sanctionedKw ? `${b.sanctionedKw}kw` : '',
+    b.sanctionedKw,
+    b.moduleMake,
+    b.almmModel,
+    b.inverterMake,
+    b.inverterSerial,
+    ...(b.moduleSerials || []),
+    b.installation?.loggerId,
+    b.installation?.simNo,
+    b.installation?.inverterSerialScanned,
+    b.survey?.status,
+    b.survey?.surveyor,
+    b.survey?.feasible,
+    b.survey?.feasibilityRemarks,
+    b.survey?.cspdclReview,
+    b.design?.status,
+    b.qc?.status,
+    b.commissioning?.aeName,
+    b.districtShare?.referenceNo,
+    b.districtShare?.status,
+  ]
+  return haystack.some((val) => val !== null && val !== undefined && String(val).toLowerCase().includes(t))
 }
 
 // ---- writes ----

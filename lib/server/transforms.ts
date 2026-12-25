@@ -10,6 +10,10 @@ export const TABLE_MAP: Record<string, string> = {
   bomTemplates: 'bom_templates',
   purchaseOrders: 'purchase_orders',
   stockMoves: 'stock_moves',
+  stockTransfers: 'stock_transfers',
+  stockReturns: 'stock_returns',
+  stockCounts: 'stock_counts',
+  stockMinLevels: 'stock_min_levels',
   dispatches: 'dispatches',
   dockets: 'dockets',
   payments: 'payment_follow_ups',
@@ -41,6 +45,15 @@ export function snakeToCamel(str: string): string {
   return str.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase())
 }
 
+/** Old records hold public storage links. They are served through /api/files, which needs a sign-in. */
+const PUBLIC_FILE = /https?:\/\/[^"\s]+?\/storage\/v1\/object\/public\/ula-files\/([^"?\s]+)(\?[^"\s]*)?/g
+export function withPrivateFileLinks<T>(value: T): T {
+  if (!value || (typeof value !== 'object' && typeof value !== 'string')) return value
+  const text = JSON.stringify(value)
+  if (!text.includes('/object/public/ula-files/')) return value
+  return JSON.parse(text.replace(PUBLIC_FILE, (_, path) => `/api/files?path=${encodeURIComponent(decodeURIComponent(path))}`))
+}
+
 function sanitizeValue(key: string, val: unknown): unknown {
   if (typeof val === 'string' && val.trim() === '') {
     if (
@@ -68,7 +81,7 @@ export function toDatabaseRecord<T extends Record<string, any>>(obj: T): Record<
 
 export function fromDatabaseRecord<T>(record: Record<string, any>): T {
   const result: Record<string, any> = {}
-  for (const [key, val] of Object.entries(record)) {
+  for (const [key, val] of Object.entries(withPrivateFileLinks(record))) {
     const camelKey = snakeToCamel(key)
     result[camelKey] = val === null ? '' : val
   }

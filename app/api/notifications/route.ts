@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getAuthenticatedUser } from '@/lib/server/auth'
+import { writableColumns } from '@/lib/server/access'
 import { dbSelect, dbUpsert } from '@/lib/server/supabase'
 
 interface ChannelStatus {
@@ -103,6 +104,10 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const user = await getAuthenticatedUser(req)
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+  if (writableColumns(user, 'lots') !== '*') {
+    return NextResponse.json({ error: 'Permission denied: only the project team can send notifications.' }, { status: 403 })
+  }
 
   const body = await req.json().catch(() => null)
   if (!body || !body.eventType) {

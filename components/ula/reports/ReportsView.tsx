@@ -27,6 +27,7 @@ import {
 } from '@/lib/ula/data'
 import { useCollection } from '@/lib/ula/storage'
 import {
+  ldLabel,
   STAGES,
   stageOf,
   completeness,
@@ -546,7 +547,7 @@ function LdReport() {
                     s.commissioned,
                     Math.round(s.unfinishedValue),
                     s.ldWeeks,
-                    Math.round(s.ldAmount),
+                    ldLabel(s, (n) => String(Math.round(n))),
                   ]),
                 ])
               }
@@ -582,8 +583,8 @@ function LdReport() {
                     <td data-label="Progress"><ProgressBar pct={s.activeSites ? Math.round((s.commissioned / s.activeSites) * 100) : 0} /></td>
                     <td data-label="Pending Sites" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{s.activeSites - s.commissioned}</td>
                     <td data-label="Unfinished Value" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{fmtInr(s.unfinishedValue)}</td>
-                    <td data-label="LD Amount">{s.ldAmount ? <Chip tone="bad">{fmtInr(s.ldAmount)}</Chip> : <Chip tone="good">₹0</Chip>}</td>
-                    <td data-label="LD Weeks">{s.ldAmount ? `${s.ldWeeks} wk` : '—'}</td>
+                    <td data-label="LD Amount">{s.ldWeeks ? <Chip tone="bad">{ldLabel(s, fmtInr)}</Chip> : <Chip tone="good">Not late</Chip>}</td>
+                    <td data-label="LD Weeks">{s.ldWeeks ? `${s.ldWeeks} wk` : '—'}</td>
                   </tr>
                 ))}
               </tbody>

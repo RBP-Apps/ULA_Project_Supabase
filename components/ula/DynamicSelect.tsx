@@ -2,6 +2,7 @@
 
 import React from 'react'
 import { useDropdownOptions } from '@/lib/dropdowns'
+import { SearchableSelectField } from './ui'
 
 interface DynamicSelectProps {
   category: string
@@ -16,7 +17,7 @@ interface DynamicSelectProps {
   span2?: boolean
 }
 
-/** Reusable centralized dropdown backed by Settings -> Dropdown Management (Supabase live). */
+/** Reusable centralized searchable dropdown backed by Settings -> Dropdown Management (Supabase live). */
 export function DynamicSelect({
   category,
   label,
@@ -32,25 +33,18 @@ export function DynamicSelect({
   const { options, loading } = useDropdownOptions(category, value)
 
   return (
-    <label className={`field ${span2 ? 'span-2' : ''}`}>
-      <span>
-        {label}
-        {required && ' *'}
-      </span>
-      <select
-        value={value ?? ''}
-        disabled={disabled}
-        required={required}
-        onChange={(e) => onChange(e.target.value)}
-      >
-        <option value="">{placeholder || (loading ? 'Loading options…' : 'Select…')}</option>
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-      {error ? <small className="err">{error}</small> : hint ? <small className="hint">{hint}</small> : null}
-    </label>
+    <SearchableSelectField
+      label={label}
+      value={value ?? ''}
+      onChange={onChange}
+      options={options.map((o) => ({ value: o.value, label: o.label }))}
+      required={required}
+      disabled={disabled}
+      placeholder={placeholder || (loading ? 'Loading options…' : 'Select…')}
+      searchPlaceholder={`Search ${label.toLowerCase()}…`}
+      hint={hint}
+      error={error}
+      span2={span2}
+    />
   )
 }

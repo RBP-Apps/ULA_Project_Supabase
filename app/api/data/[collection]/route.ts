@@ -1,11 +1,14 @@
 import { NextResponse } from 'next/server'
-import { dbDelete, dbSelect, dbUpsert } from '@/lib/server/supabase'
+import { dbDelete, dbInsert, dbRpc, dbSelect, dbSelectAll, dbUpsert } from '@/lib/server/supabase'
 import {
-  canDeleteCollection,
-  canWriteCollection,
+  canReadCollection,
   getAuthenticatedUser,
-  scopeRecordsForUser,
 } from '@/lib/server/auth'
+import { ALLOWED_KW, bpNumberError, sameDistrict, stageOrderError, surveyGate } from '@/lib/ula/workflow-core'
+import type { Beneficiary } from '@/lib/ula/types'
+import { withPrivateFileLinks } from '@/lib/server/transforms'
+import { isManualEntry } from '@/lib/permissions'
+import { authoriseWrite, scopeForUser, writableColumns } from '@/lib/server/access'
 import {
   ALLOWED_COLLECTIONS,
   TABLE_MAP,
@@ -13,6 +16,9 @@ import {
   fromDatabaseRecord,
   toDatabaseRecord,
 } from '@/lib/server/transforms'
+
+/** Changed only through /api/stock, where every step is one database transaction. */
+const READ_ONLY = new Set(['stockTransfers', 'stockReturns', 'stockCounts', 'stockMinLevels'])
 
 const SERIAL_COLLECTIONS = new Set([
   'contracts',
@@ -40,6 +46,12 @@ function normalizeRowForDb(collection: string, record: Record<string, any>): Rec
     if (!dbRecord.code && record.id) dbRecord.code = record.id
     delete dbRecord.id
   }
+  if (collection === 'purchaseOrders' && !dbRecord.raised_at) {
+    dbRecord.raised_at = new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10) // date in India
+  }
+  if (collection === 'stockMoves' && !dbRecord.ref_id && isManualEntry(String(dbRecord.ref_type))) {
+    dbRecord.ref_id = dbRecord.ref_type === 'Opening' ? 'OPENING' : 'ADJUSTMENT'
+  }
   return dbRecord
 }
 
@@ -47,6 +59,69 @@ function normalizeRowFromDb(collection: string, row: Record<string, any>): Recor
   const rec = fromDatabaseRecord<Record<string, any>>(row)
   if (collection === 'items' && rec.code && !rec.id) rec.id = rec.code
   return rec
+}
+
+/** Field logins see only their own sites, so another site's consumer is not named to them. */
+const hidesOwner = (role?: string) => role === 'IP (Installation Partner)' || role === 'Godown Incharge'
+
+/** Rules every save must pass, whichever screen or tool sent it. Returns the reason, or null. */
+async function validateRows(collection: string, rows: Record<string, any>[], stored: Map<string, any>, hideOwner: boolean): Promise<string | null> {
+  if (collection !== 'beneficiaries') return null
+
+  for (const r of rows) {
+    const status = r.survey?.status
+    const before = stored.get(String(r.id))
+    if ((status === 'Submitted' || status === 'Accepted') && before?.survey?.status !== status) {
+      const missing = surveyGate(normalizeRowFromDb('beneficiaries', r) as Beneficiary)
+      if (missing.length) return `The survey of ${r.name || r.app_no} is incomplete: ${missing.join(', ')}.`
+    }
+    const early = stageOrderError(before ? (normalizeRowFromDb('beneficiaries', before) as Beneficiary) : undefined, normalizeRowFromDb('beneficiaries', r) as Beneficiary)
+    if (early) return `${r.name || r.app_no}: ${early}`
+  }
+
+  const lots = await dbSelect<any[]>('lots', { select: 'id,lot_no,district' })
+  const others = await dbSelectAll('beneficiaries')
+  if (lots.error || others.error) return lots.error || others.error
+  const lotById = new Map((lots.data || []).map((l) => [String(l.id), l]))
+  const incomingIds = new Set(rows.map((r) => String(r.id)))
+  const bpOwner = new Map<string, string>()
+  const serialOwner = new Map<string, string>()
+  const shown = (owner?: string) => (hideOwner ? 'another site' : owner)
+  const label = (r: any) => `${r.name || 'site'} (${r.app_no || r.id})`
+  const serials = (r: any): string[] => [...(r.module_serials || []), r.inverter_serial].map((x) => String(x || '').trim().toUpperCase()).filter(Boolean)
+  for (const o of others.data || []) {
+    if (incomingIds.has(String(o.id))) continue
+    if (o.consumer_no) bpOwner.set(String(o.consumer_no).trim().toUpperCase(), label(o))
+    for (const x of serials(o)) serialOwner.set(x, label(o))
+  }
+
+  for (const r of rows) {
+    const before = stored.get(String(r.id))
+    const bp = String(r.consumer_no || '').trim()
+    // Old records with wrong values stay editable; a new or changed value must be right
+    if (!before || bp !== String(before.consumer_no || '').trim()) {
+      const bad = bpNumberError(bp)
+      if (bad) return `${label(r)}: ${bad}`
+      const owner = bpOwner.get(bp.toUpperCase())
+      if (owner) return `Duplicate consumer (BP) number "${bp}" already exists on ${shown(owner)}.`
+    }
+    if (bp) bpOwner.set(bp.toUpperCase(), label(r))
+    if ((!before || Number(r.sanctioned_kw) !== Number(before.sanctioned_kw)) && !ALLOWED_KW.includes(Number(r.sanctioned_kw))) {
+      return `${label(r)}: only ${ALLOWED_KW.join(' kW and ')} kW systems are allowed in this project.`
+    }
+    const lot = lotById.get(String(r.lot_id))
+    if (lot && (!before || r.district !== before.district || r.lot_id !== before.lot_id) && !sameDistrict(r.district, lot.district)) {
+      return `${label(r)}: district "${r.district}" is not the district of lot ${lot.lot_no} (${lot.district}).`
+    }
+    const old = new Set(before ? serials(before) : [])
+    const own = serials(r)
+    for (const x of own) {
+      if (!old.has(x) && serialOwner.has(x)) return `Duplicate serial "${x}" is already registered on ${shown(serialOwner.get(x))}. Module and inverter serials cannot repeat.`
+      serialOwner.set(x, label(r))
+    }
+    if (new Set(own).size !== own.length && own.some((x) => !old.has(x))) return `${label(r)}: the same serial is entered twice.`
+  }
+  return null
 }
 
 export async function GET(
@@ -84,10 +159,17 @@ export async function GET(
   }
 
   const rows = (res.data || []).map((row) => normalizeRowFromDb(collection, row))
-  const scoped = scopeRecordsForUser(user, collection, rows)
+  const all: Record<string, any[]> = {}
+  const related = user.isAdmin ? [] : collection === 'lots' ? ['beneficiaries', 'workOrders'] : collection === 'beneficiaries' ? ['dispatches'] : []
+  for (const c of related) {
+    const r = await dbSelectAll(TABLE_MAP[c])
+    if (r.error) return NextResponse.json({ error: r.error }, { status: 503 })
+    all[c] = (r.data || []).map((row) => normalizeRowFromDb(c, row))
+  }
+  const scoped = scopeForUser(user, collection, rows, (c) => canReadCollection(user, c), all)
   return NextResponse.json({
     data: scoped,
-    count: res.count ?? scoped.length,
+    count: user.isAdmin ? res.count ?? scoped.length : scoped.length,
     syncedAt: new Date().toISOString(),
   })
 }
@@ -104,7 +186,8 @@ export async function POST(
     return NextResponse.json({ error: `Unknown collection: ${collection}` }, { status: 404 })
   }
 
-  if (!canWriteCollection(user, collection)) {
+  // Account roles are changed only through /api/users, which protects administrator accounts
+  if (READ_ONLY.has(collection) || collection === 'roles' || (collection !== 'activity' && !writableColumns(user, collection))) {
     return NextResponse.json(
       { error: `Permission denied: you are not authorized to modify ${collection}.` },
       { status: 403 }
@@ -125,20 +208,23 @@ export async function POST(
     return NextResponse.json({ error: 'No record data provided.' }, { status: 400 })
   }
 
-  // Enforce IP scoping on write when signed in as an Installation Partner
-  if (user.ulaRole === 'IP (Installation Partner)' && user.ipId) {
-    if (collection === 'workOrders' || collection === 'dispatches' || collection === 'ipBills') {
-      const foreign = rawRecords.some((r) => r.ipId && r.ipId !== user.ipId)
-      if (foreign) {
-        return NextResponse.json(
-          { error: 'Permission denied: cannot modify another partner’s records.' },
-          { status: 403 }
-        )
-      }
-    }
-  }
-
   const table = TABLE_MAP[collection]
+
+  // The log is written by the server under the signed-in name, and entries are never overwritten
+  if (collection === 'activity') {
+    const entries = rawRecords.map((r) => ({
+      id: String(r.id || ''),
+      at: new Date().toISOString(),
+      by_user: user.name,
+      entity: String(r.entity || ''),
+      entity_id: String(r.entityId || ''),
+      action: String(r.action || ''),
+    }))
+    const ins = await dbInsert<any[]>(table, entries)
+    if (ins.error) return NextResponse.json({ error: ins.error }, { status: ins.status || 500 })
+    const saved = (ins.data || []).map((row) => normalizeRowFromDb(collection, row))
+    return NextResponse.json({ data: isBatch ? saved : saved[0] })
+  }
 
   // Server-side uniqueness validation for contract Package Code / Tender Ref
   if (collection === 'contracts') {
@@ -271,7 +357,7 @@ export async function POST(
         if (owner && owner.id !== recId) {
           return NextResponse.json(
             {
-              error: `Duplicate PM Surya Ghar Application Number "${rawAppNo}" already exists on ${owner.label}. Application numbers must be unique across all lots.`,
+              error: `Duplicate PM Surya Ghar Application Number "${rawAppNo}" already exists on ${hidesOwner(user.ulaRole) ? 'another site' : owner.label}. Application numbers must be unique across all lots.`,
             },
             { status: 409 }
           )
@@ -298,7 +384,7 @@ export async function POST(
         const owner = loggerOwners.get(lid)
         if (owner && owner.id !== recId) {
           return NextResponse.json(
-            { error: `Duplicate Data Logger ID "${lidRaw}" is already registered on ${owner.label}. Each site must have a unique Data Logger ID.` },
+            { error: `Duplicate Data Logger ID "${lidRaw}" is already registered on ${hidesOwner(user.ulaRole) ? 'another site' : owner.label}. Each site must have a unique Data Logger ID.` },
             { status: 409 }
           )
         }
@@ -316,7 +402,7 @@ export async function POST(
         const owner = simOwners.get(sno)
         if (owner && owner.id !== recId) {
           return NextResponse.json(
-            { error: `Duplicate M2M SIM number "${snoRaw}" is already registered on ${owner.label}. Each site must have a unique M2M SIM number.` },
+            { error: `Duplicate M2M SIM number "${snoRaw}" is already registered on ${hidesOwner(user.ulaRole) ? 'another site' : owner.label}. Each site must have a unique M2M SIM number.` },
             { status: 409 }
           )
         }
@@ -331,10 +417,54 @@ export async function POST(
     }
   }
 
-  const dbRows = rawRecords.map((r) => normalizeRowForDb(collection, r))
+  const keyCol = collection === 'items' ? 'code' : 'id'
+  const candidates = rawRecords.map((r) => normalizeRowForDb(collection, r))
+  const keys = candidates.map((r) => String(r[keyCol] || '')).filter(Boolean)
+  const stored = new Map<string, any>()
+  for (let i = 0; i < keys.length; i += 100) {
+    const list = keys.slice(i, i + 100).map((k) => `"${k.replace(/["\\]/g, '\\$&')}"`).join(',')
+    const cur = await dbSelect<any[]>(table, { query: `${keyCol}=in.(${encodeURIComponent(list)})` })
+    if (cur.error) return NextResponse.json({ error: cur.error }, { status: cur.status || 503 })
+    for (const row of cur.data || []) stored.set(String(row[keyCol]), withPrivateFileLinks(row))
+  }
+  const dbRows: Record<string, any>[] = []
+  const repeated: Record<string, any>[] = []
+  const edits: Record<string, any>[] = []
+  for (const rec of candidates) {
+    const checked = authoriseWrite(user, collection, rec, stored.get(String(rec[keyCol] || '')))
+    if (checked.error || !checked.row) return NextResponse.json({ error: checked.error }, { status: 403 })
+    const posted = collection === 'stockMoves' ? stored.get(String(rec.id || '')) : undefined
+    if (posted) {
+      // The same entry posted again (a retry) is kept once. A different one is an edit of that entry.
+      const next = checked.row
+      const changed = ['item_code', 'warehouse_id', 'ref_type'].some((k) => posted[k] !== next[k]) || Number(posted.qty) !== Number(next.qty)
+      if (changed) {
+        const manual = isManualEntry(posted.ref_type) && isManualEntry(String(next.ref_type))
+        if (!manual && (posted.ref_id !== next.ref_id || ['item_code', 'warehouse_id', 'ref_type'].some((k) => posted[k] !== next[k]))) {
+          return NextResponse.json({ error: `This stock entry is already recorded for ${posted.item_code}. Delete it on the Stock page and enter it again.` }, { status: 409 })
+        }
+        edits.push({ id: posted.id, by: user.name, wasQty: Number(posted.qty), qty: next.qty, remarks: next.remarks ?? '', ...(manual ? { date: next.date, itemCode: next.item_code, warehouseId: next.warehouse_id, refType: next.ref_type } : {}) })
+        continue
+      }
+      repeated.push(posted)
+      continue
+    }
+    dbRows.push(checked.row)
+  }
+  const invalid = await validateRows(collection, dbRows, stored, hidesOwner(user.ulaRole))
+  if (invalid) return NextResponse.json({ error: invalid }, { status: 422 })
+
   const onConflict = collection === 'items' ? 'code' : undefined
 
-  let res = await dbUpsert<any[]>(table, isBatch ? dbRows : dbRows[0], onConflict)
+  for (const p of edits) {
+    const done = await dbRpc<Record<string, any>>('stock_entry_update', { p })
+    if (done.error || !done.data) return NextResponse.json({ error: done.error || 'The database did not confirm the save.' }, { status: done.status >= 500 ? done.status : 422 })
+    repeated.push(done.data)
+  }
+
+  let res: Awaited<ReturnType<typeof dbUpsert<any[]>>> = dbRows.length
+    ? await dbUpsert<any[]>(table, isBatch ? dbRows : dbRows[0], onConflict)
+    : { data: [], error: null, status: 200 }
 
   // Compatibility retry if optional allowed_pages or serial_no column is absent
   if (res.error && res.error.includes('allowed_pages')) {
@@ -399,7 +529,7 @@ export async function POST(
     return NextResponse.json({ error: res.error }, { status: res.status || 500 })
   }
 
-  const saved = (res.data || []).map((row) => normalizeRowFromDb(collection, row))
+  const saved = [...(res.data || []), ...repeated].map((row) => normalizeRowFromDb(collection, row))
   return NextResponse.json({
     success: true,
     data: isBatch ? saved : saved[0] ?? rawRecords[0],
@@ -420,7 +550,9 @@ export async function DELETE(
     return NextResponse.json({ error: `Unknown collection: ${collection}` }, { status: 404 })
   }
 
-  if (!canDeleteCollection(user, collection)) {
+  // Teams delete only what they fully own; the activity log stays complete. Stock entries are deleted
+  // through /api/stock, which also updates the linked record
+  if (READ_ONLY.has(collection) || collection === 'roles' || collection === 'activity' || writableColumns(user, collection) !== '*' || collection === 'stockMoves') {
     return NextResponse.json(
       { error: `Permission denied: you are not authorized to delete from ${collection}.` },
       { status: 403 }
@@ -434,6 +566,10 @@ export async function DELETE(
 
   if (!id && !(filterCol && filterVal)) {
     return NextResponse.json({ error: 'Missing id or filter parameter.' }, { status: 400 })
+  }
+
+  if (!id && !user.isAdmin) {
+    return NextResponse.json({ error: 'Permission denied: only an administrator can delete several records at once.' }, { status: 403 })
   }
 
   const table = TABLE_MAP[collection]
@@ -470,12 +606,33 @@ export async function DELETE(
 
   const res = await dbDelete<any[]>(table, filterQuery)
   if (res.error) {
+    if (/23503|foreign key constraint/i.test(res.error)) {
+      return NextResponse.json(
+        {
+          error:
+            collection === 'items'
+              ? `Item "${id}" cannot be deleted because it is still referenced in Stock Moves or Purchase Orders.`
+              : `This record cannot be deleted because other records are linked to it.`,
+        },
+        { status: 409 }
+      )
+    }
     return NextResponse.json({ error: res.error }, { status: res.status || 500 })
+  }
+
+  const deletedCount = Array.isArray(res.data) ? res.data.length : 0
+  if (deletedCount === 0) {
+    return NextResponse.json(
+      {
+        error: `Delete failed: no row was removed from "${table}" for "${id}". This usually means Row Level Security (RLS) blocked deletion or the record no longer exists.`,
+      },
+      { status: 404 }
+    )
   }
 
   return NextResponse.json({
     success: true,
-    deletedCount: res.data?.length ?? 0,
+    deletedCount,
     syncedAt: new Date().toISOString(),
   })
 }

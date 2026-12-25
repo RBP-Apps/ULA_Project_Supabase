@@ -16,7 +16,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { useAuth } from '@/lib/auth-context'
-import { useMyRole } from '@/components/ula/users/roles'
+import { useAllowedPages, useMyRole } from '@/components/ula/users/roles'
 import {
   useBeneficiaries,
   useContracts,
@@ -116,7 +116,7 @@ export function ProcessActionButton({
 }) {
   const { user } = useAuth()
   const myRole = useMyRole()
-  const allowedPages = myRole?.allowedPages || user?.allowedPages
+  const allowedPages = useAllowedPages()
   const isAdmin = Boolean(
     user?.isAdmin ||
       myRole?.role === 'Director / Management' ||
@@ -181,7 +181,7 @@ export function ProcessFocusBanner() {
   const myRole = useMyRole()
   const [dismissedKey, setDismissedKey] = useState<string | null>(null)
 
-  const allowedPages = myRole?.allowedPages || user?.allowedPages
+  const allowedPages = useAllowedPages()
   const isAdmin = Boolean(
     user?.isAdmin ||
       myRole?.role === 'Director / Management' ||

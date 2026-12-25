@@ -1,7 +1,6 @@
 'use client'
 
 import React, { useState } from 'react'
-import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
   LockKeyhole,
@@ -125,7 +124,7 @@ export function LoginForm() {
             type="button"
             onClick={() =>
               alert(
-                'For password reset, contact CSPDCL IT Desk or use demo credentials.'
+                'Contact your project administrator to reset your password.'
               )
             }
             className="auth-link-sm !text-sm !font-semibold hover:underline"
@@ -194,20 +193,6 @@ export function LoginForm() {
         <ChevronRight className="w-5 h-5" />
       </button>
     </form>
-
-    {/* Switch to Signup */}
-    <div className="auth-switch-foot !mt-8 !pt-6 border-t border-gray-200 text-center">
-      <p className="!text-base">
-        Don't have an account yet?{' '}
-
-        <Link
-          href="/signup"
-          className="auth-switch-link !text-base !font-bold hover:underline"
-        >
-          Create an account
-        </Link>
-      </p>
-    </div>
 
   </div>
 </div>

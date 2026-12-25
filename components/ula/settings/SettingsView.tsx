@@ -19,7 +19,7 @@ import {
   toast,
   useUserName,
 } from '../ui'
-import { useIps, useWarehouses, useItems, useBomTemplates, useBeneficiaries, useWorkOrders, useDispatches, useStockMoves } from '@/lib/ula/data'
+import { useIps, useWarehouses, useItems, useBomTemplates, useBeneficiaries, useWorkOrders, useDispatches, useStockMoves, usePurchaseOrders } from '@/lib/ula/data'
 import { upsert, upsertAsync, upsertMany, upsertManyAsync, remove, removeAsync, newId, logActivity, syncWithSupabase, useDbStatus } from '@/lib/ula/storage'
 import { useSettings, saveSettings, saveSettingsAsync, DEFAULT_SETTINGS, fmtInr, nowIso } from '@/lib/ula/workflow'
 import type { Settings, SlaConfig, InstallationPartner, Warehouse, ItemMaster, BomTemplate } from '@/lib/ula/types'
@@ -572,6 +572,7 @@ function ItemsTab() {
   const items = useItems()
   const boms = useBomTemplates()
   const moves = useStockMoves()
+  const pos = usePurchaseOrders()
   const settings = useSettings()
   const user = useUserName()
   const [editItem, setEditItem] = useState<ItemRow | null>(null)
@@ -624,15 +625,27 @@ function ItemsTab() {
   }
 
   const delItem = async (i: ItemRow) => {
-    if (moves.some((m) => m.itemCode === i.code) || boms.some((b) => b.lines.some((l) => l.itemCode === i.code))) return toast('Item is used in stock or a BOM template', 'error')
+    const usedInMoves = moves.some((m) => m.itemCode === i.code)
+    const usedInBoms = boms.filter((b) => b.lines.some((l) => l.itemCode === i.code)).map((b) => `${b.kw} kW`)
+    const usedInPos = pos.filter((p) => p.lines.some((l) => l.itemCode === i.code)).map((p) => p.poNo || p.id)
+
+    if (usedInMoves || usedInBoms.length || usedInPos.length) {
+      const reasons: string[] = []
+      if (usedInMoves) reasons.push('Stock transactions')
+      if (usedInBoms.length) reasons.push(`BOM template(s): ${usedInBoms.join(', ')}`)
+      if (usedInPos.length) reasons.push(`Purchase Order(s): ${usedInPos.join(', ')}`)
+      return toast(
+        `Item "${i.code}" cannot be deleted because it is used in ${reasons.join(' · ')}.`,
+        'error'
+      )
+    }
     if (!confirmAction(`Delete ${i.code}?`)) return
 
     try {
       const ok = await removeAsync('items', i.code || i.id)
       if (ok) {
         toast(`${i.code} deleted from database!`, 'success')
-      } else {
-        toast(`Deleted locally, but database delete failed.`, 'error')
+        logActivity(user, 'Settings', i.code || i.id, `Item ${i.code} deleted`)
       }
     } catch (e: any) {
       toast(`Delete error: ${e?.message || 'Unknown error'}`, 'error')

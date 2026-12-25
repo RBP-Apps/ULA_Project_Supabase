@@ -16,6 +16,10 @@ export const COLLECTIONS = {
   bomTemplates: 'bom-templates',
   purchaseOrders: 'purchase-orders',
   stockMoves: 'stock-moves',
+  stockTransfers: 'stock-transfers',
+  stockReturns: 'stock-returns',
+  stockCounts: 'stock-counts',
+  stockMinLevels: 'stock-min-levels',
   dispatches: 'dispatches',
   dockets: 'dockets',
   payments: 'payments',
@@ -109,6 +113,29 @@ export function subscribe(l: Listener) {
 }
 
 const EMPTY: never[] = []
+
+// ---------------- write confirmation ----------------
+// upsert/patch/remove update the screen at once and save in the background. Success messages and
+// activity entries must wait for the database, so every background write started by the current
+// user action is collected here and checked by writesConfirmed().
+
+let actionWrites: Promise<boolean>[] = []
+
+function trackWrite(write: Promise<boolean>) {
+  if (actionWrites.length === 0) {
+    // A new user action always starts in a later task, so the list never mixes two actions.
+    setTimeout(() => {
+      actionWrites = []
+    }, 0)
+  }
+  actionWrites.push(write.catch(() => false))
+}
+
+/** True when every database write started by the current action was accepted. */
+export async function writesConfirmed(): Promise<boolean> {
+  const results = await Promise.all([...actionWrites])
+  return results.every(Boolean)
+}
 
 export function readKey<T>(name: string, fallback: T): T {
   if (memoryStore.has(name)) {
@@ -257,7 +284,7 @@ export function upsert<T extends { id: string }>(c: CollectionName, record: T): 
   const next = exists ? all.map((r) => (r.id === record.id ? record : r)) : [record, ...all]
   setMemoryKey(COLLECTIONS[c], next)
 
-  void apiUpsert(c, record).then((res) => {
+  trackWrite(apiUpsert(c, record).then((res) => {
     if (!res.ok) {
       reportMutationError(res.error || `Failed to save ${c} record to database.`)
       void refreshCollection(c)
@@ -271,7 +298,8 @@ export function upsert<T extends { id: string }>(c: CollectionName, record: T): 
       }
       broadcastRefresh(c)
     }
-  })
+    return res.ok
+  }))
 
   return true
 }
@@ -305,14 +333,15 @@ export function upsertMany<T extends { id: string }>(c: CollectionName, records:
   const next = [...fresh, ...Array.from(byId.values())]
   setMemoryKey(COLLECTIONS[c], next)
 
-  void apiUpsertMany(c, records).then((res) => {
+  trackWrite(apiUpsertMany(c, records).then((res) => {
     if (!res.ok) {
       reportMutationError(res.error || `Failed to batch save ${c} to database.`)
       void refreshCollection(c)
     } else {
       broadcastRefresh(c)
     }
-  })
+    return res.ok
+  }))
 
   return true
 }
@@ -345,14 +374,15 @@ export function patch<T extends { id: string }>(c: CollectionName, id: string, f
   setMemoryKey(COLLECTIONS[c], next)
 
   const rec = updatedRecord as T
-  void apiUpsert(c, rec).then((res) => {
+  trackWrite(apiUpsert(c, rec).then((res) => {
     if (!res.ok) {
       reportMutationError(res.error || `Failed to update ${c} record in database.`)
       void refreshCollection(c)
     } else {
       broadcastRefresh(c)
     }
-  })
+    return res.ok
+  }))
 
   return true
 }
@@ -382,14 +412,15 @@ export function patchMany<T extends { id: string }>(c: CollectionName, ids: stri
   setMemoryKey(COLLECTIONS[c], next)
 
   if (updatedRecords.length > 0) {
-    void apiUpsertMany(c, updatedRecords).then((res) => {
+    trackWrite(apiUpsertMany(c, updatedRecords).then((res) => {
       if (!res.ok) {
         reportMutationError(res.error || `Failed to update ${c} records in database.`)
         void refreshCollection(c)
       } else {
         broadcastRefresh(c)
       }
-    })
+      return res.ok
+    }))
   }
 
   return true
@@ -416,14 +447,15 @@ export function remove(c: CollectionName, id: string): boolean {
     getAll<{ id: string }>(c).filter((r) => r.id !== id)
   )
 
-  void apiDelete(c, id).then((res) => {
+  trackWrite(apiDelete(c, id).then((res) => {
     if (!res.ok) {
       reportMutationError(res.error || `Failed to delete ${c} record from database.`)
       void refreshCollection(c)
     } else {
       broadcastRefresh(c)
     }
-  })
+    return res.ok
+  }))
 
   return true
 }
@@ -437,7 +469,7 @@ export async function removeAsync(c: CollectionName, id: string): Promise<boolea
   }
   setMemoryKey(
     COLLECTIONS[c],
-    getAll<{ id: string }>(c).filter((r) => r.id !== id)
+    getAll<{ id: string; code?: string }>(c).filter((r) => r.id !== id && r.code !== id)
   )
   broadcastRefresh(c)
   return true
@@ -451,7 +483,7 @@ export function removeWhere<T extends { id: string }>(c: CollectionName, pred: (
   setMemoryKey(COLLECTIONS[c], toKeep)
 
   if (toDelete.length > 0) {
-    void Promise.all(toDelete.map((r) => apiDelete(c, r.id))).then((results) => {
+    trackWrite(Promise.all(toDelete.map((r) => apiDelete(c, r.id))).then((results) => {
       const failed = results.find((r) => !r.ok)
       if (failed) {
         reportMutationError(failed.error || `Failed to delete some ${c} records from database.`)
@@ -459,10 +491,32 @@ export function removeWhere<T extends { id: string }>(c: CollectionName, pred: (
       } else {
         broadcastRefresh(c)
       }
-    })
+      return !failed
+    }))
   }
 
   return true
+}
+
+/** Run one stock action on the server. It is saved and logged there, or refused with the reason. */
+export async function stockAction(action: string, payload: Record<string, unknown>): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch('/api/stock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ action, payload }),
+    })
+    const json = await res.json().catch(() => null)
+    if (!res.ok) return { ok: false, error: json?.error || `Not saved (HTTP ${res.status}).` }
+    const changed = json.collection as CollectionName
+    const reload = [...new Set<CollectionName>([changed, 'stockMoves', ...((json.linked as CollectionName[]) || [])])]
+    await Promise.all(reload.map((c) => refreshCollection(c)))
+    reload.forEach((c) => broadcastRefresh(c))
+    return { ok: true }
+  } catch (e: any) {
+    return { ok: false, error: e?.message || 'Could not reach the server. Nothing was saved.' }
+  }
 }
 
 // ---------------- IDs & React Hooks ----------------
@@ -509,15 +563,17 @@ export function notifyChange() {
   emit()
 }
 
+/** Record a completed action. Nothing is logged when any database write of the same action failed. */
 export function logActivity(by: string, entity: string, entityId: string, action: string) {
-  const all = getAll<{ id: string }>('activity')
-  const entry = { id: newId('ACT'), at: new Date().toISOString(), by, entity, entityId, action }
-  setMemoryKey(COLLECTIONS.activity, [entry, ...all].slice(0, 500))
-
-  void apiUpsert('activity', entry).then((res) => {
+  void writesConfirmed().then(async (saved) => {
+    if (!saved) return
+    const entry = { id: newId('ACT'), at: new Date().toISOString(), by, entity, entityId, action }
+    const res = await apiUpsert('activity', entry)
     if (!res.ok) {
       console.error('Activity log API error:', res.error)
+      return
     }
+    setMemoryKey(COLLECTIONS.activity, [res.data || entry, ...getAll<{ id: string }>('activity')].slice(0, 500))
   })
 }
 
