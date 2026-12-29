@@ -2,10 +2,10 @@
 
 import React, { useMemo, useState } from 'react'
 import { Printer, Save, Send, AlertTriangle, CheckCircle2, Eye } from 'lucide-react'
-import { Modal, FormSection, TextField, DateField, NumberField, TextArea, NoteBanner, Chip, ProgressBar, toast, reportSave, useUserName, confirmAction } from '../ui'
+import { Modal, FormSection, TextField, DateField, NumberField, TextArea, NoteBanner, Chip, ProgressBar, toast, useUserName, confirmAction } from '../ui'
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
 import { useLots, useBeneficiaries, usePurchaseOrders, useDispatches, useContracts } from '@/lib/ula/data'
-import { useCollection, upsert, newId, logActivity, getAll } from '@/lib/ula/storage'
+import { useCollection, upsertAsync, newId, logActivity, getAll, getById } from '@/lib/ula/storage'
 import { useSettings, fmtInr, fmtDate, today } from '@/lib/ula/workflow'
 import type { Docket, PaymentFollowUp, PaymentSource } from '@/lib/ula/types'
 import { lotBilling, docketHtml } from './docket-logic'
@@ -23,7 +23,9 @@ export function DocketModal({ lotId, onClose }: { lotId: string; onClose: () => 
   const user = useUserName()
   const lot = lots.find((l) => l.id === lotId)
   const existing = dockets.find((d) => d.lotId === lotId)
-  const billing = useMemo(() => (lot ? lotBilling(lot, bens, pos, dispatches, settings, existing) : null), [lot, bens, pos, dispatches, settings, existing])
+  const contract = contracts.find((c) => c.id === lot?.contractId)
+  const billing = useMemo(() => (lot ? lotBilling(lot, bens, pos, dispatches, settings, existing, contract) : null), [lot, bens, pos, dispatches, settings, existing, contract])
+  const [saving, setSaving] = useState(false)
   const [view, setView] = useState<string | null>(null)
 
   const [d, setD] = useState<Docket>(
@@ -45,13 +47,13 @@ export function DocketModal({ lotId, onClose }: { lotId: string; onClose: () => 
   const [sub, setSub] = useState({ inwardNo: existing?.inwardNo || '', date: existing?.submittedAt?.slice(0, 10) || today(), office: existing?.office || DEFAULT_OFFICE, cfa: 0, sfa: 0 })
 
   if (!lot || !billing) return null
-  const contract = contracts.find((c) => c.id === lot.contractId)
   const submitted = existing?.status === 'Submitted'
   const amount = Math.round(billing.summary.value)
   const gst = gstText === '' ? NaN : Number(gstText)
   const total = isFinite(gst) ? amount + (amount * gst) / 100 : NaN
   const receivable = isFinite(total) ? Math.round((total * (100 - settings.cmcSharePercent)) / 100) : 0
-  const lotPos = pos.filter((p) => p.lotId === lot.id && p.status === 'Received')
+  const linkedPos = new Set(bens.filter((b) => b.lotId === lot.id).map((b) => b.portal.dcrPoId).filter(Boolean))
+  const lotPos = pos.filter((p) => p.status === 'Received' && (p.lotId === lot.id || linkedPos.has(p.id)))
   const dcrRef = lotPos.filter((p) => p.grn?.dcrCertificate).map((p) => `${p.poNo} / GRN ${p.grn?.grnNo} (${p.grn?.dcrCertificate?.name})`).join('; ') || 'Not on record'
 
   const validateDocket = (): string | null => {
@@ -64,46 +66,52 @@ export function DocketModal({ lotId, onClose }: { lotId: string; onClose: () => 
     return null
   }
 
-  const saveDocket = (status: Docket['status'] = d.status === 'Submitted' ? 'Submitted' : d.status): Docket | null => {
+  const saveDocket = async (status: Docket['status'] = d.status): Promise<Docket | null> => {
     const err = validateDocket()
     if (err) {
       toast(err, 'error')
       return null
     }
-    const saved: Docket = { ...d, id: d.id || newId('DKT'), invoiceNo: d.invoiceNo.trim(), invoiceAmount: amount, gstPercent: gst, status }
-    if (!reportSave(upsert('dockets', saved), status === 'Printed' ? 'Docket saved and sent to print' : 'Docket draft saved')) return null
+    const draft: Docket = { ...d, id: d.id || newId('DKT'), invoiceNo: d.invoiceNo.trim(), invoiceAmount: amount, gstPercent: gst, status }
+    if (!(await upsertAsync('dockets', draft))) return null
+    // The server works out the invoice value again, so its record is the one to print
+    const saved = getById<Docket>('dockets', draft.id) || draft
+    toast(status === 'Printed' ? 'Docket saved and sent to print' : 'Docket draft saved', 'success')
     logActivity(user, 'Docket', saved.id, `Docket ${status.toLowerCase()} for ${lot.lotNo} — invoice ${saved.invoiceNo}`)
     setD(saved)
     return saved
   }
 
-  const print = (doc: Docket) => {
+  const print = async () => {
+    // Opened at the click, before the save, or the browser blocks it
     const w = window.open('', '_blank')
     if (!w) {
       toast('Pop-up blocked. Allow pop-ups for this site to print the docket.', 'error')
       return
     }
+    const doc = submitted ? existing! : await saveDocket('Printed')
+    if (!doc) return w.close()
     w.document.write(docketHtml(lot, contract, doc, billing, dcrRef))
     w.document.close()
     w.focus()
     setTimeout(() => w.print(), 300)
   }
 
-  const submit = () => {
-    const doc = saveDocket(d.status === 'Draft' ? 'Draft' : d.status)
-    if (!doc) return
+  const submit = async () => {
     if (!sub.inwardNo.trim()) return toast('Inward number is required to record submission.', 'error')
     if (!sub.office.trim()) return toast('Office is required.', 'error')
     if (!sub.date || sub.date > today()) return toast('Submission date must be today or earlier.', 'error')
-    if (sub.date < doc.invoiceDate) return toast('Submission date cannot be before the invoice date.', 'error')
+    if (sub.date < d.invoiceDate) return toast('Submission date cannot be before the invoice date.', 'error')
     const hasPayment = getAll<PaymentFollowUp>('payments').some((p) => p.lotId === lotId)
     if (!hasPayment) {
       if (!(sub.cfa >= 0 && sub.sfa >= 0) || sub.cfa + sub.sfa <= 0) return toast('Enter the expected receivable split by source.', 'error')
       if (Math.abs(sub.cfa + sub.sfa - receivable) > 1 && !confirmAction(`The split totals ${fmtInr(sub.cfa + sub.sfa)}, not the computed ${fmtInr(receivable)} (${100 - settings.cmcSharePercent}% of invoice). Save anyway?`)) return
     }
     if (!confirmAction(`Record docket for ${lot.lotNo} as submitted to ${sub.office} (inward ${sub.inwardNo})? Billing records of this lot will be locked.`)) return
+    const doc = await saveDocket()
+    if (!doc) return
     const final: Docket = { ...doc, status: 'Submitted', inwardNo: sub.inwardNo.trim(), office: sub.office.trim(), submittedAt: new Date(`${sub.date}T12:00:00`).toISOString() }
-    let ok = upsert('dockets', final)
+    let ok = await upsertAsync('dockets', final)
     if (ok && !hasPayment) {
       const expected: { source: PaymentSource; amount: number }[] = [
         { source: 'CFA (MNRE)', amount: sub.cfa },
@@ -118,13 +126,22 @@ export function DocketModal({ lotId, onClose }: { lotId: string; onClose: () => 
         receipts: [],
         closed: false,
       }
-      ok = upsert('payments', pf)
+      ok = await upsertAsync('payments', pf)
       if (ok) logActivity(user, 'Payment', pf.id, `Payment follow-up opened for ${lot.lotNo}`)
     }
-    if (reportSave(ok, `Docket for ${lot.lotNo} recorded as submitted`)) {
+    const saved = getById<Docket>('dockets', final.id)
+    if (saved?.status === 'Submitted') {
+      setD(saved)
       logActivity(user, 'Docket', final.id, `Submitted to ${final.office}, inward ${final.inwardNo}`)
-      setD(final)
     }
+    if (ok) toast(`Docket for ${lot.lotNo} recorded as submitted`, 'success')
+  }
+
+  /** One save at a time: a second click must not send an older copy after a newer one. */
+  const run = (job: () => Promise<unknown>) => {
+    if (saving) return
+    setSaving(true)
+    void job().finally(() => setSaving(false))
   }
 
   return (
@@ -140,7 +157,7 @@ export function DocketModal({ lotId, onClose }: { lotId: string; onClose: () => 
             Close
           </button>
           {billing.gateOpen && !submitted && (
-            <button type="button" className="outline-btn" onClick={() => saveDocket()}>
+            <button type="button" className="outline-btn" disabled={saving} onClick={() => run(() => saveDocket())}>
               <Save className="w-4 h-4" /> Save draft
             </button>
           )}
@@ -148,10 +165,8 @@ export function DocketModal({ lotId, onClose }: { lotId: string; onClose: () => 
             <button
               type="button"
               className="outline-btn"
-              onClick={() => {
-                const doc = submitted ? existing! : saveDocket('Printed')
-                if (doc) print(doc)
-              }}
+              disabled={saving}
+              onClick={() => run(print)}
             >
               <Printer className="w-4 h-4" /> {submitted ? 'Reprint' : 'Print docket'}
             </button>
@@ -244,7 +259,7 @@ export function DocketModal({ lotId, onClose }: { lotId: string; onClose: () => 
             <div className="form-grid">
               <TextField label="Invoice no." required value={d.invoiceNo} disabled={submitted} onChange={(v) => setD({ ...d, invoiceNo: v })} />
               <DateField label="Invoice date" required value={d.invoiceDate} max={today()} disabled={submitted} onChange={(v) => setD({ ...d, invoiceDate: v })} />
-              <TextField label="Taxable value (lot value, excl. GST)" value={fmtInr(amount)} disabled onChange={() => undefined} hint="Σ rate card value of every active site" />
+              <TextField label="Taxable value (lot value, excl. GST)" value={fmtInr(amount)} disabled onChange={() => undefined} hint={submitted ? 'Fixed when the docket was submitted' : 'Contract rate of every active site'} />
               <label className="field">
                 <span>GST rate (%) *</span>
                 <input type="number" min={0} max={28} step="any" value={gstText} disabled={submitted} placeholder="Enter rate" onChange={(e) => setGstText(e.target.value)} />
@@ -283,7 +298,7 @@ export function DocketModal({ lotId, onClose }: { lotId: string; onClose: () => 
             )}
             {!submitted && (
               <div className="row" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
-                <button type="button" className="primary-btn" onClick={submit}>
+                <button type="button" className="primary-btn" disabled={saving} onClick={() => run(submit)}>
                   <Send className="w-4 h-4" /> Record submission
                 </button>
               </div>

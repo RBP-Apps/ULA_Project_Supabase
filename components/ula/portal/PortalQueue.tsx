@@ -6,8 +6,8 @@ import { PageHeader, MiniStat, Tabs, EmptyBlock, Chip, usePaged, Pager, toast, r
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
 import { PortalForm, markUploaded } from './PortalForm'
 import { QueueFilters, useQueueFilter, lastQcEvent } from '../installation/QueueFilters'
-import { useBeneficiaries, useLotMap, useIpMap, useContractSerial, updateBeneficiaries } from '@/lib/ula/data'
-import { PORTAL_FIELDS, portalGate, stageOf, useSettings, addWorkingDays, workingDaysBetween, today, fmtDate, fmtDateTime } from '@/lib/ula/workflow'
+import { useBeneficiaries, useLotMap, useIpMap, useContractSerial, updateBeneficiaries, usePurchaseOrders } from '@/lib/ula/data'
+import { PORTAL_FIELDS, dcrSource, portalGate, stageOf, useSettings, addWorkingDays, workingDaysBetween, today, fmtDate, fmtDateTime } from '@/lib/ula/workflow'
 import type { Beneficiary } from '@/lib/ula/types'
 
 const TABS = ['Pending', 'Uploaded'] as const
@@ -19,6 +19,7 @@ export function PortalQueue() {
   const ips = useIpMap()
   const cSerial = useContractSerial()
   const settings = useSettings()
+  const pos = usePurchaseOrders()
   const user = useUserName()
   const [tab, setTab] = useState<Tab>('Pending')
   const [open, setOpen] = useState<string | null>(null)
@@ -63,15 +64,15 @@ export function PortalQueue() {
   const selectedPending = pending.filter((b) => sel.has(b.id))
 
   const bulkMark = () => {
-    const ok = selectedPending.filter((b) => portalGate(b).length === 0)
-    const failed = selectedPending.filter((b) => portalGate(b).length > 0)
+    const ok = selectedPending.filter((b) => portalGate(b, pos).length === 0)
+    const failed = selectedPending.filter((b) => portalGate(b, pos).length > 0)
     if (!ok.length) {
-      toast(`None of the selected sites can be marked: ${failed.map((b) => `${b.name} (${portalGate(b).length} missing)`).join(', ')}`, 'error')
+      toast(`None of the selected sites can be marked: ${failed.map((b) => `${b.name} (${portalGate(b, pos).length} missing)`).join(', ')}`, 'error')
       return
     }
     if (!confirmAction(`Mark portal upload done for ${ok.length} site(s)?${failed.length ? ` ${failed.length} site(s) with missing fields will be skipped.` : ''}`)) return
-    if (reportSave(updateBeneficiaries(ok.map((b) => b.id), (x) => ({ ...x, portal: markUploaded(x.portal, user) }), user, 'Portal upload completed (bulk) — Annex G clock started'), `${ok.length} site(s) marked uploaded`)) {
-      if (failed.length) toast(`Skipped — fields incomplete: ${failed.map((b) => `${b.name}: ${portalGate(b).join(', ')}`).join(' | ')}`, 'error')
+    if (reportSave(updateBeneficiaries(ok.map((b) => b.id), (x) => ({ ...x, portal: markUploaded({ ...x.portal, dcrPoId: dcrSource(x, pos)?.id }, user) }), user, 'Portal upload completed (bulk) — Annex G clock started'), `${ok.length} site(s) marked uploaded`)) {
+      if (failed.length) toast(`Skipped — fields incomplete: ${failed.map((b) => `${b.name}: ${portalGate(b, pos).join(', ')}`).join(' | ')}`, 'error')
       setSel(new Set())
     }
   }

@@ -2,6 +2,7 @@
 
 // CMC schedule & billing rules (Sec-4 cl. 7.3, 7.8, 11.2; Sec-5 cl. 12.6): 5 years = 20 quarters from commissioning.
 
+import type { Contract } from '@/lib/types'
 import type { Beneficiary, CmcVisit, Lot, Settings } from '@/lib/ula/types'
 import { isCommissioned, parseYmd, toYmd, today, siteValue } from '@/lib/ula/workflow'
 
@@ -66,9 +67,9 @@ export function lotCmcStart(lotId: string, sites: Beneficiary[]) {
   return dates[dates.length - 1] || ''
 }
 
-export function lotCmcValue(lot: Lot, bens: Beneficiary[], settings: Settings) {
+export function lotCmcValue(lot: Lot, bens: Beneficiary[], settings: Settings, contract?: Contract) {
   // value of commissioned sites only — dropped / unfinished sites earn no CMC
-  const value = commissionedSites(bens.filter((b) => b.lotId === lot.id), settings).reduce((a, b) => a + siteValue(b.sanctionedKw, settings), 0)
+  const value = commissionedSites(bens.filter((b) => b.lotId === lot.id), settings).reduce((a, b) => a + siteValue(b.sanctionedKw, settings, contract), 0)
   return value
 }
 

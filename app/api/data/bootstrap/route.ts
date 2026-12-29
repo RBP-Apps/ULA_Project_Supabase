@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { dbSelect, dbSelectAll } from '@/lib/server/supabase'
 import { canReadCollection, getAuthenticatedUser } from '@/lib/server/auth'
 import { scopeForUser } from '@/lib/server/access'
+import { signFileLinks } from '@/lib/server/file-links'
 import { TABLE_MAP, fromDatabaseRecord } from '@/lib/server/transforms'
 
 const COLLECTION_KEYS = Object.keys(TABLE_MAP).filter((k) => k !== 'settings')
@@ -39,6 +40,8 @@ export async function GET(req: Request) {
       settings.districts = Array.isArray(settings.districts) ? settings.districts : []
       settings.circles = Array.isArray(settings.circles) ? settings.circles : []
       settings.divisions = Array.isArray(settings.divisions) ? settings.divisions : []
+      settings.subDivisions = Array.isArray(settings.subDivisions) ? settings.subDivisions : []
+      settings.blocks = Array.isArray(settings.blocks) ? settings.blocks : []
       if (user.ulaRole === 'IP (Installation Partner)' && !user.isAdmin) settings.rateCard = []
       settings.sla = settings.sla && typeof settings.sla === 'object' ? settings.sla : {}
     }
@@ -65,7 +68,7 @@ export async function GET(req: Request) {
     // Send only what this user's role may see
     const all = { ...collections }
     COLLECTION_KEYS.forEach((c) => {
-      collections[c] = scopeForUser(user, c, all[c], (x) => canReadCollection(user, x), all)
+      collections[c] = signFileLinks(user, scopeForUser(user, c, all[c], (x) => canReadCollection(user, x), all))
     })
 
     const hasCriticalFailure = Object.keys(errors).length === COLLECTION_KEYS.length

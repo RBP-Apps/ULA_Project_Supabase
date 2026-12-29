@@ -37,6 +37,7 @@ export async function saveFile(file: File, opts: SaveOptions = {}): Promise<File
   const formData = new FormData()
   formData.append('file', file)
   if (opts.folder) formData.append('folder', opts.folder)
+  if (opts.capturedVia === 'camera') formData.append('source', 'camera')
 
   const res = await fetch('/api/files', {
     method: 'POST',
@@ -60,9 +61,10 @@ export async function saveFile(file: File, opts: SaveOptions = {}): Promise<File
   }
 }
 
-export async function getFileBlob(id: string): Promise<Blob | undefined> {
+export async function getFileBlob(file: Pick<FileRef, 'id' | 'url'>): Promise<Blob | undefined> {
   try {
-    const res = await fetch(`/api/files?path=${encodeURIComponent(id)}`, {
+    // The link in the record carries this user's permission to open the file
+    const res = await fetch(file.url?.startsWith('/api/files') ? file.url : `/api/files?path=${encodeURIComponent(file.id)}`, {
       credentials: 'include',
       cache: 'no-store',
     })
@@ -96,14 +98,14 @@ export async function openFile(ref: FileRef): Promise<boolean> {
   return true
 }
 
-/** Current GPS position, or null if unavailable / denied (5 s timeout). */
+/** Current GPS position, or null if unavailable / denied (15 s timeout). */
 export function getPosition(): Promise<{ lat: number; lng: number } | null> {
   return new Promise((resolve) => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) return resolve(null)
     navigator.geolocation.getCurrentPosition(
       (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
       () => resolve(null),
-      { enableHighAccuracy: true, timeout: 5000, maximumAge: 60_000 }
+      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 0 }
     )
   })
 }

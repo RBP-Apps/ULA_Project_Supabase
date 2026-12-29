@@ -28,6 +28,8 @@ import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
 import { useBeneficiaries, useLots, useLotMap, useContractSerial, updateBeneficiary } from '@/lib/ula/data'
 import { useCollection } from '@/lib/ula/storage'
 import { stageOf, commissioningGate, annexGSteps, useSettings, fmtDate, today, siteDueDate, daysBetween } from '@/lib/ula/workflow'
+import { sameLoginError } from '@/lib/ula/rules'
+import { useAuth } from '@/lib/auth-context'
 import type { Beneficiary, CommissioningData, Docket } from '@/lib/ula/types'
 import { QueueToolbar, matchesBen, isLotBilled } from '../jcr/common'
 
@@ -281,8 +283,10 @@ function CommissionModal({ id, onClose }: { id: string; onClose: () => void }) {
   const b = bens.find((x) => x.id === id)
   const [c, setC] = useState<CommissioningData | null>(b ? { ...b.commissioning } : null)
   const [err, setErr] = useState('')
+  const { user: login } = useAuth()
   if (!b || !c) return null
   const already = !!b.commissioning.commissionedDate
+  const own = sameLoginError(b, login?.id, 'commissioning')
   const set = <K extends keyof CommissioningData>(k: K, v: CommissioningData[K]) => setC({ ...c, [k]: v })
   const missing = commissioningGate({ ...b, commissioning: c }, settings)
   const prLow = c.prAtCommissioning > 0 && c.prAtCommissioning < settings.minPrCommissioning
@@ -301,11 +305,13 @@ function CommissionModal({ id, onClose }: { id: string; onClose: () => void }) {
     setErr(e)
     if (e) return
     const next = already ? c : { ...c, commissionedDate: '' }
+    if (already && own) return setErr(own)
     if (already && missing.length) return setErr('A commissioned record cannot be saved with missing items.')
     if (reportSave(updateBeneficiary(id, (x) => ({ ...x, commissioning: next }), user, already ? 'Commissioning record edited' : 'Commissioning details saved (pending)'), 'Saved')) onClose()
   }
 
   const markCommissioned = () => {
+    if (own) return setErr(own)
     const e = validDates()
     setErr(e)
     if (e || missing.length) return
@@ -328,13 +334,18 @@ function CommissionModal({ id, onClose }: { id: string; onClose: () => void }) {
             <Save className="w-4 h-4" /> {already ? 'Save changes' : 'Save draft'}
           </button>
           {!already && (
-            <button type="button" className="primary-btn" disabled={missing.length > 0} onClick={markCommissioned} title={missing.length ? 'Complete every item first' : ''}>
+            <button type="button" className="primary-btn" disabled={missing.length > 0 || !!own} onClick={markCommissioned} title={own || (missing.length ? 'Complete every item first' : '')}>
               <BadgeCheck className="w-4 h-4" /> Mark commissioned
             </button>
           )}
         </>
       }
     >
+      {own && (
+        <div className="gate-box bad">
+          <strong>{own}</strong>
+        </div>
+      )}
       <FormSection title="Net metering">
         <div className="form-grid">
           <DateField label="Net-meter installation date" required value={c.meterInstalledDate} min={c.inspectionDate} max={today()} onChange={(v) => set('meterInstalledDate', v)} />

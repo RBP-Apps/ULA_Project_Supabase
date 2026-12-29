@@ -1,8 +1,8 @@
-'use client'
+// Shared by the billing screens and the server, so both work out the same invoice value.
 
 import type { Beneficiary, Lot, PurchaseOrder, Dispatch, Settings, Docket } from '@/lib/ula/types'
 import type { Contract } from '@/lib/types'
-import { completeness, completenessPct, summarizeLot, stageOf, siteValue, addDays, daysBetween, today, type ChecklistItem, type LotSummary } from '@/lib/ula/workflow'
+import { completeness, completenessPct, summarizeLot, stageOf, siteValue, addDays, daysBetween, today, type ChecklistItem, type LotSummary } from '@/lib/ula/workflow-core'
 
 export interface BillingRow {
   b: Beneficiary
@@ -29,15 +29,19 @@ export function lotBilling(
   pos: PurchaseOrder[],
   dispatches: Dispatch[],
   settings: Settings,
-  docket?: Docket
+  docket?: Docket,
+  contract?: Contract
 ): LotBilling {
-  const summary = summarizeLot(lot, bens, settings)
+  // A submitted invoice keeps its value, whatever happens to the rates later
+  const frozen = docket?.status === 'Submitted' ? docket : undefined
+  const live = summarizeLot(lot, bens, settings, undefined, contract)
+  const summary = frozen ? { ...live, value: frozen.invoiceAmount } : live
   const lotPos = pos.filter((p) => p.lotId === lot.id && p.status === 'Received')
   const rows: BillingRow[] = bens
     .filter((b) => b.lotId === lot.id && stageOf(b) !== 'Dropped')
     .map((b) => {
       const items = completeness(b, { lotPos, dispatch: dispatches.find((d) => d.id === b.dispatchId) }, settings)
-      return { b, items, pct: completenessPct(items), missing: items.filter((i) => !i.done).map((i) => i.label), value: siteValue(b.sanctionedKw, settings) }
+      return { b, items, pct: completenessPct(items), missing: items.filter((i) => !i.done).map((i) => i.label), value: frozen?.siteValues?.[b.id] ?? siteValue(b.sanctionedKw, settings, contract) }
     })
   const incomplete = rows.filter((r) => r.pct < 100)
   const avgPct = rows.length ? Math.round(rows.reduce((a, r) => a + r.pct, 0) / rows.length) : 0

@@ -103,6 +103,7 @@ export interface Contract {
   agreementDocument?: string
   // GTP
   gtpStatus: Status
+  gtpNumber?: string
   gtpSubmittedDate: string
   gtpApprovedDate: string
   gtpApprovedBy: string
@@ -110,6 +111,7 @@ export interface Contract {
   gtpDocument: string
   // Drawings
   drawingStatus: Status
+  drawingNumber?: string
   drawingSubmittedDate: string
   drawingApprovedDate: string
   drawingApprovedBy: string

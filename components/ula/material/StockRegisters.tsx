@@ -8,8 +8,9 @@ import { ArrowLeftRight, CheckCircle2, ClipboardCheck, Plus, Save, Trash2, Undo2
 import { Modal, NumberField, DateField, SelectField, TextField, TextArea, EmptyBlock, NoteBanner, Chip, usePaged, Pager, toast } from '../ui'
 import { useDispatches, useIps, useItems, useStockCounts, useStockMoves, useStockReturns, useStockTransfers, useWarehouses } from '@/lib/ula/data'
 import { newId, stockAction } from '@/lib/ula/storage'
-import { fmtDate, fmtDateTime, today } from '@/lib/ula/workflow'
+import { fmtDate, fmtDateTime, indiaToday } from '@/lib/ula/workflow'
 import type { StockCount, StockMove, StockTransfer } from '@/lib/ula/types'
+import { normalVehicleNo, stockDateError, vehicleNoError } from '@/lib/ula/rules'
 import { useStockRights } from '../users/roles'
 import { returnableFromIp, stockBalance } from './stock'
 import { isManualEntry } from '@/lib/permissions'
@@ -144,12 +145,16 @@ function TransferModal({ onClose }: { onClose: () => void }) {
   const rights = useStockRights()
   const { saving, run } = useSave(onClose)
   const [id] = useState(() => newId('TRF'))
-  const [f, setF] = useState({ from: rights.warehouseId || '', to: '', date: today(), vehicleNo: '', remarks: '' })
+  const [f, setF] = useState({ from: rights.warehouseId || '', to: '', date: indiaToday(), vehicleNo: '', remarks: '' })
+  const vehicleError = f.vehicleNo.trim() ? vehicleNoError(f.vehicleNo) : null
+  const dateError = stockDateError(f.date)
   const [lines, setLines] = useState([{ itemCode: '', qty: 0 }])
   const have = (code: string) => (code && f.from ? stockBalance(moves, code, f.from) : 0)
   const setLine = (i: number, p: Partial<{ itemCode: string; qty: number }>) => setLines(lines.map((l, n) => (n === i ? { ...l, ...p } : l)))
 
   const save = () => {
+    if (dateError) return toast(dateError, 'error')
+    if (vehicleError) return toast(vehicleError, 'error')
     if (!f.from || !f.to) return toast('Select both godowns', 'error')
     if (f.from === f.to) return toast('Source and destination godown must be different', 'error')
     const used = lines.filter((l) => l.itemCode)
@@ -157,7 +162,7 @@ function TransferModal({ onClose }: { onClose: () => void }) {
     if (new Set(used.map((l) => l.itemCode)).size !== used.length) return toast('Each material can appear only once', 'error')
     const over = used.find((l) => l.qty > have(l.itemCode))
     if (over) return toast(`${over.itemCode}: only ${have(over.itemCode)} in stock at the source godown`, 'error')
-    void run('transfer_send', { id, fromWarehouseId: f.from, toWarehouseId: f.to, date: f.date, lines: used, vehicleNo: f.vehicleNo.trim(), remarks: f.remarks.trim() }, 'Transfer saved. Stock is now in transit.')
+    void run('transfer_send', { id, fromWarehouseId: f.from, toWarehouseId: f.to, date: f.date, lines: used, vehicleNo: normalVehicleNo(f.vehicleNo), remarks: f.remarks.trim() }, 'Transfer saved. Stock is now in transit.')
   }
 
   return (
@@ -165,8 +170,8 @@ function TransferModal({ onClose }: { onClose: () => void }) {
       <div className="form-grid">
         <SelectField label="From godown" required disabled={Boolean(rights.warehouseId)} value={f.from} onChange={(v) => setF({ ...f, from: v })} options={whs.map((w) => ({ value: w.id, label: w.name }))} />
         <SelectField label="To godown" required value={f.to} onChange={(v) => setF({ ...f, to: v })} options={whs.filter((w) => w.id !== f.from).map((w) => ({ value: w.id, label: w.name }))} />
-        <DateField label="Date" required value={f.date} max={today()} onChange={(v) => setF({ ...f, date: v })} />
-        <TextField label="Vehicle no." value={f.vehicleNo} onChange={(v) => setF({ ...f, vehicleNo: v.toUpperCase() })} />
+        <DateField label="Date" required value={f.date} max={indiaToday()} error={dateError || undefined} onChange={(v) => setF({ ...f, date: v })} />
+        <TextField label="Vehicle no." placeholder="CG04AB1234" error={vehicleError || undefined} value={f.vehicleNo} onChange={(v) => setF({ ...f, vehicleNo: v.toUpperCase() })} />
       </div>
       {lines.map((l, i) => (
         <div className="form-grid" key={i} style={{ marginTop: 10 }}>
@@ -192,13 +197,15 @@ function TransferModal({ onClose }: { onClose: () => void }) {
 function ReceiveModal({ transfer, onClose }: { transfer: StockTransfer; onClose: () => void }) {
   const { wh } = useNames()
   const { saving, run } = useSave(onClose)
-  const [date, setDate] = useState(today())
+  const [date, setDate] = useState(indiaToday())
+  const dateError = stockDateError(date, 'Received date')
   const [remarks, setRemarks] = useState('')
   const [lines, setLines] = useState(transfer.lines.map((l) => ({ itemCode: l.itemCode, sent: l.qty, received: l.qty, damaged: 0 })))
   const setLine = (i: number, p: Partial<{ received: number; damaged: number }>) => setLines(lines.map((l, n) => (n === i ? { ...l, ...p } : l)))
   const short = lines.some((l) => l.received + l.damaged < l.sent)
 
   const save = () => {
+    if (dateError) return toast(dateError, 'error')
     const over = lines.find((l) => l.received < 0 || l.damaged < 0 || l.received + l.damaged > l.sent)
     if (over) return toast(`${over.itemCode}: received and damaged together cannot exceed ${over.sent}`, 'error')
     if (short && !remarks.trim()) return toast('Give the reason for the short quantity in remarks', 'error')
@@ -207,7 +214,7 @@ function ReceiveModal({ transfer, onClose }: { transfer: StockTransfer; onClose:
 
   return (
     <Modal eyebrow={transfer.transferNo} title={`Receive at ${wh(transfer.toWarehouseId)}`} onClose={onClose} onSubmit={save} footer={<Footer onClose={onClose} saving={saving} label="Receive" />}>
-      <DateField label="Received on" required value={date} min={transfer.date.slice(0, 10)} max={today()} onChange={setDate} />
+      <DateField label="Received on" required value={date} min={transfer.date.slice(0, 10)} max={indiaToday()} error={dateError || undefined} onChange={setDate} />
       {lines.map((l, i) => (
         <div className="form-grid" key={l.itemCode} style={{ marginTop: 10 }}>
           <NumberField label={`${l.itemCode}: received in good condition`} required min={0} max={l.sent} value={l.received} onChange={(v) => setLine(i, { received: v })} hint={`Sent: ${l.sent}`} />
@@ -298,13 +305,15 @@ function ReturnModal({ onClose }: { onClose: () => void }) {
   const rights = useStockRights()
   const { saving, run } = useSave(onClose)
   const [id] = useState(() => newId('RET'))
-  const [f, setF] = useState({ ipId: '', dispatchId: '', warehouseId: rights.warehouseId || '', date: today(), remarks: '' })
+  const [f, setF] = useState({ ipId: '', dispatchId: '', warehouseId: rights.warehouseId || '', date: indiaToday(), remarks: '' })
+  const dateError = stockDateError(f.date)
   const [qty, setQty] = useState<Record<string, { good: number; damaged: number }>>({})
   const issued = dispatches.filter((d) => d.ipId === f.ipId && d.dispatchedAt)
   const rows = useMemo(() => (f.dispatchId ? returnableFromIp(f.dispatchId, moves, returns) : []), [f.dispatchId, moves, returns])
   const setRow = (code: string, p: Partial<{ good: number; damaged: number }>) => setQty((q) => ({ ...q, [code]: { ...(q[code] || { good: 0, damaged: 0 }), ...p } }))
 
   const save = () => {
+    if (dateError) return toast(dateError, 'error')
     if (!f.ipId || !f.dispatchId || !f.warehouseId) return toast('Select the partner, dispatch and godown', 'error')
     const lines = rows.map((r) => ({ itemCode: r.itemCode, good: qty[r.itemCode]?.good || 0, damaged: qty[r.itemCode]?.damaged || 0, max: r.balance })).filter((l) => l.good || l.damaged)
     if (!lines.length) return toast('Enter at least one returned quantity', 'error')
@@ -326,7 +335,7 @@ function ReturnModal({ onClose }: { onClose: () => void }) {
           hint={f.ipId && !issued.length ? 'No material has been dispatched to this partner' : undefined}
         />
         <SelectField label="Returned to godown" required disabled={Boolean(rights.warehouseId)} value={f.warehouseId} onChange={(v) => setF({ ...f, warehouseId: v })} options={whs.map((w) => ({ value: w.id, label: w.name }))} />
-        <DateField label="Date" required value={f.date} max={today()} onChange={(v) => setF({ ...f, date: v })} />
+        <DateField label="Date" required value={f.date} max={indiaToday()} error={dateError || undefined} onChange={(v) => setF({ ...f, date: v })} />
       </div>
       {f.dispatchId && !rows.length && <NoteBanner>No stock issue is recorded against this dispatch, so nothing can be returned on it.</NoteBanner>}
       {rows.map((r) => (
@@ -416,12 +425,14 @@ function CountModal({ onClose }: { onClose: () => void }) {
   const rights = useStockRights()
   const { saving, run } = useSave(onClose)
   const [id] = useState(() => newId('CNT'))
-  const [f, setF] = useState({ warehouseId: rights.warehouseId || '', date: today(), remarks: '' })
+  const [f, setF] = useState({ warehouseId: rights.warehouseId || '', date: indiaToday(), remarks: '' })
+  const dateError = stockDateError(f.date)
   // Blank means not counted; zero means counted and none found
   const [counted, setCounted] = useState<Record<string, { physical: string; reason: string }>>({})
   const setRow = (code: string, p: Partial<{ physical: string; reason: string }>) => setCounted((c) => ({ ...c, [code]: { ...(c[code] || { physical: '', reason: '' }), ...p } }))
 
   const save = () => {
+    if (dateError) return toast(dateError, 'error')
     if (!f.warehouseId) return toast('Select the godown', 'error')
     const lines = items.filter((i) => (counted[i.code]?.physical ?? '') !== '').map((i) => ({ itemCode: i.code, physical: Number(counted[i.code].physical), reason: counted[i.code].reason.trim(), system: stockBalance(moves, i.code, f.warehouseId) }))
     if (!lines.length) return toast('Enter the counted quantity of at least one material', 'error')
@@ -436,7 +447,7 @@ function CountModal({ onClose }: { onClose: () => void }) {
     <Modal size="wide" title="Physical stock count" onClose={onClose} onSubmit={save} footer={<Footer onClose={onClose} saving={saving} label="Send for approval" />}>
       <div className="form-grid">
         <SelectField label="Godown" required disabled={Boolean(rights.warehouseId)} value={f.warehouseId} onChange={(v) => setF({ ...f, warehouseId: v })} options={whs.map((w) => ({ value: w.id, label: w.name }))} />
-        <DateField label="Counted on" required value={f.date} max={today()} onChange={(v) => setF({ ...f, date: v })} />
+        <DateField label="Counted on" required value={f.date} max={indiaToday()} error={dateError || undefined} onChange={(v) => setF({ ...f, date: v })} />
       </div>
       {f.warehouseId && (
         <div className="table-wrap" style={{ marginTop: 12 }}>
@@ -590,7 +601,9 @@ export function EditEntryModal({ move, canAdjust, onClose }: { move: StockMove; 
   const [f, setF] = useState({ refType: move.refType, itemCode: move.itemCode, warehouseId: move.warehouseId, qty: Number(move.qty) * sign, date: String(move.date).slice(0, 10), remarks: move.remarks || '' })
   const sameStock = f.itemCode === move.itemCode && f.warehouseId === move.warehouseId
   const after = stockBalance(moves, f.itemCode, f.warehouseId) + f.qty * sign - (sameStock ? Number(move.qty) : 0)
+  const dateError = manual && f.date !== String(move.date).slice(0, 10) ? stockDateError(f.date) : null
   const save = () => {
+    if (dateError) return toast(dateError, 'error')
     if (!f.qty) return toast('Quantity cannot be zero. Delete the entry instead.', 'error')
     if (f.qty < 0 && f.refType !== 'Adjustment' && f.refType !== 'Stock Count') return toast('Quantity must be positive', 'error')
     if (manual && !f.remarks.trim()) return toast('Give a reason', 'error')
@@ -611,7 +624,7 @@ export function EditEntryModal({ move, canAdjust, onClose }: { move: StockMove; 
         {manual && (
           <>
             {canAdjust && <SelectField label="Type" required value={f.refType} onChange={(v) => setF({ ...f, refType: v === 'Adjustment' ? 'Adjustment' : 'Opening' })} options={['Opening', 'Adjustment'].map((t) => ({ value: t, label: t }))} />}
-            <DateField label="Date" required value={f.date} onChange={(v) => setF({ ...f, date: v })} />
+            <DateField label="Date" required max={indiaToday()} error={dateError || undefined} value={f.date} onChange={(v) => setF({ ...f, date: v })} />
             <SelectField label="Item" required value={f.itemCode} onChange={(v) => setF({ ...f, itemCode: v })} options={items.map((i) => ({ value: i.code, label: `${i.code} — ${i.name}` }))} />
             <SelectField label="Warehouse" required value={f.warehouseId} onChange={(v) => setF({ ...f, warehouseId: v })} options={whs.map((w) => ({ value: w.id, label: w.name }))} />
           </>

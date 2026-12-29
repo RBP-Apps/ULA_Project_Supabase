@@ -22,6 +22,7 @@ import {
 import { useIps, useWarehouses, useItems, useBomTemplates, useBeneficiaries, useWorkOrders, useDispatches, useStockMoves, usePurchaseOrders } from '@/lib/ula/data'
 import { upsert, upsertAsync, upsertMany, upsertManyAsync, remove, removeAsync, newId, logActivity, syncWithSupabase, useDbStatus } from '@/lib/ula/storage'
 import { useSettings, saveSettings, saveSettingsAsync, DEFAULT_SETTINGS, fmtInr, nowIso } from '@/lib/ula/workflow'
+import { challanCodeError, ITEM_UNITS, itemSerialWarning, itemUnitError, partnerRateError } from '@/lib/ula/rules'
 import type { Settings, SlaConfig, InstallationPartner, Warehouse, ItemMaster, BomTemplate } from '@/lib/ula/types'
 import { DynamicSelect } from '../DynamicSelect'
 import { DropdownManagementTab } from './DropdownManagementTab'
@@ -99,6 +100,7 @@ const SLA_FIELDS: { key: keyof SlaConfig; label: string; hint: string }[] = [
   { key: 'vehicleReceiveHours', label: 'Vehicle receipt (hours)', hint: '48' },
   { key: 'paymentIdleDays', label: 'Payment file idle alert (days)', hint: '7' },
   { key: 'ticketCloseHours', label: 'Complaint closure (hours)', hint: '72' },
+  { key: 'photoMaxDistanceM', label: 'Photo distance limit (metres from the survey location)', hint: 'Needed before a site can go to QC. 0 = not set' },
 ]
 
 function GeneralTab() {
@@ -168,21 +170,11 @@ function GeneralTab() {
           <NumberField label="Minimum PR at commissioning (%)" hint="Sec-5 cl. 12.8: 75" value={s.minPrCommissioning} onChange={(v) => setS({ ...s, minPrCommissioning: v })} />
           <NumberField label="Minimum CUF during CMC (%)" hint="Sec-6 cl. 1.2: 19" value={s.minCufCmc} onChange={(v) => setS({ ...s, minCufCmc: v })} />
           <NumberField label="CMC share of contract (%)" hint="Sec-4 cl. 7.3: 20, paid over 20 quarters" value={s.cmcSharePercent} onChange={(v) => setS({ ...s, cmcSharePercent: v })} />
-          <SelectField
-            label="Field photo policy"
-            value={s.photoPolicy}
-            onChange={(v) => setS({ ...s, photoPolicy: (v || 'strict') as Settings['photoPolicy'] })}
-            options={[
-              { value: 'strict', label: 'Strict — live camera + GPS required' },
-              { value: 'relaxed', label: 'Relaxed — allow older photos / no GPS (testing only)' },
-            ]}
-            hint="Sec-1 cl. 2.7: geotagged photos through the app camera"
-          />
         </div>
       </FormSection>
 
       <div className="row" style={{ justifyContent: 'flex-end' }}>
-        <button type="button" className="secondary-btn" onClick={() => confirmAction('Reset rate card, SLAs and thresholds to tender defaults?') && setS({ ...DEFAULT_SETTINGS, districts: s.districts, circles: s.circles, divisions: s.divisions })}>
+        <button type="button" className="secondary-btn" onClick={() => confirmAction('Reset rate card, SLAs and thresholds to tender defaults?') && setS({ ...DEFAULT_SETTINGS, sla: { ...DEFAULT_SETTINGS.sla, photoMaxDistanceM: s.sla.photoMaxDistanceM }, districts: s.districts, circles: s.circles, divisions: s.divisions })}>
           Reset to tender defaults
         </button>
         <button type="button" className="primary-btn" disabled={saving} onClick={save}>
@@ -208,10 +200,20 @@ function ListEditor({ title, values, onChange }: { title: string; values: string
     onChange([...values, t].sort())
     setV('')
   }
+  // A list copied from Excel is added in one go
+  const paste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const items = e.clipboardData.getData('text').split(/[\r\n\t,;]+/).map((x) => x.trim().replace(/\s+/g, ' ')).filter(Boolean)
+    if (items.length < 2) return
+    e.preventDefault()
+    const have = new Set(values.map((x) => x.toLowerCase()))
+    const fresh = items.filter((x) => !have.has(x.toLowerCase()) && have.add(x.toLowerCase()))
+    if (!fresh.length) return toast('All these values are already in the list', 'info')
+    if (confirmAction(`Add ${fresh.length} ${title.toLowerCase()}? ${fresh.slice(0, 5).join(', ')}${fresh.length > 5 ? ' …' : ''}`)) onChange([...values, ...fresh].sort())
+  }
   return (
     <FormSection title={`${title} (${values.length})`}>
       <div className="row" style={{ marginBottom: 10 }}>
-        <input className="text-input" style={{ maxWidth: 260 }} value={v} placeholder={`Add ${title.toLowerCase().replace(/s$/, '')}`} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), add())} />
+        <input className="text-input" style={{ maxWidth: 260 }} value={v} title="Several values can be pasted, one on each line or separated by commas" placeholder={`Add ${title.toLowerCase().replace(/s$/, '')}`} onPaste={paste} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), add())} />
         <button type="button" className="outline-btn btn-sm" onClick={add}>
           <Plus className="w-3 h-3" /> Add
         </button>
@@ -260,6 +262,8 @@ function AreasTab() {
       <ListEditor title="Districts" values={settings.districts} onChange={(v) => update({ districts: v })} />
       <ListEditor title="Circles" values={settings.circles} onChange={(v) => update({ circles: v })} />
       <ListEditor title="Divisions" values={settings.divisions} onChange={(v) => update({ divisions: v })} />
+      <ListEditor title="Sub-divisions" values={settings.subDivisions} onChange={(v) => update({ subDivisions: v })} />
+      <ListEditor title="Blocks" values={settings.blocks} onChange={(v) => update({ blocks: v })} />
     </div>
   )
 }
@@ -273,11 +277,15 @@ function IpTab() {
   const settings = useSettings()
   const user = useUserName()
   const [edit, setEdit] = useState<InstallationPartner | null>(null)
+  const [rateError, setRateError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
-  const blank = (): InstallationPartner => ({ id: '', name: '', contactPerson: '', mobile: '', email: '', districts: [], ratePerKw: 0, active: true, createdAt: '' })
+  const blank = (): InstallationPartner => ({ id: '', name: '', contactPerson: '', mobile: '', email: '', districts: [], ratePerKw: NaN, active: true, createdAt: '' })
 
   const save = async (ip: InstallationPartner) => {
+    const badRate = partnerRateError(ip)
+    setRateError(badRate)
+    if (badRate) return toast(badRate, 'error')
     if (!ip.name.trim()) return toast('IP name is required', 'error')
     if (!/^\d{10}$/.test(ip.mobile.replace(/\D/g, '').slice(-10))) return toast('Enter a 10-digit mobile number', 'error')
     if (ips.some((x) => x.id !== ip.id && x.name.trim().toLowerCase() === ip.name.trim().toLowerCase())) return toast('An IP with this name already exists', 'error')
@@ -289,9 +297,6 @@ function IpTab() {
       if (ok) {
         toast(`${saved.name} saved to database!`, 'success')
         logActivity(user, 'IP', saved.id, ip.id ? 'IP updated' : 'IP onboarded')
-        setEdit(null)
-      } else {
-        toast(`Failed to save ${saved.name} to database.`, 'error')
         setEdit(null)
       }
     } catch (e: any) {
@@ -323,7 +328,7 @@ function IpTab() {
     <section className="card table-card">
       <div className="toolbar-row">
         <strong style={{ fontSize: 13 }}>Installation partners ({ips.length})</strong>
-        <button type="button" className="primary-btn" onClick={() => setEdit(blank())}>
+        <button type="button" className="primary-btn" onClick={() => { setRateError(null); setEdit(blank()) }}>
           <Plus className="w-4 h-4" /> Onboard IP
         </button>
       </div>
@@ -358,7 +363,7 @@ function IpTab() {
                   <td data-label="Status">{ip.active ? <Chip tone="good">Active</Chip> : <Chip>Inactive</Chip>}</td>
                   <td data-label="Actions" className="text-right sticky-action-cell">
                     <div className="row-actions">
-                      <button type="button" className="action-icon-btn" onClick={() => setEdit(ip)} title="Edit">
+                      <button type="button" className="action-icon-btn" onClick={() => { setRateError(null); setEdit(ip) }} title="Edit">
                         <Pencil className="w-3.5 h-3.5" />
                       </button>
                       <button type="button" className="action-icon-btn danger" onClick={() => del(ip)} title="Delete">
@@ -395,7 +400,7 @@ function IpTab() {
             <TextField label="Contact person" value={edit.contactPerson} onChange={(v) => setEdit({ ...edit, contactPerson: v })} />
             <TextField label="Mobile" required value={edit.mobile} onChange={(v) => setEdit({ ...edit, mobile: v })} />
             <TextField label="Email" type="email" value={edit.email} onChange={(v) => setEdit({ ...edit, email: v })} />
-            <NumberField label="IP rate per kW (₹)" value={edit.ratePerKw} onChange={(v) => setEdit({ ...edit, ratePerKw: v })} hint="Open point: confirm IP rate card" />
+            <NumberField label="IP rate per kW (₹)" required min={0} error={rateError || undefined} value={edit.ratePerKw} onChange={(v) => { setRateError(partnerRateError({ ratePerKw: v })); setEdit({ ...edit, ratePerKw: v }) }} hint="Open point: confirm IP rate card" />
           </div>
           <FormSection title="Districts served">
             {settings.districts.length === 0 ? (
@@ -429,6 +434,8 @@ function WarehouseTab() {
   const save = async (w: Warehouse) => {
     if (!w.name.trim()) return toast('Warehouse name is required', 'error')
     if (w.kind === 'District' && !w.district.trim()) return toast('District store needs a district', 'error')
+    const badCode = w.challanCode ? challanCodeError(w.challanCode) : null
+    if (badCode) return toast(badCode, 'error')
     const saved = { ...w, id: w.id || newId('WH') }
 
     setSaving(true)
@@ -437,9 +444,6 @@ function WarehouseTab() {
       if (ok) {
         toast(`${saved.name} saved to database!`, 'success')
         logActivity(user, 'Warehouse', saved.id, w.id ? 'Warehouse updated' : 'Warehouse created')
-        setEdit(null)
-      } else {
-        toast(`Failed to save ${saved.name} to database.`, 'error')
         setEdit(null)
       }
     } catch (e: any) {
@@ -486,6 +490,7 @@ function WarehouseTab() {
                 <th>Name</th>
                 <th>Type</th>
                 <th>District</th>
+                <th>Challan Code</th>
                 <th>Address</th>
                 <th className="text-right sticky-action-header">Actions</th>
               </tr>
@@ -498,6 +503,7 @@ function WarehouseTab() {
                     <Chip tone={w.kind === 'Central' ? 'info' : undefined}>{w.kind}</Chip>
                   </td>
                   <td data-label="District">{w.district || '—'}</td>
+                  <td data-label="Challan Code">{w.challanCode || <Chip tone="warn">Not set</Chip>}</td>
                   <td data-label="Address">{w.address || '—'}</td>
                   <td data-label="Actions" className="text-right sticky-action-cell">
                     <div className="row-actions">
@@ -536,11 +542,8 @@ function WarehouseTab() {
           <div className="form-grid">
             <TextField label="Name" required span2 value={edit.name} onChange={(v) => setEdit({ ...edit, name: v })} />
             <DynamicSelect category="warehouse_type" label="Type" value={edit.kind} onChange={(v) => setEdit({ ...edit, kind: (v || 'Central') as Warehouse['kind'] })} />
-            {settings.districts.length ? (
-              <SelectField label="District" required={edit.kind === 'District'} value={edit.district} onChange={(v) => setEdit({ ...edit, district: v })} options={settings.districts} />
-            ) : (
-              <TextField label="District" required={edit.kind === 'District'} value={edit.district} onChange={(v) => setEdit({ ...edit, district: v })} />
-            )}
+            <SelectField label="District" required={edit.kind === 'District'} value={edit.district} onChange={(v) => setEdit({ ...edit, district: v })} options={settings.districts} hint={settings.districts.length ? undefined : 'Add districts in the Areas tab first'} />
+            <TextField label="Challan code" value={edit.challanCode || ''} maxLength={3} placeholder="e.g. RPR" hint="2 or 3 letters or digits. Challans become DC/RPR/2627/0001. Needed before dispatch." error={edit.challanCode ? challanCodeError(edit.challanCode) || undefined : undefined} onChange={(v) => setEdit({ ...edit, challanCode: v.toUpperCase() })} />
             <TextField label="Address" span2 value={edit.address} onChange={(v) => setEdit({ ...edit, address: v })} />
           </div>
         </Modal>
@@ -605,16 +608,17 @@ function ItemsTab() {
     const code = i.code.trim().toUpperCase()
     if (!code || !i.name.trim() || !i.unit.trim()) return toast('Code, name and unit are required', 'error')
     if (!i.id && items.some((x) => x.code === code)) return toast('Item code already exists', 'error')
+    const badUnit = itemUnitError(i.unit)
+    if (badUnit) return toast(badUnit, 'error')
+    const serialWarning = itemSerialWarning(i)
+    if (serialWarning && !confirmAction(`${serialWarning}\n\nSave ${code} as not serialised?`)) return
 
     setSaving(true)
     try {
-      const itemRecord = { ...i, code, id: code }
+      const itemRecord = { ...i, code, unit: i.unit.trim(), id: code }
       const ok = await upsertAsync('items', itemRecord)
       if (ok) {
         toast(`${code} saved to database!`, 'success')
-        setEditItem(null)
-      } else {
-        toast(`Failed to save ${code} to database.`, 'error')
         setEditItem(null)
       }
     } catch (e: any) {
@@ -827,9 +831,10 @@ function ItemsTab() {
             <TextField label="Item code" required value={editItem.code} disabled={!!editItem.id} onChange={(v) => setEditItem({ ...editItem, code: v })} />
             <DynamicSelect category="item_category" label="Category" value={editItem.category} onChange={(v) => setEditItem({ ...editItem, category: (v || 'Other') as ItemMaster['category'] })} />
             <TextField label="Name" required span2 value={editItem.name} onChange={(v) => setEditItem({ ...editItem, name: v })} />
-            <TextField label="Unit" required value={editItem.unit} onChange={(v) => setEditItem({ ...editItem, unit: v })} />
+            <SelectField label="Unit" required value={editItem.unit.trim()} options={ITEM_UNITS} onChange={(v) => setEditItem({ ...editItem, unit: v })} error={itemUnitError(editItem.unit) || undefined} />
             <CheckField label="Serial-numbered (scanned at dispatch)" checked={editItem.serialised} onChange={(c) => setEditItem({ ...editItem, serialised: c })} />
           </div>
+          {itemSerialWarning(editItem) && <NoteBanner>{itemSerialWarning(editItem)}</NoteBanner>}
         </Modal>
       )}
 

@@ -46,7 +46,9 @@ import {
   validateInspectionCall,
   validatePbgDates,
 } from '@/lib/contracts-store'
+import { areaOptions, bgMissing, bgStatus, contractApprovals, contractErrors, policyMissing, withDatedStatuses, withLiveStatuses } from '@/lib/ula/rules'
 import { saveFile } from '@/lib/ula/files'
+import { useSettings } from '@/lib/ula/workflow'
 import { useDropdownOptions } from '@/lib/dropdowns'
 import { useContracts } from '@/lib/ula/data'
 import { toast } from '@/components/ula/ui'
@@ -71,9 +73,10 @@ function newPolicyId(): string {
 
 export function ContractFormModal({ initial, onClose, onSave }: ContractFormModalProps) {
   const existingContracts = useContracts()
+  const settings = useSettings()
   const today = todayYmd()
 
-  const [form, setForm] = useState<Contract>(() => ({
+  const [draft, setForm] = useState<Contract>(() => ({
     ...initial,
     rate1kw: initial.rate1kw ?? DEFAULT_RATE_1KW,
     rate2kw: initial.rate2kw ?? DEFAULT_RATE_2KW,
@@ -81,6 +84,9 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
     insurancePolicies: getEffectivePolicies(initial),
     inspectionDueDate: initial.inspectionDueDate || addDays(initial.loaDate, INSPECTION_DEADLINE_DAYS),
   }))
+
+  // Insurance and inspection statuses follow the dates while they are typed; Completed stays as chosen
+  const form = useMemo(() => withDatedStatuses(draft, today), [draft, today])
 
   const [uploadingKey, setUploadingKey] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -106,9 +112,19 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
     )
   }, [existingContracts, form.id, form.packageCode])
 
+  const formErrors = contractErrors(form, initial.id ? initial : undefined, true)
+  const loaDateError = formErrors.loaAcceptanceDate
+  const approvals = contractApprovals(form)
+  /** What is still needed before the item counts as complete */
+  const needs = (key: string) => {
+    const a = approvals[key]
+    if (formErrors[key]) return <small className="text-rose-600 font-medium mt-1 block">{formErrors[key]}</small>
+    return a.missing.length && a.missing.length < 3 ? <small className="text-slate-500 mt-1 block">{a.done[0]} also needs: {a.missing.join(', ')}</small> : null
+  }
+  const loaDatesReversed = Boolean(form.loaDate && form.loaAcceptanceDate && form.loaAcceptanceDate < form.loaDate)
   const loaDueDate = addDays(form.loaDate, LOA_ACCEPT_DAYS)
   const loaDerivedStatus = deriveRecordStatus(
-    form.loaAcceptanceStatus === 'Accepted',
+    form.loaAcceptanceStatus === 'Accepted' && !loaDatesReversed,
     loaDueDate,
     undefined,
     today
@@ -140,12 +156,14 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
       if (key === 'loaDate') {
         next.inspectionDueDate = addDays(String(value), INSPECTION_DEADLINE_DAYS)
       }
-      if (key === 'loaAcceptanceDate' && value && prev.loaAcceptanceStatus === 'Pending') {
-        next.loaAcceptanceStatus = 'Accepted'
-      }
-      if (key === 'signedDate' && value && prev.agreementStatus === 'Pending') {
-        next.agreementStatus = 'Signed'
-      }
+      // A date, number or document was changed: the status follows. A status chosen by hand is checked on save.
+      const field = String(key)
+      if (field.endsWith('Status')) return next
+      const live = withLiveStatuses(next, today)
+      if (field.startsWith('loa')) next.loaAcceptanceStatus = live.loaAcceptanceStatus
+      if (field.startsWith('agreement') || field === 'signedDate') next.agreementStatus = live.agreementStatus
+      if (field.startsWith('gtp')) next.gtpStatus = live.gtpStatus
+      if (field.startsWith('drawing')) next.drawingStatus = live.drawingStatus
       return next
     })
   }
@@ -204,6 +222,7 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
       bankGuarantees: (prev.bankGuarantees || []).map((row) => {
         if (row.id !== id) return row
         const next = { ...row, ...patch }
+        if (!patch.status) next.status = bgStatus(next)
         // Auto-suggest Sec-3 cl. 3.10 PBG dates when issue/expiry date is set
         if (next.bgType === 'PBG') {
           if (patch.issueDate && !patch.expiryDate && !row.expiryDate) {
@@ -295,6 +314,8 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
       )
     }
 
+    for (const msg of Object.values(formErrors)) errors.push(`${msg}.`)
+
     // Validate PBG rows (Sec-3 cl. 3.10: 5 yrs validity + 1 yr claim period)
     for (const [idx, bg] of bgs.entries()) {
       if (bg.bgType === 'PBG') {
@@ -315,8 +336,11 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
       return
     }
 
+    // Statuses follow their dates; one set by hand (such as Revision Required) is kept
+    const savedBgs = bgs.map((bg) => (bg.id.startsWith('BG-PRIMARY-') ? bg : { ...bg, status: bgStatus(bg) }))
+
     // Sync primary PBG row back to legacy flat columns for full compatibility
-    const primaryPbg = bgs.find((b) => b.bgType === 'PBG') || bgs[0]
+    const primaryPbg = savedBgs.find((b) => b.bgType === 'PBG') || savedBgs[0]
     const syncedPbgStatus: Status = primaryPbg
       ? primaryPbg.expiryDate && primaryPbg.expiryDate < today
         ? 'Expired'
@@ -346,7 +370,7 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
       packageCode: form.packageCode.trim(),
       rate1kw: Number(form.rate1kw) || DEFAULT_RATE_1KW,
       rate2kw: Number(form.rate2kw) || DEFAULT_RATE_2KW,
-      bankGuarantees: bgs.map((bg) => ({
+      bankGuarantees: savedBgs.map((bg) => ({
         ...bg,
         amount: Number(bg.amount) || 0,
         status: bg.expiryDate && bg.expiryDate < today ? 'Expired' : bg.status,
@@ -502,22 +526,24 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
 
               <label className="field">
                 <span>Circle</span>
-                <input
-                  type="text"
-                  placeholder="e.g. Durg / Raipur / Bilaspur"
-                  value={form.circle}
-                  onChange={(e) => setField('circle', e.target.value)}
-                />
+                <select value={form.circle} onChange={(e) => setField('circle', e.target.value)}>
+                  <option value="">Select…</option>
+                  {areaOptions(settings.circles, initial.circle).map((x) => (
+                    <option key={x}>{x}</option>
+                  ))}
+                </select>
+                {!settings.circles.length && <small className="hint">Add circles in Settings › Areas first</small>}
               </label>
 
               <label className="field">
                 <span>Division</span>
-                <input
-                  type="text"
-                  placeholder="e.g. Durg Rural / Bhilai"
-                  value={form.division}
-                  onChange={(e) => setField('division', e.target.value)}
-                />
+                <select value={form.division} onChange={(e) => setField('division', e.target.value)}>
+                  <option value="">Select…</option>
+                  {areaOptions(settings.divisions, initial.division).map((x) => (
+                    <option key={x}>{x}</option>
+                  ))}
+                </select>
+                {!settings.divisions.length && <small className="hint">Add divisions in Settings › Areas first</small>}
               </label>
 
               <label className="field">
@@ -594,8 +620,12 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
                 <input
                   type="date"
                   value={form.loaAcceptanceDate}
+                  min={form.loaDate || undefined}
                   onChange={(e) => setField('loaAcceptanceDate', e.target.value)}
                 />
+                {loaDateError && (
+                  <small className="text-rose-600 font-medium mt-1 block">{loaDateError}</small>
+                )}
               </label>
 
               <label className="field">
@@ -608,6 +638,7 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
                     <option key={o.value} value={o.value}>{o.label}</option>
                   ))}
                 </select>
+                {needs('loaAcceptanceStatus')}
               </label>
 
               <label className="field upload-field">
@@ -801,6 +832,11 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
                               <option key={s} value={s}>{s}</option>
                             ))}
                           </select>
+                          {formErrors[`bg:${bg.id}`] ? (
+                            <small className="text-rose-600 font-medium mt-1 block">{formErrors[`bg:${bg.id}`]}</small>
+                          ) : (
+                            bgMissing(bg).length > 0 && <small className="text-slate-500 mt-1 block">Approved also needs: {bgMissing(bg).join(', ')}</small>
+                          )}
                         </label>
 
                         <label className="field upload-field">
@@ -888,6 +924,7 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
                     <option key={o.value} value={o.value}>{o.label}</option>
                   ))}
                 </select>
+                {needs('agreementStatus')}
               </label>
 
               <label className="field">
@@ -944,6 +981,17 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
                     <option key={o.value} value={o.value}>{o.label}</option>
                   ))}
                 </select>
+                {needs('gtpStatus')}
+              </label>
+
+              <label className="field">
+                <span>GTP Reference Number</span>
+                <input
+                  type="text"
+                  placeholder="GTP/CSPDCL/2026/01"
+                  value={form.gtpNumber || ''}
+                  onChange={(e) => setField('gtpNumber', e.target.value)}
+                />
               </label>
 
               <label className="field">
@@ -1017,6 +1065,17 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
                     <option key={o.value} value={o.value}>{o.label}</option>
                   ))}
                 </select>
+                {needs('drawingStatus')}
+              </label>
+
+              <label className="field">
+                <span>Drawings Reference Number</span>
+                <input
+                  type="text"
+                  placeholder="DRW/CSPDCL/2026/01"
+                  value={form.drawingNumber || ''}
+                  onChange={(e) => setField('drawingNumber', e.target.value)}
+                />
               </label>
 
               <label className="field">
@@ -1240,6 +1299,8 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
                             <span>Policy Status</span>
                             <select
                               value={pol.status}
+                              disabled
+                              title="Set from the policy dates, number and document"
                               onChange={(e) =>
                                 updatePolicyRow(pol.id, { status: e.target.value as Status })
                               }
@@ -1248,6 +1309,9 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
                                 <option key={o.value} value={o.value}>{o.label}</option>
                               ))}
                             </select>
+                            {pol.status !== 'Active' && !expired && policyMissing(pol).length > 0 && (
+                              <small className="text-slate-500 mt-1 block">Active also needs: {policyMissing(pol).join(', ')}</small>
+                            )}
                           </label>
 
                           <label className="field upload-field">

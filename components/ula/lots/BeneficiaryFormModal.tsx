@@ -17,6 +17,7 @@ import {
 import { useBeneficiaries, useContracts } from '@/lib/ula/data'
 import { patchAsync, upsertAsync, newId, logActivity } from '@/lib/ula/storage'
 import { ALLOWED_KW, blankBeneficiary, bpNumberError, sameDistrict, getApprovedRateForKw, nowIso, useSettings } from '@/lib/ula/workflow'
+import { areaOptions, mobileError } from '@/lib/ula/rules'
 import type { Beneficiary, DistrictShareRecord, Lot, LotCorrectionRequest } from '@/lib/ula/types'
 
 const DS_STATUS_OPTS = ['Pending', 'Partial', 'Received', 'Not Applicable'] as const
@@ -112,8 +113,8 @@ export function BeneficiaryFormModal({
         e.appNo = 'This PM Surya Ghar application number already exists'
       if (!b.name.trim()) e.name = 'Required'
       if (!b.address.trim()) e.address = 'Required'
-      if (!/^\d{10}$/.test((b.mobile || '').replace(/\D/g, '').slice(-10)))
-        e.mobile = 'Enter a 10-digit mobile number'
+      const badMobile = mobileError(b.mobile)
+      if (badMobile) e.mobile = badMobile
       // A wrong value already on record can stay while other details are edited; a new one must be right
       if (!initial || b.consumerNo.trim() !== initial.consumerNo.trim()) {
         const owner = all.find((x) => x.id !== b.id && x.consumerNo.trim().toUpperCase() === b.consumerNo.trim().toUpperCase())
@@ -152,6 +153,7 @@ export function BeneficiaryFormModal({
           'district',
           'division',
           'subDivision',
+          'block',
           'aeName',
         ]
         for (const f of trackFields) {
@@ -339,9 +341,11 @@ export function BeneficiaryFormModal({
 
       <FormSection title="Administrative mapping">
         <div className="form-grid">
-          <TextField label="District" required value={b.district} onChange={(v) => set('district', v)} error={errors.district} />
-          <TextField label="Division" value={b.division} onChange={(v) => set('division', v)} />
-          <TextField label="Sub-division" value={b.subDivision} onChange={(v) => set('subDivision', v)} />
+          <SelectField label="District" required value={b.district} options={Array.from(new Set([lot.district.trim(), ...settings.districts].filter(Boolean)))} onChange={(v) => set('district', v)} error={errors.district} />
+          <SelectField label="Division" value={b.division} options={Array.from(new Set([...areaOptions(settings.divisions, initial?.division), ...areaOptions([], lot.division)]))} onChange={(v) => set('division', v)} hint={settings.divisions.length ? undefined : 'Add divisions in Settings › Areas first'} />
+          <SelectField label="Sub-division" value={b.subDivision} options={areaOptions(settings.subDivisions, initial?.subDivision)} onChange={(v) => set('subDivision', v)} hint={settings.subDivisions.length ? undefined : 'Add sub-divisions in Settings › Areas first'} />
+          <SelectField label="Block" value={b.block || ''} options={areaOptions(settings.blocks, initial?.block)} onChange={(v) => set('block', v)} hint={settings.blocks.length ? undefined : 'Add blocks in Settings › Areas first'} />
+          <SelectField label="Consumer consent" value={b.survey.consent || 'Pending'} options={['Pending', 'Accepted', 'Refused']} onChange={(v) => set('survey', { ...b.survey, consent: (v || 'Pending') as Beneficiary['survey']['consent'] })} hint="Must be Accepted before dispatch" />
           <TextField label="AE name" value={b.aeName} onChange={(v) => set('aeName', v)} />
         </div>
       </FormSection>

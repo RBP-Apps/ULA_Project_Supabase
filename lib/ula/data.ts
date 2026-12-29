@@ -22,7 +22,9 @@ import type {
   Dispatch,
 } from './types'
 import { useCollection, patch, patchMany, patchManyAsync, logActivity, getById, getAll } from './storage'
-import { nowIso, summarizeLot, useSettings, type LotSummary } from './workflow'
+import { computeContractStatus } from '../contracts-store'
+import { withLiveStatuses } from './rules'
+import { indiaToday, nowIso, summarizeLot, useSettings, type LotSummary } from './workflow'
 
 function sortByLatest<T extends { id: string; createdAt?: string; updatedAt?: string; serialNo?: string }>(
   list: T[]
@@ -36,13 +38,21 @@ function sortByLatest<T extends { id: string; createdAt?: string; updatedAt?: st
 
 // ---- contracts (served from database via /api/data/contracts, latest first) ----
 
+/** Statuses that depend on dates are worked out on every read, so they stay right without saving the contract again. */
+const liveContract = (c: Contract): Contract => {
+  const live = withLiveStatuses(c)
+  return { ...live, overallStatus: computeContractStatus(live) }
+}
+
 export function useContracts(): Contract[] {
   const raw = useCollection<Contract>('contracts')
-  return useMemo(() => sortByLatest(raw), [raw])
+  const day = indiaToday()
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => sortByLatest(raw.map(liveContract)), [raw, day])
 }
 
 export function getContracts(): Contract[] {
-  return typeof window === 'undefined' ? [] : sortByLatest(getAll<Contract>('contracts'))
+  return typeof window === 'undefined' ? [] : sortByLatest(getAll<Contract>('contracts').map(liveContract))
 }
 
 // ---- collections (entity lists sorted latest-first so every dropdown starts with newest record) ----

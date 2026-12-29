@@ -31,6 +31,8 @@ import {
   toast,
   useUserName,
   NoteBanner,
+  Modal,
+  TextArea,
   SerialBadge,
   RegDateCell,
 } from '../ui'
@@ -42,6 +44,7 @@ import { LotFormModal } from './LotFormModal'
 import {
   useBeneficiaries,
   useContracts,
+  useLots,
   useIpMap,
   usePurchaseOrders,
   useDispatches,
@@ -67,6 +70,7 @@ import {
   blankBeneficiary,
   type Stage,
 } from '@/lib/ula/workflow'
+import { lotLockWarnings } from '@/lib/ula/rules'
 import type { Beneficiary, Lot, LotCorrectionRequest } from '@/lib/ula/types'
 
 const STAGE_COLORS: Partial<Record<Stage, string>> = {
@@ -88,6 +92,7 @@ export function LotDetail({ lot }: { lot: Lot }) {
   const { user: authUser } = useAuth()
   const all = useBeneficiaries()
   const contracts = useContracts()
+  const allLots = useLots()
   const ips = useIpMap()
   const pos = usePurchaseOrders()
   const dispatches = useDispatches()
@@ -100,6 +105,9 @@ export function LotDetail({ lot }: { lot: Lot }) {
   const [editBen, setEditBen] = useState<{ ben?: Beneficiary; correction?: boolean } | null>(null)
   const [importing, setImporting] = useState(false)
   const [editLot, setEditLot] = useState(false)
+  const [lockWarnings, setLockWarnings] = useState<string[] | null>(null)
+  const [lockReason, setLockReason] = useState('')
+  const [locking, setLocking] = useState(false)
 
   const canApproveCorrections = Boolean(
     authUser?.isAdmin ||
@@ -155,21 +163,37 @@ export function LotDetail({ lot }: { lot: Lot }) {
   const paged = usePaged(filtered, 25)
 
   const lockList = async () => {
-    if (!list.length) return
+    if (!list.length || locking) return
+    const warnings = lotLockWarnings(lot, allLots, all, contract)
+    if (warnings.length) {
+      setLockReason('')
+      setLockWarnings(warnings)
+      return
+    }
     if (
       !confirmAction(
         `Lock the beneficiary list of ${lot.lotNo}? ${list.length} beneficiaries will be frozen — additions, imports, deletions, and identity edits will require authorized approval (Sec-1 cl. 2.4).`
       )
     )
       return
-    const ok = await patchAsync<Lot>('lots', lot.id, (l) => ({
+    await saveLock('')
+  }
+
+  const saveLock = async (reason: string) => {
+    if (locking) return
+    setLocking(true)
+    // The server checks the limits again and keeps the reason in the lot remarks
+    const ok = await patchAsync<Lot & { overrideReason?: string }>('lots', lot.id, (l) => ({
       ...l,
       listLocked: true,
       lockedAt: nowIso(),
+      ...(reason ? { overrideReason: reason } : {}),
     }))
+    setLocking(false)
     if (ok) {
+      setLockWarnings(null)
       toast(`Beneficiary list of ${lot.lotNo} locked`, 'success')
-      logActivity(user, 'Lot', lot.id, `Beneficiary list locked (${list.length} records)`)
+      logActivity(user, 'Lot', lot.id, `Beneficiary list locked (${list.length} records)${reason ? `. Limits exceeded, reason: ${reason}` : ''}`)
     }
   }
 
@@ -355,6 +379,36 @@ export function LotDetail({ lot }: { lot: Lot }) {
           ) : null}
         </div>
       </div>
+
+      {lockWarnings && (
+        <Modal
+          size="narrow"
+          eyebrow={`Lot ${lot.lotNo}`}
+          title="Lock list above the allotted limits?"
+          onClose={() => setLockWarnings(null)}
+          onSubmit={() => void saveLock(lockReason.trim())}
+          footer={
+            <>
+              <button type="button" className="secondary-btn" onClick={() => setLockWarnings(null)} disabled={locking}>
+                Cancel
+              </button>
+              <button type="submit" className="primary-btn" disabled={locking || !lockReason.trim()}>
+                <Lock className="w-4 h-4" /> {locking ? 'Locking…' : 'Confirm and lock'}
+              </button>
+            </>
+          }
+        >
+          <div className="gate-box bad">
+            {lockWarnings.map((w) => (
+              <strong key={w}>
+                <AlertTriangle className="w-4 h-4" /> {w}
+              </strong>
+            ))}
+          </div>
+          <p style={{ fontSize: 12 }}>{list.length} beneficiaries will be frozen. Later changes need authorized approval (Sec-1 cl. 2.4).</p>
+          <TextArea label="Reason" required value={lockReason} onChange={setLockReason} rows={3} />
+        </Modal>
+      )}
 
       <div className="mini-stats">
         <MiniStat label="D0 allotment" value={fmtDate(lot.allotmentDate)} />

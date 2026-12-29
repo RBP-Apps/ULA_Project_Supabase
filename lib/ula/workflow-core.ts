@@ -20,6 +20,11 @@ export function today(): string {
   return toYmd(d)
 }
 
+/** Date in India, whatever clock the server or browser runs on. Used where a date is checked against today. */
+export function indiaToday(): string {
+  return new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10)
+}
+
 export function toYmd(d: Date): string {
   const y = d.getFullYear()
   const m = String(d.getMonth() + 1).padStart(2, '0')
@@ -128,6 +133,7 @@ export const DEFAULT_SLA: SlaConfig = {
   vehicleReceiveHours: 48,
   paymentIdleDays: 7,
   ticketCloseHours: 72,
+  photoMaxDistanceM: 0, // set by RBP in Settings
 }
 
 // L1 rate card from the PDF (Rs per site, excl. GST). Editable in Settings.
@@ -140,6 +146,8 @@ export const DEFAULT_SETTINGS: Settings = {
   districts: [],
   circles: [],
   divisions: [],
+  subDivisions: [],
+  blocks: [],
   cmcSharePercent: 20,
   minPrCommissioning: 75,
   minCufCmc: 19,
@@ -170,6 +178,21 @@ export function bpNumberError(bp: string): string | null {
 export function sameDistrict(a?: string, b?: string): boolean {
   const norm = (s?: string) => (s || '').trim().replace(/\s+/g, ' ').toLowerCase()
   return norm(a) === norm(b)
+}
+
+/** Share in %, the same everywhere. 100 only when everything is done, 0 when there is nothing. */
+export function sharePct(done: number, total: number): number {
+  if (!(total > 0) || !(done > 0)) return 0
+  return done >= total ? 100 : Math.min(99, Math.round((done / total) * 100))
+}
+
+/** Commissioned kW against all kW, without dropped sites (Dashboard and Reports). */
+export function commissionedKw(sites: { stage: Stage; kw: number }[]) {
+  const active = sites.filter((s) => s.stage !== 'Dropped')
+  const sum = (list: typeof active) => list.reduce((a, s) => a + (Number(s.kw) || 0), 0)
+  const total = sum(active)
+  const done = sum(active.filter((s) => s.stage === 'Commissioned'))
+  return { total, done, pct: sharePct(done, total) }
 }
 
 // ---------------- rates & values ----------------
@@ -476,7 +499,7 @@ export function surveyRequirements(b: Beneficiary): GateItem[] {
   const s = b.survey
   const photos = s.photos?.length || 0
   const items: GateItem[] = [
-    { label: 'Survey date', done: !!s.surveyDate },
+    { label: 'Survey date', done: !!s.surveyDate && s.surveyDate.slice(0, 10) <= indiaToday() },
     { label: 'Roof type', done: !!s.roofType },
     { label: 'Usable roof area', done: Number(s.usableArea) > 0 },
     { label: 'Shade assessment', done: !!s.shade },
@@ -509,6 +532,34 @@ export function designGate(b: Beneficiary): string[] {
   return m
 }
 
+/** Location of the site: the first survey photo that carries GPS. */
+export function surveyLocation(b: Beneficiary): { lat: number; lng: number } | null {
+  const p = (b.survey?.photos || []).find((x) => typeof x.lat === 'number' && typeof x.lng === 'number')
+  return p ? { lat: p.lat!, lng: p.lng! } : null
+}
+
+/** Why a photo taken here cannot belong to this site, or null. */
+export function photoDistanceError(b: Beneficiary, at: { lat?: number; lng?: number }, settings?: Settings): string | null {
+  const site = surveyLocation(b)
+  const limit = Number(settings?.sla?.photoMaxDistanceM) || 0
+  if (typeof at.lat !== 'number' || typeof at.lng !== 'number') return 'has no GPS location'
+  if (!site || !limit) return null
+  const m = distanceMeters(site, { lat: at.lat, lng: at.lng })
+  return m > limit ? `was taken ${m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${m} m`} from the survey location (limit ${limit} m)` : null
+}
+
+/** Everything about photo locations that stops a submission to QC, and QC itself. */
+export function photoLocationProblems(b: Beneficiary, settings?: Settings): string[] {
+  const photos = Object.entries(b.installation?.photos || {}).filter(([, p]) => p)
+  if (!photos.length) return []
+  if (!surveyLocation(b)) return ['Survey photos have no GPS, so the photo location cannot be checked']
+  if (!(Number(settings?.sla?.photoMaxDistanceM) > 0)) return ['Photo distance limit is not set (Settings › General & SLA)']
+  return photos.flatMap(([slot, p]) => {
+    const bad = photoDistanceError(b, p!, settings)
+    return bad ? [`Photo "${slot}" ${bad}`] : []
+  })
+}
+
 export function installationGate(b: Beneficiary, settings?: Settings): string[] {
   const i = b.installation
   const m: string[] = []
@@ -533,17 +584,31 @@ export function installationGate(b: Beneficiary, settings?: Settings): string[] 
   if (!i.trainingDone) m.push('Consumer training')
   if (!i.omManualHanded) m.push('O&M manual and warranty card handed over')
   if (!i.installedAt) m.push('Installation date')
-  void settings
+  m.push(...photoLocationProblems(b, settings))
   return m
 }
 
-export function portalGate(b: Beneficiary): string[] {
+/** With the purchase orders given, the DCR certificate must also exist in a GRN linked to the site. */
+export function portalGate(b: Beneficiary, pos?: PurchaseOrder[]): string[] {
   const m: string[] = []
+  if (pos && !dcrSource(b, pos)) m.push('DCR certificate in a GRN linked to this site')
   PORTAL_FIELDS.forEach((f) => {
     if (!b.portal.fields[f]) m.push(f)
   })
   if (!b.portal.netMeterAppliedDate) m.push('Net-meter application date')
   return m
+}
+
+/** Received orders whose GRN holds a DCR certificate and that can supply this site: its own lot first, then general stock. */
+export function dcrOptions(b: Beneficiary, pos: PurchaseOrder[]): PurchaseOrder[] {
+  const ok = pos.filter((p) => p.status === 'Received' && p.grn?.dcrCertificate)
+  return [...ok.filter((p) => p.lotId === b.lotId), ...ok.filter((p) => !p.lotId)]
+}
+
+/** The order the site's DCR certificate comes from: the one chosen, otherwise the only possible source, its own lot. */
+export function dcrSource(b: Beneficiary, pos: PurchaseOrder[]): PurchaseOrder | undefined {
+  const options = dcrOptions(b, pos)
+  return b.portal?.dcrPoId ? options.find((p) => p.id === b.portal.dcrPoId) : options.find((p) => p.lotId === b.lotId)
 }
 
 export function jirGate(b: Beneficiary): string[] {
@@ -589,7 +654,7 @@ export function completeness(b: Beneficiary, ctx: CompletenessCtx = {}, settings
   const s = b.survey
   const i = b.installation
   const c = b.commissioning
-  const dcr = (ctx.lotPos || []).some((p) => p.grn?.dcrCertificate)
+  const dcr = (ctx.lotPos || []).some((p) => p.grn?.dcrCertificate) || !!b.portal.dcrPoId
   return [
     { key: 'identity', label: 'Name, address, mobile, consumer no., application no., kW', stage: 'Lot allotment', done: !!(b.name && b.address && b.mobile && b.consumerNo && b.appNo && b.sanctionedKw) },
     { key: 'admin', label: 'District, division, sub-division, AE name', stage: 'Lot allotment', done: !!(b.district && b.division && b.subDivision && b.aeName) },
@@ -768,6 +833,13 @@ export function summarizeLot(
     status,
   }
 }
+
+export const LOT_RISK_DAYS = 7
+
+/** Single definition for Dashboard, Lots and Reports. Lots without beneficiaries count too: their clock runs from D0. */
+export const isLotPastDue = (s: LotSummary) => s.overdue
+/** Past due, or due within the next 7 days. */
+export const isLotAtRisk = (s: LotSummary) => !s.allCommissioned && (s.overdue || s.daysLeft <= LOT_RISK_DAYS)
 
 /** LD text for screens and reports. A late lot without an approved rate never shows as ₹0. */
 export function ldLabel(s: Pick<LotSummary, 'ldWeeks' | 'ldAmount' | 'unsupportedSites' | 'unsupportedKwList'>, fmt: (n: number) => string): string {

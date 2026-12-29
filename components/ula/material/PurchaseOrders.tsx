@@ -27,9 +27,10 @@ import {
   matchesRegDate,
 } from '../ui'
 import { useLots, usePurchaseOrders, useItems, useWarehouses, useContractSerial } from '@/lib/ula/data'
-import { upsertAsync, upsertManyAsync, removeAsync, newId, nextNumber, logActivity } from '@/lib/ula/storage'
-import { today, fmtDate, fmtInr, daysBetween, downloadCsv } from '@/lib/ula/workflow'
+import { getById, upsertAsync, upsertManyAsync, removeAsync, newId, nextNumber, logActivity } from '@/lib/ula/storage'
+import { today, indiaToday, fmtDate, fmtInr, daysBetween, downloadCsv } from '@/lib/ula/workflow'
 import type { PurchaseOrder, StockMove } from '@/lib/ula/types'
+import { calledInspectionDate, firstError, grnDateError, purchaseErrors } from '@/lib/ula/rules'
 import { isOpenPo } from './stock'
 import { DynamicSelect } from '../DynamicSelect'
 
@@ -79,6 +80,8 @@ export function PurchaseOrdersTab() {
     if (!p.expectedDate) miss.push('expected delivery date')
     if (p.lines.some((l) => !(l.rate > 0))) miss.push('rate on every line')
     if (miss.length) return toast(`Edit the request first: ${miss.join(', ')} required to raise a PO.`, 'error')
+    const invalid = firstError(purchaseErrors({ ...p, status: 'PO Raised' }, p))
+    if (invalid) return toast(`Edit the request first: ${invalid}.`, 'error')
     const poNo = nextNumber(pos.filter((x) => x.poNo.startsWith('PO-')).map((x) => x.poNo), 'PO')
     const prNo = p.poNo
     setBusy(true)
@@ -214,6 +217,11 @@ export function PurchaseOrdersTab() {
                           </button>
                         )}
                         {p.status === 'Inspection Called' && (
+                          <button type="button" className="action-icon-btn" title="Change inspection call" onClick={() => setInspect({ po: p, mode: 'call' })}>
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {p.status === 'Inspection Called' && (
                           <button type="button" className="outline-btn btn-sm" onClick={() => setInspect({ po: p, mode: 'result' })}>
                             <ClipboardCheck className="w-3 h-3" /> Record result
                           </button>
@@ -257,17 +265,20 @@ function atRisk(p: PurchaseOrder, t: string) {
 }
 
 export function PoFormModal({ initial, onClose }: { initial: PurchaseOrder; onClose: () => void }) {
-  const pos = usePurchaseOrders()
   const lots = useLots()
-  const cSerial = useContractSerial()
   const items = useItems()
   const user = useUserName()
   const [p, setP] = useState<PurchaseOrder>(initial)
   const raised = p.status !== 'Requested'
   const [saving, setSaving] = useState(false)
+  const [tried, setTried] = useState(false)
+  const problem = purchaseErrors(p, initial.id ? initial : undefined).expectedDate
+  const dateError = p.expectedDate || tried ? problem : undefined
 
   const save = async () => {
     if (saving) return
+    setTried(true)
+    if (problem) return toast(problem, 'error')
     const lines = p.lines.filter((l) => l.itemCode)
     if (!lines.length) return toast('Add at least one item line', 'error')
     if (lines.some((l) => !(l.qty > 0))) return toast('Every line needs a quantity greater than 0', 'error')
@@ -279,7 +290,6 @@ export function PoFormModal({ initial, onClose }: { initial: PurchaseOrder; onCl
       ...p,
       lines,
       id: p.id || newId('PO'),
-      poNo: p.poNo || nextNumber(pos.filter((x) => x.poNo.startsWith('PR-')).map((x) => x.poNo), 'PR'),
       raisedAt: p.raisedAt || today(),
       createdAt: p.createdAt || new Date().toISOString(),
     }
@@ -288,7 +298,8 @@ export function PoFormModal({ initial, onClose }: { initial: PurchaseOrder; onCl
     const ok = await upsertAsync('purchaseOrders', saved)
     setSaving(false)
     if (!ok) return
-    toast(`${saved.poNo} saved`, 'success')
+    // A new request gets its number from the database
+    toast(`${getById<PurchaseOrder>('purchaseOrders', saved.id)?.poNo || 'Purchase request'} saved`, 'success')
     logActivity(user, 'PurchaseOrder', saved.id, isNew ? 'Purchase request created' : 'Edited')
     onClose()
   }
@@ -314,7 +325,7 @@ export function PoFormModal({ initial, onClose }: { initial: PurchaseOrder; onCl
       <div className="form-grid">
         <TextField label="Vendor" required={raised} value={p.vendor} onChange={(v) => setP({ ...p, vendor: v })} hint="Required to raise the PO" />
         <SelectField label="For lot" value={p.lotId} onChange={(v) => setP({ ...p, lotId: v })} placeholder="General stock" options={lots.map((l) => ({ value: l.id, label: `${l.lotNo} · ${l.district}` }))} />
-        <DateField label="Expected delivery" required={raised} value={p.expectedDate} onChange={(v) => setP({ ...p, expectedDate: v })} />
+        <DateField label="Expected delivery" required error={dateError} value={p.expectedDate} onChange={(v) => setP({ ...p, expectedDate: v })} />
         <TextArea label="Remarks" value={p.remarks} onChange={(v) => setP({ ...p, remarks: v })} rows={2} />
       </div>
       <FormSection title="Lines" aside={<button type="button" className="outline-btn btn-sm" onClick={() => setP({ ...p, lines: [...p.lines, { itemCode: '', qty: 1, rate: 0 }] })}><Plus className="w-3 h-3" /> Add line</button>}>
@@ -341,15 +352,24 @@ export function PoFormModal({ initial, onClose }: { initial: PurchaseOrder; onCl
 
 function InspectionModal({ po, mode, onClose }: { po: PurchaseOrder; mode: 'call' | 'result'; onClose: () => void }) {
   const user = useUserName()
-  const [calledAt, setCalledAt] = useState(po.inspection?.calledAt || today())
-  const [date, setDate] = useState(po.inspection?.date || '')
+  const [calledAt, setCalledAt] = useState(po.inspection?.calledAt || indiaToday())
+  const called = calledInspectionDate(po.inspection)
+  const [date, setDate] = useState(called)
   const [result, setResult] = useState<'' | 'Cleared' | 'Failed'>('')
   const [remarks, setRemarks] = useState(po.inspection?.remarks || '')
   const notice = calledAt && date ? daysBetween(calledAt, date) : 0
   const [saving, setSaving] = useState(false)
+  const next: PurchaseOrder =
+    mode === 'call'
+      ? { ...po, status: 'Inspection Called', inspection: { calledAt, calledDate: date, date, result: '', remarks } }
+      : { ...po, status: result === 'Failed' ? 'Inspection Called' : 'Inspected', inspection: { calledAt: po.inspection?.calledAt || calledAt, calledDate: called, date, result: result || 'Cleared', remarks } }
+  const errors = date ? purchaseErrors(next, po) : {}
+  const dateError = errors.inspectionDate
 
-  const persist = async (next: PurchaseOrder, message: string, action: string) => {
+  const persist = async (message: string, action: string) => {
     if (saving) return
+    const invalid = errors.noticeDate || dateError
+    if (invalid) return toast(invalid, 'error')
     setSaving(true)
     const ok = await upsertAsync('purchaseOrders', next)
     setSaving(false)
@@ -363,17 +383,12 @@ function InspectionModal({ po, mode, onClose }: { po: PurchaseOrder; mode: 'call
     if (mode === 'call') {
       if (!calledAt || !date) return toast('Call date and inspection date are required', 'error')
       if (date < calledAt) return toast('Inspection date cannot be before the call date', 'error')
-      await persist({ ...po, status: 'Inspection Called', inspection: { calledAt, date, result: '', remarks } }, `Inspection called for ${po.poNo} on ${fmtDate(date)}`, `Pre-dispatch inspection called for ${date}`)
+      await persist(`Inspection called for ${po.poNo} on ${fmtDate(date)}`, `Pre-dispatch inspection called for ${date}`)
     } else {
       if (!result) return toast('Select the inspection result', 'error')
       if (!date) return toast('Inspection date is required', 'error')
       if (result === 'Failed' && !remarks.trim()) return toast('Give the reason for failure', 'error')
       await persist(
-        {
-          ...po,
-          status: result === 'Cleared' ? 'Inspected' : 'Inspection Called',
-          inspection: { calledAt: po.inspection?.calledAt || calledAt, date, result, remarks },
-        },
         result === 'Cleared' ? `${po.poNo} cleared — ready for GRN` : `${po.poNo} failed inspection; re-inspection needed`,
         `Inspection ${result}${remarks ? `: ${remarks}` : ''}`
       )
@@ -384,7 +399,7 @@ function InspectionModal({ po, mode, onClose }: { po: PurchaseOrder; mode: 'call
     <Modal
       size="narrow"
       eyebrow={po.poNo}
-      title={mode === 'call' ? 'Call pre-dispatch inspection' : 'Record inspection result'}
+      title={mode === 'call' ? (called ? 'Change inspection call' : 'Call pre-dispatch inspection') : 'Record inspection result'}
       onClose={onClose}
       onSubmit={() => void save()}
       footer={
@@ -400,8 +415,8 @@ function InspectionModal({ po, mode, onClose }: { po: PurchaseOrder; mode: 'call
     >
       {mode === 'call' && <NoteBanner>Sec-5 cl. 12.11: inspection notice to CSPDCL 15 days ahead; the whole lot is inspected at one time.</NoteBanner>}
       <div className="form-grid">
-        {mode === 'call' && <DateField label="Call / notice date" required value={calledAt} onChange={setCalledAt} />}
-        <DateField label="Inspection date" required value={date} onChange={setDate} hint={mode === 'call' && date ? `${notice} day(s) notice` : undefined} error={mode === 'call' && date && notice < 15 ? 'Less than 15 days notice' : undefined} />
+        {mode === 'call' && <DateField label="Call / notice date" required error={errors.noticeDate} value={calledAt} onChange={setCalledAt} />}
+        <DateField label={mode === 'call' ? 'Inspection date' : 'Actual inspection date'} required value={date} onChange={setDate} hint={mode === 'result' ? `Called for ${fmtDate(called)}` : date ? `${notice} day(s) notice` : undefined} error={dateError} />
         {mode === 'result' && (
           <DynamicSelect category="inspection_result" label="Result" required value={result} onChange={(v) => setResult(v as typeof result)} />
         )}
@@ -421,7 +436,7 @@ function GrnModal({ po, onClose }: { po: PurchaseOrder; onClose: () => void }) {
     // If the stock of an earlier GRN was deleted, its number and certificates are used again
     ...(po.grn || {}),
     grnNo: po.grn?.grnNo || nextNumber(pos.map((p) => p.grn?.grnNo || ''), 'GRN'),
-    date: today(),
+    date: indiaToday(),
     warehouseId: whs.length === 1 ? whs[0].id : '',
     received: po.lines.map((l) => ({ itemCode: l.itemCode, qty: l.qty })),
     almmModel: po.grn?.almmModel || '',
@@ -431,6 +446,8 @@ function GrnModal({ po, onClose }: { po: PurchaseOrder; onClose: () => void }) {
   const missing: string[] = []
   if (!g.grnNo.trim()) missing.push('GRN number')
   if (!g.date) missing.push('GRN date')
+  const dateError = g.date ? grnDateError(po.inspection, g.date) : null
+  if (dateError) missing.push(dateError)
   if (!g.warehouseId) missing.push('Receiving warehouse')
   g.received.forEach((r) => {
     const ordered = po.lines.find((l) => l.itemCode === r.itemCode)?.qty || 0
@@ -489,7 +506,7 @@ function GrnModal({ po, onClose }: { po: PurchaseOrder; onClose: () => void }) {
     >
       <div className="form-grid">
         <TextField label="GRN no." required value={g.grnNo} onChange={(v) => setG({ ...g, grnNo: v })} />
-        <DateField label="GRN date" required value={g.date} onChange={(v) => setG({ ...g, date: v })} />
+        <DateField label="GRN date" required error={dateError || undefined} value={g.date} onChange={(v) => setG({ ...g, date: v })} />
         <SelectField label="Receiving warehouse" required value={g.warehouseId} onChange={(v) => setG({ ...g, warehouseId: v })} options={whs.map((w) => ({ value: w.id, label: `${w.name} (${w.kind})` }))} hint={whs.length ? undefined : 'Add warehouses in Settings'} />
         <TextField label="ALMM model" required={hasModules} value={g.almmModel} onChange={(v) => setG({ ...g, almmModel: v })} />
       </div>
@@ -531,6 +548,7 @@ function PoViewModal({ po, onClose }: { po: PurchaseOrder; onClose: () => void }
             ['Raised', fmtDate(po.raisedAt)],
             ['Expected', fmtDate(po.expectedDate)],
             ['Value', fmtInr(poValue(po))],
+            ['Inspection called for', po.inspection?.calledDate ? fmtDate(po.inspection.calledDate) : '—'],
             ['Inspection', po.inspection ? `${fmtDate(po.inspection.date)} ${po.inspection.result}` : '—'],
             ['GRN', po.grn ? `${po.grn.grnNo} · ${fmtDate(po.grn.date)}` : '—'],
             ['Warehouse', po.grn ? whs.find((w) => w.id === po.grn?.warehouseId)?.name : '—'],

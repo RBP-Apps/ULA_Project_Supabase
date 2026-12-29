@@ -6,7 +6,8 @@ import { Save, BriefcaseBusiness } from 'lucide-react'
 import { Modal, TextField, DateField, NumberField, SearchableSelectField, TextArea, FileField, FormSection, NoteBanner, toast, useUserName } from '../ui'
 import { useContracts, useLots } from '@/lib/ula/data'
 import { upsertAsync, newId, logActivity } from '@/lib/ula/storage'
-import { nowIso, useSettings, addDays } from '@/lib/ula/workflow'
+import { nowIso, indiaToday, useSettings, addDays } from '@/lib/ula/workflow'
+import { areaError, areaOptions, districtError, lotErrors } from '@/lib/ula/rules'
 import type { Lot } from '@/lib/ula/types'
 
 export function LotFormModal({ initial, onClose, onSaved }: { initial?: Lot; onClose: () => void; onSaved?: (lot: Lot) => void }) {
@@ -33,6 +34,8 @@ export function LotFormModal({ initial, onClose, onSaved }: { initial?: Lot; onC
     }
   )
   const [errors, setErrors] = useState<Record<string, string>>({})
+  const setConsent = (p: Partial<NonNullable<Lot['collectorConsent']>>) =>
+    setForm((f) => ({ ...f, collectorConsent: { ...(f.collectorConsent || { letterNo: '', date: '' }), ...p } }))
   const set = <K extends keyof Lot>(k: K, v: Lot[K]) => setForm((f) => ({ ...f, [k]: v }))
   const setMix = (kw: string, count: number) =>
     setForm((f) => ({
@@ -61,6 +64,14 @@ export function LotFormModal({ initial, onClose, onSaved }: { initial?: Lot; onC
     if (!form.allotmentLetterNo.trim()) e.allotmentLetterNo = 'Allotment letter number is required'
     if (!form.allotmentDate) e.allotmentDate = 'Allotment date (D0) is required'
     if (!form.district.trim()) e.district = 'District is required'
+    for (const [k, msg] of Object.entries(lotErrors(form, initial, contract, settings.districts))) e[k] = e[k] || msg
+    const badCircle = form.circle !== initial?.circle && areaError('Circle', form.circle, settings.circles)
+    const badDivision = form.division !== initial?.division && areaError('Division', form.division, settings.divisions)
+    if (badCircle) e.circle = badCircle
+    if (badDivision) e.division = badDivision
+    const cc = form.collectorConsent
+    if (cc && (cc.letterNo.trim() || cc.date || cc.file) && !(cc.letterNo.trim() && cc.date && cc.file)) e.consent = 'Enter the letter number, date and file together'
+    else if (cc?.date && cc.date > indiaToday()) e.consent = 'The consent letter date cannot be in the future'
     setErrors(e)
     if (Object.keys(e).length) return
     const isNew = !form.id
@@ -68,7 +79,7 @@ export function LotFormModal({ initial, onClose, onSaved }: { initial?: Lot; onC
       ...form,
       id: form.id || newId('LOT'),
       lotNo: form.lotNo.trim(),
-      circle: form.circle || contract?.circle || '',
+      circle: form.circle || (contract?.circle && !areaError('Circle', contract.circle, settings.circles) ? contract.circle : ''),
       createdAt: form.createdAt || nowIso(),
       createdBy: form.createdBy || user,
     }
@@ -107,7 +118,7 @@ export function LotFormModal({ initial, onClose, onSaved }: { initial?: Lot; onC
     }
   }
 
-  const districtOpts = settings.districts.length ? settings.districts : undefined
+  const dateError = lotErrors(form, initial, contract, settings.districts).allotmentDate
 
   return (
     <Modal
@@ -150,25 +161,22 @@ export function LotFormModal({ initial, onClose, onSaved }: { initial?: Lot; onC
             required
             value={form.allotmentDate}
             onChange={(v) => set('allotmentDate', v)}
-            error={errors.allotmentDate}
+            error={dateError || errors.allotmentDate}
             hint={form.allotmentDate ? `Feasibility report due ${addDays(form.allotmentDate, settings.sla.surveyDays)}` : undefined}
             disabled={!!initial?.listLocked}
           />
-          {districtOpts ? (
-            <SearchableSelectField
-              label="District"
-              required
-              value={form.district}
-              onChange={(v) => set('district', v)}
-              options={districtOpts}
-              searchPlaceholder="Search district…"
-              error={errors.district}
-            />
-          ) : (
-            <TextField label="District" required value={form.district} onChange={(v) => set('district', v)} error={errors.district} hint="Add districts in Settings to get a dropdown" />
-          )}
-          <TextField label="Circle" value={form.circle} onChange={(v) => set('circle', v)} placeholder={contract?.circle || ''} />
-          <TextField label="Division" value={form.division} onChange={(v) => set('division', v)} />
+          <SearchableSelectField
+            label="District"
+            required
+            value={form.district}
+            onChange={(v) => set('district', v)}
+            options={settings.districts}
+            searchPlaceholder="Search district…"
+            error={errors.district}
+            hint={form.district && districtError(form.district, settings.districts) ? 'This value is not in Settings › Areas' : settings.districts.length ? undefined : 'Add districts in Settings › Areas first'}
+          />
+          <SearchableSelectField label="Circle" value={form.circle} onChange={(v) => set('circle', v)} options={areaOptions(settings.circles, initial?.circle)} searchPlaceholder="Search circle…" error={errors.circle} hint={settings.circles.length ? undefined : 'Add circles in Settings › Areas first'} />
+          <SearchableSelectField label="Division" value={form.division} onChange={(v) => set('division', v)} options={areaOptions(settings.divisions, initial?.division)} searchPlaceholder="Search division…" error={errors.division} hint={settings.divisions.length ? undefined : 'Add divisions in Settings › Areas first'} />
           <NumberField
             label="Allotted 1 kW Sites (D0 BOM mix)"
             min={0}
@@ -185,6 +193,13 @@ export function LotFormModal({ initial, onClose, onSaved }: { initial?: Lot; onC
           />
           <FileField label="Allotment letter" value={form.allotmentLetter} onChange={(f) => set('allotmentLetter', f)} />
           <TextArea label="Remarks" span2 value={form.remarks} onChange={(v) => set('remarks', v)} />
+        </div>
+      </FormSection>
+      <FormSection title="Collector consent (needed before 1 kW sites are dispatched)">
+        <div className="form-grid">
+          <TextField label="Consent letter no." value={form.collectorConsent?.letterNo || ''} onChange={(v) => setConsent({ letterNo: v })} error={errors.consent} />
+          <DateField label="Consent letter date" max={indiaToday()} value={form.collectorConsent?.date || ''} onChange={(v) => setConsent({ date: v })} />
+          <FileField label="Consent letter" value={form.collectorConsent?.file} onChange={(f) => setConsent({ file: f })} />
         </div>
       </FormSection>
     </Modal>

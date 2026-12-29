@@ -2,9 +2,9 @@
 
 import React, { useMemo, useState } from 'react'
 import { PackageCheck, Save } from 'lucide-react'
-import { Modal, TextField, CheckField, PhotoList, EmptyBlock, Chip, NoteBanner, usePaged, Pager, reportSave, toast, useUserName, SerialBadge, RegDateCell } from '../ui'
-import { useDispatches, useLots, useBeneficiaries, useIps, useContractSerial, updateBeneficiary } from '@/lib/ula/data'
-import { patch, logActivity } from '@/lib/ula/storage'
+import { Modal, TextField, CheckField, PhotoList, EmptyBlock, Chip, NoteBanner, usePaged, Pager, toast, useUserName, SerialBadge, RegDateCell } from '../ui'
+import { useDispatches, useLots, useBeneficiaries, useIps, useContractSerial } from '@/lib/ula/data'
+import { patchAsync, upsertManyAsync, logActivity } from '@/lib/ula/storage'
 import { fmtDateTime, hoursSince, nowIso, useSettings } from '@/lib/ula/workflow'
 import type { Beneficiary, Dispatch, FileRef } from '@/lib/ula/types'
 
@@ -116,30 +116,34 @@ function ReceiveModal({ dispatch, onClose }: { dispatch: Dispatch; onClose: () =
   const [drafts, setDrafts] = useState<Record<string, Draft>>(() => Object.fromEntries(pending.map((b) => [b.id, { ack: false, shortage: '', damage: '', photos: [] }])))
   const set = (id: string, p: Partial<Draft>) => setDrafts((d) => ({ ...d, [id]: { ...d[id], ...p } }))
 
-  const save = () => {
+  const [saving, setSaving] = useState(false)
+
+  const save = async () => {
+    if (saving) return
     const chosen = pending.filter((b) => drafts[b.id]?.ack)
     if (!chosen.length) return toast('Tick at least one site to acknowledge', 'error')
     const bad = chosen.find((b) => drafts[b.id].damage.trim() && !drafts[b.id].photos.length)
     if (bad) return toast(`${bad.appNo}: damage reported — add damage photos`, 'error')
     const at = nowIso()
-    let ok = true
-    for (const b of chosen) {
-      const d = drafts[b.id]
-      const issues = [d.shortage && `shortage: ${d.shortage}`, d.damage && `damage: ${d.damage}`].filter(Boolean).join('; ')
-      ok =
-        ok &&
-        updateBeneficiary(
-          b.id,
-          (x) => ({ ...x, received: { at, by: user, shortage: d.shortage.trim(), damage: d.damage.trim(), photos: d.photos } }),
-          user,
-          `Material received from ${dispatch.dispatchNo}${issues ? ` (${issues})` : ''}`
-        )
-    }
     const allDone = pending.length === chosen.length
-    if (ok && allDone) ok = patch<Dispatch>('dispatches', dispatch.id, (x) => ({ ...x, status: 'Received', receivedAt: at }))
-    if (reportSave(ok, allDone ? `${dispatch.dispatchNo} fully received` : `${chosen.length} site(s) acknowledged`)) {
+    setSaving(true)
+    try {
+      // The vehicle is marked received only after every site receipt is saved: the server checks them
+      const records = chosen.map((b) => {
+        const d = drafts[b.id]
+        return { ...b, updatedAt: at, received: { at, by: user, shortage: d.shortage.trim(), damage: d.damage.trim(), photos: d.photos } }
+      })
+      if (!(await upsertManyAsync<Beneficiary>('beneficiaries', records))) return
+      for (const { id, received } of records) {
+        const issues = [received.shortage && `shortage: ${received.shortage}`, received.damage && `damage: ${received.damage}`].filter(Boolean).join('; ')
+        logActivity(user, 'Beneficiary', id, `Material received from ${dispatch.dispatchNo}${issues ? ` (${issues})` : ''}`)
+      }
+      if (allDone && !(await patchAsync<Dispatch>('dispatches', dispatch.id, (x) => ({ ...x, status: 'Received', receivedAt: at })))) return
       logActivity(user, 'Dispatch', dispatch.id, `Receipt acknowledged for ${chosen.length} site(s)${allDone ? ' — vehicle fully received' : ''}`)
+      toast(allDone ? `${dispatch.dispatchNo} fully received` : `${chosen.length} site(s) acknowledged`, 'success')
       onClose()
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -156,7 +160,7 @@ function ReceiveModal({ dispatch, onClose }: { dispatch: Dispatch; onClose: () =
             Close
           </button>
           {pending.length > 0 && (
-            <button type="button" className="primary-btn" onClick={save}>
+            <button type="button" className="primary-btn" disabled={saving} onClick={() => void save()}>
               <Save className="w-4 h-4" /> Save receipt
             </button>
           )}

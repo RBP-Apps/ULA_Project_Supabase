@@ -42,6 +42,9 @@ import {
   fmtInrShort,
   downloadCsv,
   isCommissioned,
+  commissionedKw,
+  isLotAtRisk,
+  isLotPastDue,
   type Stage,
 } from '@/lib/ula/workflow'
 import type { ActivityLog, PaymentFollowUp, PaymentSource } from '@/lib/ula/types'
@@ -186,12 +189,9 @@ export function ReportsView() {
 
   const hero = useMemo(() => {
     const active = bens.filter((b) => stageOf(b) !== 'Dropped')
-    const totalKw = active.reduce((a, b) => a + (Number(b.sanctionedKw) || 0), 0)
-    const commKw = active
-      .filter((b) => stageOf(b) === 'Commissioned')
-      .reduce((a, b) => a + (Number(b.sanctionedKw) || 0), 0)
-    const commPct = totalKw ? Math.round((commKw / totalKw) * 100) : 0
-    const riskLots = summaries.filter((s) => !s.allCommissioned && (s.overdue || s.daysLeft <= 7)).length
+    const { total: totalKw, done: commKw, pct: commPct } = commissionedKw(active.map((b) => ({ stage: stageOf(b), kw: b.sanctionedKw })))
+    const riskLots = summaries.filter(isLotAtRisk).length
+    const pastDueLots = summaries.filter(isLotPastDue).length
     const ld = portfolioLdSummary(contracts, summaries, bens, settings)
     const outstanding = payments
       .filter((p) => !p.closed)
@@ -200,7 +200,7 @@ export function ReportsView() {
         const rec = p.receipts.reduce((a, r) => a + r.gross, 0)
         return acc + Math.max(0, exp - rec - (p.writeOff?.amount || 0))
       }, 0)
-    return { sites: active.length, totalKw, commKw, commPct, riskLots, ldNet: ld.net, outstanding }
+    return { sites: active.length, totalKw, commKw, commPct, riskLots, pastDueLots, ldNet: ld.net, outstanding }
   }, [bens, contracts, summaries, payments, settings])
 
   return (
@@ -249,7 +249,7 @@ export function ReportsView() {
             <span className="rpt-kpi-icon"><AlertTriangle className="w-4 h-4" /></span>
           </div>
           <strong className="rpt-kpi-value">{hero.riskLots}</strong>
-          <span className="rpt-kpi-hint">Overdue or ≤ 7 days left</span>
+          <span className="rpt-kpi-hint">{hero.pastDueLots} past due · at risk = overdue or ≤ 7 days left</span>
         </button>
 
         <button
@@ -462,7 +462,7 @@ function LdReport() {
     [contracts, summaries, bens, settings]
   )
   const rows = summaries
-    .filter((s) => !s.allCommissioned && (!onlyRisk || s.overdue || s.daysLeft <= 7))
+    .filter((s) => !s.allCommissioned && (!onlyRisk || isLotAtRisk(s)))
     .sort((a, b) => a.daysLeft - b.daysLeft)
   const packages = contracts
     .map((c) => {

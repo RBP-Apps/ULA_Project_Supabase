@@ -36,11 +36,13 @@ import {
   stageOf,
   nowIso,
   today,
+  indiaToday,
   addDays,
   useSettings,
   fmtDate,
   fmtDateTime,
 } from '@/lib/ula/workflow'
+import { firstError, surveyErrors } from '@/lib/ula/rules'
 import type { SurveyData } from '@/lib/ula/types'
 
 const RTS_NOTE = 'Existing rooftop solar found — household ineligible (Sec-1 cl. 1.2)'
@@ -72,6 +74,8 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
   const reviewing = b.survey.status === 'Submitted'
   const requirements = surveyRequirements({ ...b, survey: s })
   const missing = requirements.filter((r) => !r.done).map((r) => r.label)
+  const errors = surveyErrors(s)
+  const invalid = firstError(errors)
   const due = lot ? addDays(lot.allotmentDate, settings.sla.surveyDays) : ''
   const isOverdue = Boolean(due && s.status !== 'Accepted' && today() > due)
   const isPendingReturned = s.status === 'Returned' && Boolean(s.returnReason)
@@ -120,9 +124,13 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
     return false
   }
 
-  const saveDraft = () => persist({ ...s, surveyor: s.surveyor || user }, 'Survey draft saved', 'Survey draft saved')
+  const saveDraft = () => {
+    if (invalid) return toast(invalid, 'error')
+    persist({ ...s, surveyor: s.surveyor || user }, 'Survey draft saved', 'Survey draft saved')
+  }
 
   const submit = () => {
+    if (invalid) return toast(invalid, 'error')
     if (missing.length) return toast(`Cannot submit survey: ${missing.join(', ')}`, 'error')
     if (persist({ ...s, surveyor: s.surveyor || user, status: 'Submitted', submittedAt: nowIso(), returnReason: undefined }, 'Survey submitted for review', 'Survey submitted')) onClose()
   }
@@ -215,10 +223,10 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
 
       <FormSection title="Site assessment" icon={ClipboardCheck}>
         <div className="form-grid">
-          <DateField label="Survey date" value={s.surveyDate} max={today()} onChange={(v) => set('surveyDate', v)} disabled={!editable} />
+          <DateField label="Survey date" value={s.surveyDate} max={indiaToday()} error={editable ? errors.surveyDate : undefined} onChange={(v) => set('surveyDate', v)} disabled={!editable} />
           <TextField label="Surveyor" value={s.surveyor} placeholder={user} onChange={(v) => set('surveyor', v)} disabled={!editable} />
           <DynamicSelect category="roof_type" label="Roof type" value={s.roofType} onChange={(v) => set('roofType', v)} disabled={!editable} />
-          <NumberField label="Usable roof area (sq m)" min={0} value={s.usableArea} onChange={(v) => set('usableArea', v)} disabled={!editable} hint={b.sanctionedKw ? `Typically ~10 sq m per kW → ${b.sanctionedKw * 10} sq m` : undefined} />
+          <NumberField label="Usable roof area (sq m)" min={0} error={editable ? errors.usableArea : undefined} value={s.usableArea} onChange={(v) => set('usableArea', v)} disabled={!editable} hint={b.sanctionedKw ? `Typically ~10 sq m per kW → ${b.sanctionedKw * 10} sq m` : undefined} />
           <DynamicSelect category="shade_level" label="Shade" value={s.shade} onChange={(v) => set('shade', v)} disabled={!editable} />
           <DynamicSelect category="orientation" label="Orientation" value={s.orientation} onChange={(v) => set('orientation', v)} disabled={!editable} />
           <DynamicSelect category="structure_type" label="Structure type" value={s.structureType} onChange={(v) => set('structureType', v)} disabled={!editable} />
@@ -238,6 +246,7 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
             disabled={!editable || s.existingRts === 'Yes'}
             hint={s.feasible === 'No' && s.existingRts !== 'Yes' ? 'Non-feasible sites go to CSPDCL for review' : undefined}
           />
+          <SelectField label="Consumer consent" value={s.consent || 'Pending'} options={['Pending', 'Accepted', 'Refused']} onChange={(v) => set('consent', (v || 'Pending') as SurveyData['consent'])} hint="Must be Accepted before dispatch" disabled={!editable} />
           <TextArea label={s.feasible === 'No' ? 'Reason not feasible *' : 'Feasibility remarks'} value={s.feasibilityRemarks} onChange={(v) => set('feasibilityRemarks', v)} disabled={!editable} />
         </div>
       </FormSection>

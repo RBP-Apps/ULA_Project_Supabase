@@ -28,10 +28,11 @@ import {
 } from 'lucide-react'
 import { useAllowedPages } from './users/roles'
 import type { FileRef } from '@/lib/ula/types'
-import { saveFile, deleteFile, openFile, getFileBlob, getPosition, formatSize, validateFile } from '@/lib/ula/files'
-import { getSettings, fmtDateTime } from '@/lib/ula/workflow'
+import { saveFile, deleteFile, openFile, getFileBlob, formatSize } from '@/lib/ula/files'
+import { fmtDateTime } from '@/lib/ula/workflow'
 import { onMutationError, useCollection, writesConfirmed } from '@/lib/ula/storage'
 import { useAuth } from '@/lib/auth-context'
+import { CameraCapture, type PhotoPlace } from './CameraCapture'
 import { getAllowedTabsForPage } from '@/lib/permissions'
 
 // ---------------- toasts ----------------
@@ -983,13 +984,13 @@ export function FileField({
   )
 }
 
-function useObjectUrl(id?: string) {
+function useObjectUrl(id?: string, link?: string) {
   const [url, setUrl] = useState<string | null>(null)
   useEffect(() => {
     let alive = true
     let u: string | null = null
     if (id)
-      getFileBlob(id).then((b) => {
+      getFileBlob({ id, url: link }).then((b) => {
         if (!alive || !b) return
         u = URL.createObjectURL(b)
         setUrl(u)
@@ -999,47 +1000,25 @@ function useObjectUrl(id?: string) {
       if (u) URL.revokeObjectURL(u)
       setUrl(null)
     }
-  }, [id])
+  }, [id, link])
   return url
 }
 
 export function Thumb({ file }: { file: FileRef }) {
-  const url = useObjectUrl(file.type.startsWith('image/') ? file.id : undefined)
+  const url = useObjectUrl(file.type.startsWith('image/') ? file.id : undefined, file.url)
   return url ? <img src={url} alt={file.name} /> : <div style={{ height: 90, borderRadius: 5, background: '#eef3f4', display: 'grid', placeItems: 'center' }}>{file.name.split('.').pop()?.toUpperCase()}</div>
 }
 
-/**
- * Capture a field photo. Strict policy: the image must be a fresh camera capture
- * (taken within the last 15 minutes) and GPS must be available, so gallery uploads are refused.
- */
-export async function captureFieldPhoto(file: File): Promise<FileRef> {
-  const err = validateFile(file, { accept: ['image/'] })
-  if (err) throw new Error(err)
-  const strict = getSettings().photoPolicy === 'strict'
-  const ageMin = (Date.now() - file.lastModified) / 60000
-  if (strict && ageMin > 15)
-    throw new Error('This photo was not taken just now. Field photos must be captured live with the app camera (gallery uploads are not allowed).')
-  const geo = await getPosition()
-  if (strict && !geo) throw new Error('Location is unavailable. Allow location access so the photo can be geotagged.')
-  return saveFile(file, { accept: ['image/'], capturedVia: ageMin <= 15 ? 'camera' : 'upload', geo: geo || undefined })
-}
-
-function PhotoInput({ onPick, busy, label }: { onPick: (f: File) => void; busy: boolean; label: string }) {
+/** Opens the app camera. There is no file input, so a gallery picture cannot be chosen. */
+function PhotoInput({ onPhoto, label, title, check }: { onPhoto: (f: FileRef) => void; label: string; title: string; check?: (at: PhotoPlace) => string | null }) {
+  const [open, setOpen] = useState(false)
   return (
-    <label className="outline-btn btn-sm" style={{ position: 'relative', justifyContent: 'center' }}>
-      {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Camera className="w-3 h-3" />} {busy ? 'Saving…' : label}
-      <input
-        type="file"
-        accept="image/*"
-        capture="environment"
-        style={{ position: 'absolute', inset: 0, opacity: 0 }}
-        onChange={(e) => {
-          const f = e.target.files?.[0]
-          e.target.value = ''
-          if (f) onPick(f)
-        }}
-      />
-    </label>
+    <>
+      <button type="button" className="outline-btn btn-sm" style={{ justifyContent: 'center' }} onClick={() => setOpen(true)}>
+        <Camera className="w-3 h-3" /> {label}
+      </button>
+      {open && createPortal(<CameraCapture title={title} check={check} onDone={onPhoto} onClose={() => setOpen(false)} />, document.body)}
+    </>
   )
 }
 
@@ -1058,25 +1037,19 @@ export function PhotoSlots({
   value,
   onChange,
   disabled,
+  check,
 }: {
   slots: string[]
+  /** Refuses a photo taken at the wrong place, before it is saved */
+  check?: (at: PhotoPlace) => string | null
   value: Record<string, FileRef | undefined>
   onChange: (next: Record<string, FileRef | undefined>) => void
   disabled?: boolean
 }) {
-  const [busy, setBusy] = useState<string | null>(null)
-  const take = async (slot: string, f: File) => {
-    setBusy(slot)
-    try {
-      const ref = await captureFieldPhoto(f)
-      const old = value[slot]
-      if (old) await deleteFile(old.id)
-      onChange({ ...value, [slot]: ref })
-    } catch (e) {
-      toast((e as Error).message, 'error')
-    } finally {
-      setBusy(null)
-    }
+  const take = (slot: string, ref: FileRef) => {
+    const old = value[slot]
+    if (old) void deleteFile(old.id)
+    onChange({ ...value, [slot]: ref })
   }
   return (
     <div className="photo-grid">
@@ -1091,7 +1064,7 @@ export function PhotoSlots({
                 <PhotoMeta file={f} />
                 {!disabled && (
                   <div className="row">
-                    <PhotoInput label="Retake" busy={busy === s} onPick={(file) => take(s, file)} />
+                    <PhotoInput label="Retake" title={s} check={check} onPhoto={(f2) => take(s, f2)} />
                     <button
                       type="button"
                       className="outline-btn btn-sm"
@@ -1109,7 +1082,7 @@ export function PhotoSlots({
             ) : disabled ? (
               <span className="muted">Not captured</span>
             ) : (
-              <PhotoInput label="Capture" busy={busy === s} onPick={(file) => take(s, file)} />
+              <PhotoInput label="Capture" title={s} check={check} onPhoto={(f2) => take(s, f2)} />
             )}
           </div>
         )
@@ -1130,7 +1103,6 @@ export function PhotoList({
   disabled?: boolean
   min?: number
 }) {
-  const [busy, setBusy] = useState(false)
   return (
     <div className="stack" style={{ gap: 8 }}>
       <div className="photo-grid">
@@ -1155,21 +1127,7 @@ export function PhotoList({
         ))}
         {!disabled && (
           <div className="photo-slot" style={{ justifyContent: 'center', alignItems: 'center' }}>
-            <PhotoInput
-              label="Capture photo"
-              busy={busy}
-              onPick={async (f) => {
-                setBusy(true)
-                try {
-                  const ref = await captureFieldPhoto(f)
-                  onChange([...value, ref])
-                } catch (e) {
-                  toast((e as Error).message, 'error')
-                } finally {
-                  setBusy(false)
-                }
-              }}
-            />
+            <PhotoInput label="Capture photo" title="Take a site photo" onPhoto={(ref) => onChange([...value, ref])} />
           </div>
         )}
       </div>

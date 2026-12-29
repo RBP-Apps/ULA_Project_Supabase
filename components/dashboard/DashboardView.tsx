@@ -44,6 +44,9 @@ import {
 import { syncWithSupabase, useCollection, useDbStatus } from '@/lib/ula/storage'
 import type { PaymentFollowUp, UlaRole } from '@/lib/ula/types'
 import {
+  commissionedKw,
+  isLotAtRisk,
+  isLotPastDue,
   ldLabel,
   annexGSteps,
   fmtDate,
@@ -278,9 +281,9 @@ export function DashboardView() {
       const ms = complianceItems(c)
       const done = ms.filter((m) => m.done).length
       const bucket: StatusBucket =
-        c.overallStatus === 'Compliant'
+        c.overallStatus === 'Compliant' || c.overallStatus === 'Completed'
           ? 'completed'
-          : c.overallStatus === 'Overdue'
+          : c.overallStatus === 'Overdue' || c.overallStatus === 'Expired'
           ? 'delayed'
           : c.overallStatus === 'At Risk'
           ? 'pending'
@@ -423,18 +426,16 @@ export function DashboardView() {
   const fDelayed = useMemo(() => filtered.filter((r) => r.statusBucket === 'delayed'), [filtered])
   const fRejected = useMemo(() => filtered.filter((r) => r.statusBucket === 'rejected'), [filtered])
 
-  const totalSiteKw = fSites.reduce((a, r) => a + (r.statusBucket === 'rejected' ? 0 : r.kw), 0)
-  const completedSiteKw = fSites.filter((r) => r.statusBucket === 'completed').reduce((a, r) => a + r.kw, 0)
-  const siteCompletionPct = fSites.length
-    ? Math.round((fSites.filter((r) => r.statusBucket === 'completed').length / fSites.length) * 100)
-    : 0
+  // By kW and without dropped sites, as in Reports
+  const { total: totalSiteKw, done: completedSiteKw, pct: siteCompletionPct } = commissionedKw(fSites.map((r) => ({ stage: r.stage as Stage, kw: r.kw })))
   const totalContractValue = fContracts.reduce((a, r) => a + r.value, 0)
   const totalOutstanding = fPayments.filter((r) => r.statusBucket !== 'completed').reduce((a, r) => a + r.value, 0)
   const alerts = useMemo(() => alertsFrom(workItems), [workItems])
   const riskLots = useMemo(
-    () => summaries.filter((s) => !s.allCommissioned && s.activeSites > 0 && (s.overdue || s.daysLeft <= 7)).sort((a, b) => a.daysLeft - b.daysLeft),
+    () => summaries.filter(isLotAtRisk).sort((a, b) => a.daysLeft - b.daysLeft),
     [summaries]
   )
+  const pastDueLots = useMemo(() => summaries.filter(isLotPastDue).length, [summaries])
   const ldPortfolio = useMemo(
     () => portfolioLdSummary(contracts, summaries, bens, settings),
     [contracts, summaries, bens, settings]
@@ -465,13 +466,11 @@ export function DashboardView() {
   )
 
   const completionDonutData = useMemo<ChartDatum[]>(() => {
-    const done = fSites.filter((r) => r.statusBucket === 'completed').length
-    const remaining = Math.max(0, fSites.length - done)
     return [
-      { key: 'site-done', label: 'Commissioned Sites', value: done, color: '#0e7a6d' },
-      { key: 'site-rem', label: 'Remaining Sites', value: remaining, color: '#cbd5e1' },
+      { key: 'site-done', label: 'Commissioned kW', value: completedSiteKw, color: '#0e7a6d' },
+      { key: 'site-rem', label: 'Remaining kW', value: Math.max(0, totalSiteKw - completedSiteKw), color: '#cbd5e1' },
     ]
-  }, [fSites])
+  }, [completedSiteKw, totalSiteKw])
 
   const barData = useMemo<ChartDatum[]>(() => {
     const palette = ['#0e7a6d', '#2563eb', '#ea580c', '#7c3aed', '#0891b2', '#65a30d', '#dc2626', '#475569']
@@ -853,7 +852,7 @@ export function DashboardView() {
             <AlertTriangle className="w-4 h-4 text-red-600" />
           </div>
           <strong>{fDelayed.length}</strong>
-          <small>{riskLots.length} lots at risk · LD {fmtInrShort(totalLd)}</small>
+          <small>{pastDueLots} lots past due · {riskLots.length} at risk (overdue or ≤ 7 days) · LD {fmtInrShort(totalLd)}</small>
         </button>
 
         <button
@@ -937,7 +936,7 @@ export function DashboardView() {
               if (d.key === 'site-done') {
                 selectCard('donut-done', 'Commissioned Sites', (r) => r.kind === 'Site' && r.statusBucket === 'completed')
               } else {
-                selectCard('donut-rem', 'Remaining Active Sites', (r) => r.kind === 'Site' && r.statusBucket !== 'completed')
+                selectCard('donut-rem', 'Remaining Active Sites', (r) => r.kind === 'Site' && r.stage !== 'Commissioned' && r.stage !== 'Dropped')
               }
             }}
           />
@@ -1189,7 +1188,7 @@ export function DashboardView() {
           <div className="card-head">
             <div>
               <h2>Lots at Risk (Day-30 SLA)</h2>
-              <p>{riskLots.length} lot(s) overdue or within 7 days</p>
+              <p>{pastDueLots} past due · {riskLots.length} at risk (overdue or due within 7 days)</p>
             </div>
             <Link href="/lots" className="more-btn">All Lots <ChevronRight className="w-3.5 h-3.5" /></Link>
           </div>

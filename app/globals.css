@@ -156,7 +156,10 @@ button { cursor: pointer; }
 .search-box input::placeholder { color: #9ba8ad; }
 .notification-btn { position: relative; }
 .notification-btn span { position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; background: #e45e60; border: 1px solid #fff; border-radius: 50%; }
-.top-user { gap: 8px; }
+.top-user { gap: 8px; flex-shrink: 0; }
+.top-user-info strong, .top-user-info span { max-width: 170px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Narrow desktop and tablet: the bar has no room for the name, the avatar stays */
+@media (max-width: 1240px) { .top-user > div.top-user-info:nth-child(2) { display: none; } }
 .top-user > div:nth-child(2) { display: flex; flex-direction: column; gap: 3px; }
 .top-user strong { font-size: 11px; color: #30434a; }
 .top-user span { font-size: 9px; color: #8a989e; }

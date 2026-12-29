@@ -5,9 +5,10 @@ import { Truck, Save, Send, Printer, Lock } from 'lucide-react'
 import { Modal, TextField, NumberField, FormSection, EmptyBlock, Chip, GateBox, NoteBanner, usePaged, Pager, confirmAction, toast, useUserName, SerialBadge, RegDateCell } from '../ui'
 import { useDispatches, useLots, useBeneficiaries, useIps, useWarehouses, useBomTemplates, useItems, useStockMoves, usePurchaseOrders, useContractSerial, updateBeneficiariesAsync } from '@/lib/ula/data'
 import { upsertAsync, upsertManyAsync, logActivity } from '@/lib/ula/storage'
-import { fmtDate, fmtDateTime, nowIso, today } from '@/lib/ula/workflow'
+import { fmtDate, fmtDateTime, nowIso, indiaToday } from '@/lib/ula/workflow'
 import type { Beneficiary, Dispatch, StockMove } from '@/lib/ula/types'
 import { bomForSites, moduleQtyPerSite, stockBalance } from '../material/stock'
+import { normalVehicleNo, vehicleNoError } from '@/lib/ula/rules'
 import { useDispatchGate } from './PlanTab'
 
 export function DispatchTab() {
@@ -117,6 +118,7 @@ const splitSerials = (s: string) =>
     .filter(Boolean)
 
 function DispatchModal({ dispatch, onClose }: { dispatch: Dispatch; onClose: () => void }) {
+  const dispatches = useDispatches()
   const lots = useLots()
   const bens = useBeneficiaries()
   const ips = useIps()
@@ -132,7 +134,7 @@ function DispatchModal({ dispatch, onClose }: { dispatch: Dispatch; onClose: () 
   const sites = useMemo(() => dispatch.beneficiaryIds.map((id) => bens.find((b) => b.id === id)).filter(Boolean) as Beneficiary[], [dispatch.beneficiaryIds, bens])
   const lotAlmm = pos.find((p) => p.lotId === dispatch.lotId && p.grn?.almmModel)?.grn?.almmModel || ''
 
-  const [v, setV] = useState({ vehicleNo: dispatch.vehicleNo, driverMobile: dispatch.driverMobile, challanNo: dispatch.challanNo, invoiceNo: dispatch.invoiceNo, ewayBillNo: dispatch.ewayBillNo })
+  const [v, setV] = useState({ vehicleNo: dispatch.vehicleNo, driverMobile: dispatch.driverMobile, invoiceNo: dispatch.invoiceNo, ewayBillNo: dispatch.ewayBillNo })
   const [drafts, setDrafts] = useState<Record<string, SerialDraft>>(() =>
     Object.fromEntries(
       sites.map((b) => [
@@ -158,9 +160,10 @@ function DispatchModal({ dispatch, onClose }: { dispatch: Dispatch; onClose: () 
   }, [bens, dispatch.beneficiaryIds])
 
   const problems: string[] = []
+  const vehicleError = v.vehicleNo.trim() ? vehicleNoError(v.vehicleNo) : null
   if (!v.vehicleNo.trim()) problems.push('Vehicle number')
+  else if (vehicleError) problems.push(vehicleError)
   if (!/^\d{10}$/.test(v.driverMobile.replace(/\D/g, '').slice(-10))) problems.push('Driver mobile (10 digits)')
-  if (!v.challanNo.trim()) problems.push('Delivery challan no.')
   if (!v.invoiceNo.trim()) problems.push('Tax invoice no.')
   if (!v.ewayBillNo.trim()) problems.push('E-way bill no.')
   const seen = new Map<string, string>()
@@ -185,7 +188,7 @@ function DispatchModal({ dispatch, onClose }: { dispatch: Dispatch; onClose: () 
     const have = stockBalance(moves, l.itemCode, dispatch.warehouseId)
     if (have < l.qty) problems.push(`Stock: ${l.itemCode} needs ${l.qty}, warehouse has ${have}`)
   })
-  const gateFail = gate(lot)
+  const gateFail = gate(lot, dispatch.beneficiaryIds)
 
   const applyAll = () => {
     setDrafts((d) =>
@@ -227,10 +230,14 @@ function DispatchModal({ dispatch, onClose }: { dispatch: Dispatch; onClose: () 
 
   const [saving, setSaving] = useState(false)
 
+  // Issued by the database; the list holds it as soon as it is saved
+  const challanNo = dispatches.find((d) => d.id === dispatch.id)?.challanNo || dispatch.challanNo
+
   const saveDraft = async () => {
     if (saving) return
+    if (vehicleError) return toast(vehicleError, 'error')
     setSaving(true)
-    const ok = (await upsertAsync('dispatches', { ...dispatch, ...v })) && (await writeBens(false, ''))
+    const ok = (await upsertAsync('dispatches', { ...dispatch, ...v, vehicleNo: normalVehicleNo(v.vehicleNo) })) && (await writeBens(false, ''))
     setSaving(false)
     if (!ok) return
     toast('Draft saved — serials are not locked until the vehicle is dispatched', 'success')
@@ -242,14 +249,16 @@ function DispatchModal({ dispatch, onClose }: { dispatch: Dispatch; onClose: () 
     if (gateFail.length || problems.length) return toast('Resolve the listed items first', 'error')
     if (!confirmAction(`Dispatch ${dispatch.dispatchNo} with ${sites.length} sites? Serial numbers will be locked to each beneficiary.`)) return
     const at = nowIso()
-    const stockOut: StockMove[] = bom.lines.map((l) => ({ id: `SM-DSP-${dispatch.id}-${l.itemCode}`, date: today(), itemCode: l.itemCode, warehouseId: dispatch.warehouseId, qty: -l.qty, refType: 'Dispatch', refId: dispatch.id, remarks: `${dispatch.dispatchNo} · challan ${v.challanNo}` }))
+    const stockOut: StockMove[] = bom.lines.map((l) => ({ id: `SM-DSP-${dispatch.id}-${l.itemCode}`, date: indiaToday(), itemCode: l.itemCode, warehouseId: dispatch.warehouseId, qty: -l.qty, refType: 'Dispatch', refId: dispatch.id, remarks: `${dispatch.dispatchNo} · challan ${challanNo}` }))
+    const details = { ...dispatch, ...v, vehicleNo: normalVehicleNo(v.vehicleNo) }
+    // The vehicle is saved first, so the server can check the whole gate before any stock leaves.
     // Fixed stock ids: trying again after a failure never deducts the material twice
     setSaving(true)
-    const ok = (await upsertManyAsync('stockMoves', stockOut)) && (await writeBens(true, at)) && (await upsertAsync('dispatches', { ...dispatch, ...v, status: 'Dispatched', dispatchedAt: at }))
+    const ok = (await upsertAsync('dispatches', details)) && (await upsertManyAsync('stockMoves', stockOut)) && (await writeBens(true, at)) && (await upsertAsync('dispatches', { ...details, status: 'Dispatched', dispatchedAt: at }))
     setSaving(false)
     if (ok) {
       toast(`${dispatch.dispatchNo} dispatched — receipt expected from the IP`, 'success')
-      logActivity(user, 'Dispatch', dispatch.id, `Dispatched: vehicle ${v.vehicleNo}, challan ${v.challanNo}, invoice ${v.invoiceNo}, e-way ${v.ewayBillNo}`)
+      logActivity(user, 'Dispatch', dispatch.id, `Dispatched: vehicle ${v.vehicleNo}, challan ${challanNo}, invoice ${v.invoiceNo}, e-way ${v.ewayBillNo}`)
       onClose()
     }
   }
@@ -267,9 +276,9 @@ function DispatchModal({ dispatch, onClose }: { dispatch: Dispatch; onClose: () 
       })
       .join('')
     const bomRows = bom.lines.map((l) => `<tr><td>${esc(l.itemCode)}</td><td>${esc(items.find((i) => i.code === l.itemCode)?.name)}</td><td>${l.qty}</td></tr>`).join('')
-    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Delivery challan ${esc(v.challanNo)}</title><style>body{font-family:Arial,sans-serif;font-size:12px;padding:24px;color:#111}h1{font-size:18px;margin:0 0 4px}table{border-collapse:collapse;width:100%;margin-top:12px}td,th{border:1px solid #999;padding:5px;text-align:left;vertical-align:top}small{color:#555}.grid{display:grid;grid-template-columns:1fr 1fr;gap:4px 24px;margin-top:10px}</style></head><body>
+    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Delivery challan ${esc(challanNo)}</title><style>body{font-family:Arial,sans-serif;font-size:12px;padding:24px;color:#111}h1{font-size:18px;margin:0 0 4px}table{border-collapse:collapse;width:100%;margin-top:12px}td,th{border:1px solid #999;padding:5px;text-align:left;vertical-align:top}small{color:#555}.grid{display:grid;grid-template-columns:1fr 1fr;gap:4px 24px;margin-top:10px}</style></head><body>
 <h1>Delivery Challan</h1><div>RBP Energy (India) Pvt. Ltd. · CSPDCL ULA · Lot ${esc(lot?.lotNo)}</div>
-<div class="grid"><div>Challan no.: <b>${esc(v.challanNo)}</b></div><div>Plan: ${esc(dispatch.dispatchNo)}</div><div>Tax invoice: ${esc(v.invoiceNo)}</div><div>E-way bill: ${esc(v.ewayBillNo)}</div><div>Vehicle: ${esc(v.vehicleNo)}</div><div>Driver mobile: ${esc(v.driverMobile)}</div><div>From: ${esc(wh?.name)}</div><div>To IP: ${esc(ip?.name)}</div><div>Cluster / route: ${esc(dispatch.cluster)} / ${esc(dispatch.route)}</div><div>Date: ${esc(fmtDate(dispatch.dispatchedAt || today()))}</div></div>
+<div class="grid"><div>Challan no.: <b>${esc(challanNo)}</b></div><div>Plan: ${esc(dispatch.dispatchNo)}</div><div>Tax invoice: ${esc(v.invoiceNo)}</div><div>E-way bill: ${esc(v.ewayBillNo)}</div><div>Vehicle: ${esc(v.vehicleNo)}</div><div>Driver mobile: ${esc(v.driverMobile)}</div><div>From: ${esc(wh?.name)}</div><div>To IP: ${esc(ip?.name)}</div><div>Cluster / route: ${esc(dispatch.cluster)} / ${esc(dispatch.route)}</div><div>Date: ${esc(fmtDate(dispatch.dispatchedAt || indiaToday()))}</div></div>
 <table><thead><tr><th>#</th><th>Application</th><th>Beneficiary</th><th>kW</th><th>Module serials</th><th>Inverter serial</th></tr></thead><tbody>${rows}</tbody></table>
 <table><thead><tr><th>Item</th><th>Description</th><th>Qty</th></tr></thead><tbody>${bomRows}</tbody></table>
 <p style="margin-top:40px">Dispatched by ____________________ &nbsp;&nbsp;&nbsp; Received by (IP / store) ____________________</p></body></html>`)
@@ -314,9 +323,9 @@ function DispatchModal({ dispatch, onClose }: { dispatch: Dispatch; onClose: () 
       )}
       <FormSection title="Vehicle and documents">
         <div className="form-grid">
-          <TextField label="Vehicle no." required disabled={locked} value={v.vehicleNo} onChange={(x) => setV({ ...v, vehicleNo: x.toUpperCase() })} />
+          <TextField label="Vehicle no." required disabled={locked} placeholder="CG04AB1234" error={locked ? undefined : vehicleError || undefined} value={v.vehicleNo} onChange={(x) => setV({ ...v, vehicleNo: x.toUpperCase() })} />
           <TextField label="Driver mobile" required disabled={locked} value={v.driverMobile} onChange={(x) => setV({ ...v, driverMobile: x })} />
-          <TextField label="Delivery challan no." required disabled={locked} value={v.challanNo} onChange={(x) => setV({ ...v, challanNo: x })} />
+          <TextField label="Delivery challan no." disabled value={challanNo} placeholder="Issued when the plan is approved" onChange={() => undefined} hint="Numbered by the system for this godown" />
           <TextField label="Tax invoice no." required disabled={locked} value={v.invoiceNo} onChange={(x) => setV({ ...v, invoiceNo: x })} />
           <TextField label="E-way bill no." required disabled={locked} value={v.ewayBillNo} onChange={(x) => setV({ ...v, ewayBillNo: x })} hint="Open point: Accounts to confirm which document travels with each vehicle" />
         </div>
@@ -371,7 +380,7 @@ function DispatchModal({ dispatch, onClose }: { dispatch: Dispatch; onClose: () 
 
       {!locked && (
         <>
-          <GateBox missing={gateFail} okText="Contract & Compliance gate clear" title="Dispatch blocked by Contract & Compliance" />
+          <GateBox missing={gateFail} okText="Dispatch gate clear" title="Dispatch gate closed" />
           <GateBox missing={problems} okText="All documents, serials and stock in place — ready to dispatch" title={`${problems.length} item(s) to resolve before dispatch`} />
         </>
       )}

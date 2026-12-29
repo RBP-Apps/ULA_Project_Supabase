@@ -7,10 +7,12 @@ import { Modal, NoteBanner, Chip, toast, useUserName } from '../ui'
 import { useBeneficiaries, useContracts } from '@/lib/ula/data'
 import { upsertManyAsync, newId, logActivity } from '@/lib/ula/storage'
 import { ALLOWED_KW, blankBeneficiary, bpNumberError, sameDistrict, parseDelimited, downloadCsv, getApprovedRateForKw, useSettings } from '@/lib/ula/workflow'
+import { areaError, mobileError } from '@/lib/ula/rules'
 import type { Beneficiary, Lot } from '@/lib/ula/types'
 
 // Column aliases so the CSPDCL Excel/CSV sheet can be uploaded or pasted directly.
-const COLUMNS: { key: keyof Beneficiary; label: string; required: boolean; aliases: string[] }[] = [
+type ColumnKey = keyof Beneficiary | 'consent'
+const COLUMNS: { key: ColumnKey; label: string; required: boolean; aliases: string[] }[] = [
   { key: 'appNo', label: 'Application No', required: true, aliases: ['application no', 'application number', 'app no', 'pm surya ghar application', 'registration no', 'application id'] },
   { key: 'name', label: 'Beneficiary Name', required: true, aliases: ['name', 'beneficiary name', 'consumer name', 'applicant name'] },
   { key: 'address', label: 'Address', required: true, aliases: ['address', 'site address', 'installation address'] },
@@ -20,14 +22,23 @@ const COLUMNS: { key: keyof Beneficiary; label: string; required: boolean; alias
   { key: 'district', label: 'District', required: false, aliases: ['district'] },
   { key: 'division', label: 'Division', required: false, aliases: ['division'] },
   { key: 'subDivision', label: 'Sub-division', required: false, aliases: ['sub-division', 'sub division', 'subdivision'] },
+  { key: 'block', label: 'Block', required: false, aliases: ['block', 'block name'] },
+  { key: 'consent', label: 'Consumer Consent', required: false, aliases: ['consent', 'consumer consent', 'consent status'] },
   { key: 'aeName', label: 'AE Name', required: false, aliases: ['ae', 'ae name', 'assistant engineer'] },
 ]
+
+/** Blank = Pending; undefined = a word that is not a consent status. */
+const consentOf = (v?: string): 'Pending' | 'Accepted' | 'Refused' | undefined => {
+  const t = (v || '').trim().toLowerCase()
+  if (!t || t === 'pending') return 'Pending'
+  return ['accepted', 'yes', 'y'].includes(t) ? 'Accepted' : ['refused', 'rejected', 'no', 'n'].includes(t) ? 'Refused' : undefined
+}
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 
 interface ParsedRow {
   line: number
-  values: Partial<Record<keyof Beneficiary, string>>
+  values: Partial<Record<ColumnKey, string>>
   errors: string[]
   warnings: string[]
 }
@@ -55,7 +66,7 @@ export function BeneficiaryImport({ lot, onClose }: { lot: Lot; onClose: () => v
       return {
         error: 'Need a header row and at least one data row.',
         rows: [] as ParsedRow[],
-        mapping: [] as (keyof Beneficiary | null)[],
+        mapping: [] as (ColumnKey | null)[],
       }
     }
     const header = rows[0].map(norm)
@@ -115,13 +126,16 @@ export function BeneficiaryImport({ lot, onClose }: { lot: Lot; onClose: () => v
         seenBp.add(bp)
       }
       if (values.district && !sameDistrict(values.district, lot.district)) errors.push(`District "${values.district}" is not the lot district (${lot.district})`)
-      const mob = (values.mobile || '').replace(/\D/g, '')
-      if (values.mobile && mob.length !== 10 && mob.length !== 12) warnings.push('Mobile is not 10 digits')
+      const badDivision = sameDistrict(values.division, lot.division) ? null : areaError('Division', values.division, settings.divisions)
+      for (const bad of [badDivision, areaError('Sub-division', values.subDivision, settings.subDivisions), areaError('Block', values.block, settings.blocks)]) if (bad) errors.push(bad)
+      const badMobile = values.mobile ? mobileError(values.mobile) : null
+      if (badMobile) errors.push(badMobile)
+      if (!consentOf(values.consent)) errors.push(`Consumer consent "${values.consent}" must be Accepted, Refused or Pending`)
       if (!values.district) warnings.push(`District blank — lot district (${lot.district}) will be used`)
       out.push({ line: i + 1, values, errors, warnings })
     }
     return { error: '', rows: out, mapping }
-  }, [sheetRows, text, all, existingAppNos, lot.id, lot.district, settings, contract])
+  }, [sheetRows, text, all, existingAppNos, lot.id, lot.district, lot.division, settings, contract])
 
   const valid = parsed?.rows.filter((r) => !r.errors.length) || []
   const invalid = parsed?.rows.filter((r) => r.errors.length) || []
@@ -138,6 +152,8 @@ export function BeneficiaryImport({ lot, onClose }: { lot: Lot; onClose: () => v
       lot.district || 'Raipur',
       lot.division || '',
       '',
+      '',
+      'Pending',
       '',
     ]
     const ws = XLSX.utils.aoa_to_sheet([headers, sample])
@@ -178,8 +194,8 @@ export function BeneficiaryImport({ lot, onClose }: { lot: Lot; onClose: () => v
 
   const commit = async () => {
     if (!valid.length || importing) return
-    const records: Beneficiary[] = valid.map((r) =>
-      blankBeneficiary({
+    const records: Beneficiary[] = valid.map((r) => {
+      const b = blankBeneficiary({
         id: newId('BEN'),
         lotId: lot.id,
         appNo: r.values.appNo || '',
@@ -191,9 +207,11 @@ export function BeneficiaryImport({ lot, onClose }: { lot: Lot; onClose: () => v
         district: r.values.district || lot.district,
         division: r.values.division || lot.division,
         subDivision: r.values.subDivision || '',
+        ...(r.values.block ? { block: r.values.block } : {}),
         aeName: r.values.aeName || '',
       })
-    )
+      return { ...b, survey: { ...b.survey, consent: consentOf(r.values.consent) || 'Pending' } }
+    })
     setImporting(true)
     try {
       const ok = await upsertManyAsync('beneficiaries', records)

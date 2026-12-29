@@ -35,7 +35,7 @@ export interface AuthenticatedUser {
   isAdmin: boolean
 }
 
-function getSessionSecret(): string {
+export function getSessionSecret(): string {
   // Never fall back to the public Supabase key: anyone could then sign their own admin session.
   const secret = process.env.AUTH_SESSION_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || ''
   if (!secret) {

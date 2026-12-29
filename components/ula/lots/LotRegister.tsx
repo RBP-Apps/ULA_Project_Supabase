@@ -8,11 +8,11 @@ import { LotFormModal } from './LotFormModal'
 import { ProcessActionButton } from '../ProcessAction'
 import { useContracts, useLotSummaries, useBeneficiaries, useWorkOrders } from '@/lib/ula/data'
 import { removeWhere, remove, logActivity } from '@/lib/ula/storage'
-import { ldLabel, fmtDate, fmtInrShort, downloadCsv, useSettings, ldRefundTracker, portfolioLdSummary, LD_REFUND_DEADLINE } from '@/lib/ula/workflow'
+import { isLotAtRisk, isLotPastDue, ldLabel, fmtDate, fmtInrShort, downloadCsv, useSettings, ldRefundTracker, portfolioLdSummary, LD_REFUND_DEADLINE } from '@/lib/ula/workflow'
 import { deleteFile } from '@/lib/ula/files'
 import type { Lot, Beneficiary, WorkOrder } from '@/lib/ula/types'
 
-const STATUS_FILTERS = ['All', 'Allotted', 'In Execution', 'Overdue', 'Commissioned'] as const
+const STATUS_FILTERS = ['All', 'Allotted', 'In Execution', 'Overdue', 'At risk', 'Commissioned'] as const
 
 export function LotRegister() {
   const summaries = useLotSummaries()
@@ -54,7 +54,7 @@ export function LotRegister() {
         s.lot.division,
         s.lot.circle,
       ].some((x) => x?.toLowerCase().includes(t))
-    return hit && (status === 'All' || s.status === status) && (!pkg || s.lot.contractId === pkg) && (!district || s.lot.district === district) && matchesRegDate(s.lot.createdAt, fromDate, toDate)
+    return hit && (status === 'All' || (status === 'At risk' ? isLotAtRisk(s) : s.status === status)) && (!pkg || s.lot.contractId === pkg) && (!district || s.lot.district === district) && matchesRegDate(s.lot.createdAt, fromDate, toDate)
   })
   const { sorted, header } = useSort(filtered, { key: 'created', dir: -1 }, (s, k) =>
     k === 'lot' ? s.lot.lotNo : k === 'created' ? s.lot.createdAt : k === 'd0' ? s.lot.allotmentDate : k === 'kw' ? s.kw : k === 'ld' ? s.ldAmount : s.dueDate
@@ -65,7 +65,8 @@ export function LotRegister() {
     lots: summaries.length,
     sites: summaries.reduce((a, s) => a + s.activeSites, 0),
     kw: summaries.reduce((a, s) => a + s.kw, 0),
-    overdue: summaries.filter((s) => s.overdue).length,
+    overdue: summaries.filter(isLotPastDue).length,
+    atRisk: summaries.filter(isLotAtRisk).length,
     ldApplied: ldPortfolio.applied,
     ldAccrued: ldPortfolio.accrued,
     ldRefund: ldPortfolio.refundEligible,
@@ -138,6 +139,7 @@ export function LotRegister() {
         <MiniStat label="Active sites" value={totals.sites} hint={`${totals.kw.toLocaleString('en-IN')} kW (excl. dropped)`} />
         <MiniStat label="Commissioned sites" value={totals.commissioned} tone="good" onClick={() => setStatus('Commissioned')} active={status === 'Commissioned'} />
         <MiniStat label="Lots past due" value={totals.overdue} tone={totals.overdue ? 'bad' : undefined} onClick={() => setStatus('Overdue')} active={status === 'Overdue'} />
+        <MiniStat label="Lots at risk" value={totals.atRisk} tone={totals.atRisk ? 'warn' : undefined} hint="Overdue or due within 7 days" onClick={() => setStatus('At risk')} active={status === 'At risk'} />
         <MiniStat label="LD (live, capped)" value={fmtInrShort(totals.ldApplied)} tone={totals.ldApplied ? 'bad' : undefined} hint={`${settings.sla.ldPercentPerWeek}% unfinished / wk · ${settings.sla.ldCapPercent}% cap`} />
         <MiniStat label="Accrued / Net LD" value={fmtInrShort(totals.ldNet)} tone={totals.ldNet ? 'warn' : 'good'} hint={`Accrued ${fmtInrShort(totals.ldAccrued)} · Refund ${fmtInrShort(totals.ldRefund)}`} />
       </div>

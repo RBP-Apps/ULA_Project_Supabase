@@ -5,7 +5,8 @@ import { AlertTriangle, BellRing, Pencil, Plus, Save, Boxes, Trash2 } from 'luci
 import { Modal, NumberField, DateField, SelectField, TextArea, EmptyBlock, Chip, usePaged, Pager, reportSave, toast, useUserName } from '../ui'
 import { useStockMoves, useItems, useWarehouses, useStockMinLevels } from '@/lib/ula/data'
 import { upsertAsync, newId, logActivity } from '@/lib/ula/storage'
-import { today, fmtDate, downloadCsv } from '@/lib/ula/workflow'
+import { indiaToday, fmtDate, downloadCsv } from '@/lib/ula/workflow'
+import { stockDateError } from '@/lib/ula/rules'
 import type { StockMove } from '@/lib/ula/types'
 import { balanceByItemWarehouse, lowStock, stockBalance } from './stock'
 import { DeleteEntryModal, EditEntryModal, MinLevelModal } from './StockRegisters'
@@ -216,12 +217,14 @@ function AdjustModal({ canAdjust, onClose }: { canAdjust: boolean; onClose: () =
   const items = useItems()
   const whs = useWarehouses()
   const user = useUserName()
-  const [m, setM] = useState({ type: 'Opening' as 'Opening' | 'Adjustment', itemCode: '', warehouseId: whs.length === 1 ? whs[0].id : '', qty: 0, date: today(), reason: '' })
+  const [m, setM] = useState({ type: 'Opening' as 'Opening' | 'Adjustment', itemCode: '', warehouseId: whs.length === 1 ? whs[0].id : '', qty: 0, date: indiaToday(), reason: '' })
+  const dateError = stockDateError(m.date)
   const [saving, setSaving] = useState(false)
   const current = m.itemCode && m.warehouseId ? stockBalance(moves, m.itemCode, m.warehouseId) : 0
 
   const save = async () => {
     if (saving) return
+    if (dateError) return toast(dateError, 'error')
     if (!m.itemCode || !m.warehouseId) return toast('Item and warehouse are required', 'error')
     if (!m.qty) return toast('Quantity cannot be zero', 'error')
     if (m.type === 'Opening' && m.qty < 0) return toast('Opening stock must be positive', 'error')
@@ -270,7 +273,7 @@ function AdjustModal({ canAdjust, onClose }: { canAdjust: boolean; onClose: () =
     >
       <div className="form-grid">
         {canAdjust && <DynamicSelect category="stock_move_type" label="Type" required value={m.type} onChange={(v) => setM({ ...m, type: (v || 'Opening') as typeof m.type })} />}
-        <DateField label="Date" required value={m.date} onChange={(v) => setM({ ...m, date: v })} />
+        <DateField label="Date" required max={indiaToday()} error={dateError || undefined} value={m.date} onChange={(v) => setM({ ...m, date: v })} />
         <SelectField label="Item" required value={m.itemCode} onChange={(v) => setM({ ...m, itemCode: v })} options={items.map((i) => ({ value: i.code, label: `${i.code} — ${i.name}` }))} />
         <SelectField label="Warehouse" required value={m.warehouseId} onChange={(v) => setM({ ...m, warehouseId: v })} options={whs.map((w) => ({ value: w.id, label: w.name }))} />
         <NumberField label="Quantity" required value={m.qty} onChange={(v) => setM({ ...m, qty: v })} hint={m.type === 'Adjustment' ? `Use a negative number to reduce. Current: ${current}` : `Current: ${current}`} />

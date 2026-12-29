@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from 'react'
 import { FileText, Send, BadgeCheck } from 'lucide-react'
 import { EmptyBlock, Chip, GateBox, NoteBanner, reportSave, confirmAction, toast, useUserName, Modal, DateField, TextArea, CheckField } from '../ui'
-import { useBeneficiaries, useLots } from '@/lib/ula/data'
+import { useBeneficiaries, useContracts, useLots } from '@/lib/ula/data'
 import { useCollection, upsert, patch, newId, logActivity } from '@/lib/ula/storage'
 import { fmtDate, fmtInr, fmtInrShort, today, useSettings } from '@/lib/ula/workflow'
 import type { CmcBill, CmcVisit, Lot } from '@/lib/ula/types'
@@ -11,6 +11,7 @@ import { CMC_QUARTERS, cmcBillBlockers, commissionedSites, lotCmcStart, lotCmcVa
 
 export function CmcBilling({ visits }: { visits: CmcVisit[] }) {
   const lots = useLots()
+  const contracts = useContracts()
   const bens = useBeneficiaries()
   const bills = useCollection<CmcBill>('cmcBills')
   const settings = useSettings()
@@ -30,7 +31,7 @@ export function CmcBilling({ visits }: { visits: CmcVisit[] }) {
 
   const sites = commissionedSites(bens.filter((b) => b.lotId === lot.id), settings)
   const start = lotCmcStart(lot.id, sites)
-  const value = lotCmcValue(lot, bens, settings)
+  const value = lotCmcValue(lot, bens, settings, contracts.find((c) => c.id === lot.contractId))
   const perQ = quarterBillAmount(value, settings)
   const lotBills = bills.filter((b) => b.lotId === lot.id)
   const billed = lotBills.reduce((a, b) => a + b.amount, 0)

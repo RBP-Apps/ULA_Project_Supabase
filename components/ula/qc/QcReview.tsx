@@ -4,12 +4,16 @@ import React, { useState } from 'react'
 import { CheckCircle2, XCircle, CheckSquare, Square, Camera } from 'lucide-react'
 import { Modal, FormSection, PhotoSlots, Thumb, FileChip, CheckField, TextArea, Chip, toast, reportSave, confirmAction, useUserName } from '../ui'
 import { updateBeneficiary, useLotMap, useIpMap } from '@/lib/ula/data'
-import { INSTALL_CHECKLIST, INSTALL_PHOTOS, distanceMeters, nowIso, fmtDate, fmtDateTime, useSettings, hoursSince } from '@/lib/ula/workflow'
+import { INSTALL_CHECKLIST, INSTALL_PHOTOS, distanceMeters, photoLocationProblems, nowIso, fmtDate, fmtDateTime, useSettings, hoursSince } from '@/lib/ula/workflow'
+import { sameLoginError } from '@/lib/ula/rules'
+import { useAuth } from '@/lib/auth-context'
 import type { Beneficiary, QcEvent } from '@/lib/ula/types'
 
 /** Photos beside the checklist; accept or reject with reason. Read-only unless the site is waiting at QC. */
 export function QcReview({ b, onClose }: { b: Beneficiary; onClose: () => void }) {
   const user = useUserName()
+  const { user: login } = useAuth()
+  const own = sameLoginError(b, login?.id, 'QC')
   const settings = useSettings()
   const lots = useLotMap()
   const ips = useIpMap()
@@ -31,6 +35,8 @@ export function QcReview({ b, onClose }: { b: Beneficiary; onClose: () => void }
   const distances = surveyAt ? installPhotos.map(at).filter(Boolean).map((p) => distanceMeters(surveyAt, p!)) : []
   const noGps = installPhotos.filter((p) => !at(p)).length
 
+  const badPhotos = photoLocationProblems(b, settings)
+
   const record = (result: QcEvent['result']) => {
     const ev: QcEvent = { at: nowIso(), result, by: user, remarks: reason.trim(), physicalVisit: visit }
     return updateBeneficiary(
@@ -47,10 +53,12 @@ export function QcReview({ b, onClose }: { b: Beneficiary; onClose: () => void }
   }
 
   const accept = () => {
+    if (own || badPhotos.length) return toast(own || badPhotos.join('\n'), 'error')
     if (!confirmAction(`Pass QC for ${b.name}? The site moves to Portal Update and becomes eligible for IP billing.`)) return
     if (reportSave(record('Passed'), `QC passed — ${b.name} sent to Portal Update`)) onClose()
   }
   const reject = () => {
+    if (own) return toast(own, 'error')
     if (!reason.trim()) {
       setReasonErr('Give the reason so the IP knows what to fix')
       toast('Rejection needs a reason', 'error')
@@ -77,10 +85,10 @@ export function QcReview({ b, onClose }: { b: Beneficiary; onClose: () => void }
             <button type="button" className="secondary-btn" onClick={onClose}>
               Cancel
             </button>
-            <button type="button" className="danger-btn" onClick={reject}>
+            <button type="button" className="danger-btn" disabled={!!own} onClick={reject}>
               <XCircle className="w-4 h-4" /> Reject to IP
             </button>
-            <button type="button" className="primary-btn" onClick={accept}>
+            <button type="button" className="primary-btn" disabled={!!own || badPhotos.length > 0} onClick={accept}>
               <CheckCircle2 className="w-4 h-4" /> Accept
             </button>
           </>
@@ -91,6 +99,13 @@ export function QcReview({ b, onClose }: { b: Beneficiary; onClose: () => void }
         )
       }
     >
+      {pending && (own || badPhotos.length > 0) && (
+        <div className="gate-box bad">
+          {(own ? [own] : badPhotos).map((m) => (
+            <strong key={m}>{m}</strong>
+          ))}
+        </div>
+      )}
       <div className="ula-grid-2">
         <div className="stack">
           <FormSection title="Post-installation photos" icon={Camera}>

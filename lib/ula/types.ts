@@ -35,6 +35,8 @@ export interface Warehouse {
   kind: 'Central' | 'District'
   district: string
   address: string
+  /** Short code of this godown inside its challan numbers */
+  challanCode?: string
   createdAt?: string
 }
 
@@ -75,6 +77,7 @@ export interface SlaConfig {
   vehicleReceiveHours: number // 48
   paymentIdleDays: number // 7
   ticketCloseHours: number // 72
+  photoMaxDistanceM: number // farthest an installation photo may be from the survey location; 0 = not set
 }
 
 export interface Settings {
@@ -83,6 +86,8 @@ export interface Settings {
   districts: string[]
   circles: string[]
   divisions: string[]
+  subDivisions: string[]
+  blocks: string[]
   cmcSharePercent: number // 20
   minPrCommissioning: number // 75
   minCufCmc: number // 19
@@ -138,11 +143,14 @@ export interface Lot {
   materialReadyPartial?: boolean
   capacityMix?: Record<string, number> // e.g. { "1": 10, "2": 20 } allotted count by kW for D0 planning
   correctionRequests?: LotCorrectionRequest[]
+  /** Needed before 1 kW sites are dispatched */
+  collectorConsent?: { letterNo: string; date: string; file?: FileRef }
   remarks: string
   createdAt: string
   createdBy: string
 }
 
+export type ConsentStatus = 'Pending' | 'Accepted' | 'Refused'
 export type SurveyStatus = 'Pending' | 'Submitted' | 'Accepted' | 'Returned'
 export type ApprovalStatus = 'Pending' | 'Submitted' | 'Approved' | 'Rejected'
 
@@ -169,6 +177,8 @@ export interface SurveyData {
   cspdclReview: '' | 'Pending' | 'Approved' | 'Rejected'
   cspdclReviewDate?: string
   cspdclReviewRemarks?: string
+  /** Consent of the consumer to the installation; blank counts as Pending */
+  consent?: ConsentStatus
 }
 
 export interface DesignData {
@@ -200,6 +210,8 @@ export interface InstallationData {
   installReport?: FileRef
   consumerSigned: boolean
   prReading: number
+  /** Logins that worked on this step. Written by the server only. */
+  byIds?: string[]
   trainingDone: boolean
   omManualHanded: boolean
   remarks: string
@@ -211,6 +223,7 @@ export interface QcEvent {
   by: string
   remarks: string
   physicalVisit: boolean
+  byId?: string
 }
 
 export interface QcData {
@@ -224,6 +237,9 @@ export interface PortalData {
   uploadedBy: string
   netMeterAppliedDate: string
   remarks: string
+  byIds?: string[]
+  /** Purchase order whose GRN holds the DCR certificate of this site's modules */
+  dcrPoId?: string
 }
 
 export interface CommissioningData {
@@ -240,6 +256,8 @@ export interface CommissioningData {
   commissionedDate: string
   warrantyCertificate?: FileRef
   remarks: string
+  jirById?: string
+  commissionedById?: string
 }
 
 export interface Beneficiary {
@@ -257,6 +275,7 @@ export interface Beneficiary {
   district: string
   division: string
   subDivision: string
+  block?: string
   aeName: string
   workOrderId?: string
   ipId?: string
@@ -311,7 +330,8 @@ export interface PurchaseOrder {
   raisedAt: string
   expectedDate: string
   status: 'Requested' | 'PO Raised' | 'Inspection Called' | 'Inspected' | 'Received' | 'Cancelled'
-  inspection?: { calledAt: string; date: string; result: 'Cleared' | 'Failed' | ''; remarks: string }
+  /** calledAt = notice date, calledDate = inspection date in the notice, date = actual inspection date once a result is recorded */
+  inspection?: { calledAt: string; calledDate?: string; date: string; result: 'Cleared' | 'Failed' | ''; remarks: string }
   grn?: {
     grnNo: string
     date: string
@@ -422,6 +442,8 @@ export interface Docket {
   invoiceDate: string
   invoiceAmount: number // excl. GST
   gstPercent: number
+  /** Value of each site when the docket was submitted. Written by the server. */
+  siteValues?: Record<string, number>
   status: 'Draft' | 'Printed' | 'Submitted'
   copies: number
   submittedAt?: string

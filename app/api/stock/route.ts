@@ -3,6 +3,7 @@ import { STOCK_ACTION_ROLES, STOCK_ENTRY_ROLES, isManualEntry } from '@/lib/perm
 import { getAuthenticatedUser, type AuthenticatedUser } from '@/lib/server/auth'
 import { dbDelete, dbInsert, dbRpc, dbSelect, dbUpsert } from '@/lib/server/supabase'
 import { fromDatabaseRecord } from '@/lib/server/transforms'
+import { normalVehicleNo, stockDateError, vehicleNoError } from '@/lib/ula/rules'
 
 // Stock actions (test report point 6). Each one runs as a single database transaction, and the
 // activity log is written only after the database has accepted it: here, or by the database itself
@@ -101,6 +102,10 @@ async function changeEntry(user: AuthenticatedUser, action: string, p: Row) {
       if (!text(p[k]) || (k === 'date' && !/^\d{4}-\d\d-\d\d$/.test(text(p[k])))) return fail('Fill in the date, material, godown and type.', 422)
       change[k] = text(p[k])
     }
+    if (change.date && change.date !== text(entry.date).slice(0, 10)) {
+      const badDate = stockDateError(change.date)
+      if (badDate) return fail(badDate, 422)
+    }
     if (isManualEntry(entry.ref_type) && change.remarks === '') return fail('Give a reason for the entry.', 422)
   }
   const res = await dbRpc<Row>(ACTIONS[action].fn!, { p: change })
@@ -129,6 +134,13 @@ export async function POST(req: Request) {
   let row: Row = {}
   if (def.fn) {
     if (action !== 'count_decide' && !/^\d{4}-\d\d-\d\d$/.test(text(payload.date))) return fail('Enter the date.', 400)
+    const badDate = action !== 'count_decide' ? stockDateError(text(payload.date)) : null
+    if (badDate) return fail(badDate, 422)
+    if (action === 'transfer_send' && text(payload.vehicleNo)) {
+      const badVehicle = vehicleNoError(text(payload.vehicleNo))
+      if (badVehicle) return fail(badVehicle, 422)
+      payload.vehicleNo = normalVehicleNo(text(payload.vehicleNo))
+    }
     const res = await dbRpc<Row>(def.fn, { p: { ...payload, by: user.name } })
     if (res.error || !res.data) return fail(plain(res.error || 'The database did not confirm the save.'), res.status >= 500 ? res.status : 422)
     row = res.data

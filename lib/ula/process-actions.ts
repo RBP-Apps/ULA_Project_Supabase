@@ -290,7 +290,7 @@ export function buildProcessActions(x: ProcessActionInputs, asOf = today()): Pro
           responsibleRole: 'Project Coordinator',
           dueDate: addDays(lot.allotmentDate, 1),
           nextAction: 'Issue Work Order(s) to assign all remaining sites to Installation Partners.',
-          missingItems: [`${unassigned} beneficiary site(s) missing workOrderId / ipId`],
+          missingItems: [`${unassigned} site(s) have no work order or installation partner`],
         })
       )
     }

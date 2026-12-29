@@ -21,7 +21,7 @@ import {
   useUserName,
 } from '../ui'
 import { updateBeneficiary, useBeneficiaries, useLotMap, useIpMap } from '@/lib/ula/data'
-import { INSTALL_CHECKLIST, INSTALL_PHOTOS, installationGate, nowIso, today, useSettings, fmtDate } from '@/lib/ula/workflow'
+import { INSTALL_CHECKLIST, INSTALL_PHOTOS, installationGate, photoDistanceError, nowIso, today, useSettings, fmtDate } from '@/lib/ula/workflow'
 import type { Beneficiary, InstallationData } from '@/lib/ula/types'
 import { lastQcEvent } from './QueueFilters'
 import { SerialScannerModal } from './SerialScannerModal'
@@ -251,7 +251,7 @@ export function InstallationForm({ b, onClose }: { b: Beneficiary; onClose: () =
         </FormSection>
 
         <FormSection title="Post-installation geotagged photos" icon={Camera} aside={<Chip tone={INSTALL_PHOTOS.every((p) => d.photos[p]) ? 'good' : 'warn'}>{INSTALL_PHOTOS.filter((p) => d.photos[p]).length}/{INSTALL_PHOTOS.length}</Chip>}>
-          <PhotoSlots slots={INSTALL_PHOTOS} value={d.photos} disabled={readOnly || d.status === 'Not Started'} onChange={(p) => persistEvidence({ photos: p }, 'Installation photos updated')} />
+          <PhotoSlots slots={INSTALL_PHOTOS} value={d.photos} check={(at) => photoDistanceError(b, at, settings)} disabled={readOnly || d.status === 'Not Started'} onChange={(p) => persistEvidence({ photos: p }, 'Installation photos updated')} />
         </FormSection>
 
         <FormSection title="Report, handover and performance" icon={FileSignature}>

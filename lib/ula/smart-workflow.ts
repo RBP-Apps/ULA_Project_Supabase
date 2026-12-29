@@ -23,7 +23,7 @@ import {
   useWorkOrders,
 } from '@/lib/ula/data'
 import { useCollection, useDbStatus } from '@/lib/ula/storage'
-import { isCommissioned, stageOf, today, daysBetween, hoursSince, useSettings } from '@/lib/ula/workflow'
+import { isCommissioned, sharePct, stageOf, today, daysBetween, hoursSince, useSettings } from '@/lib/ula/workflow'
 import { contractDispatchGate } from '@/components/ula/material/stock'
 import { lotBilling } from '@/components/ula/billing/docket-logic'
 import { paymentStats } from '@/components/ula/payments/payment-logic'
@@ -120,11 +120,6 @@ export function emitGuideCommand(cmd: GuideCommand) {
 
 function isPathAllowed(path: string, allowedPages: string[] | undefined, isAdmin: boolean): boolean {
   return isPagePermitted(path.split('?')[0], allowedPages, isAdmin)
-}
-
-function clampPct(done: number, total: number): number {
-  if (total <= 0) return 0
-  return Math.max(0, Math.min(100, Math.round((done / total) * 100)))
 }
 
 // ---------------- Module-level helpers ----------------
@@ -314,7 +309,7 @@ export function useSmartWorkflow(pathname?: string): SmartWorkflowSnapshot {
     if (missingBomKw.length > 0) materialBlockers.push(`No BOM template configured for: ${missingBomKw.map((k) => `${k} kW`).join(', ')}`)
     if (openPos.length > 0) materialMissing.push(`${openPos.length} purchase request/PO(s) still open`)
     if (notMaterialReady.length > 0) materialMissing.push(`Material Ready not issued for ${notMaterialReady.length} lot(s): ${notMaterialReady.slice(0, 2).map((s) => s.lot.lotNo).join(', ')}`)
-    const readyLotsCount = lots.length - notMaterialReady.length
+    const readyLotsCount = lotSummaries.filter((s) => s.activeSites > 0 && (s.lot.materialReadyAt || s.allCommissioned)).length
 
     // Stage 8: Dispatch & Receiving
     const awaitingDispatch = activeBens.filter((b) => stageOf(b) === 'Awaiting Dispatch')
@@ -373,7 +368,7 @@ export function useSmartWorkflow(pathname?: string): SmartWorkflowSnapshot {
     // Stage 14: Lot Docket & Billing
     const billingStates = lots.map((lot) => {
       const docket = dockets.find((d) => d.lotId === lot.id)
-      return { lot, docket, billing: lotBilling(lot, bens, pos, dispatches, settings, docket) }
+      return { lot, docket, billing: lotBilling(lot, bens, pos, dispatches, settings, docket, contracts.find((c) => c.id === lot.contractId)) }
     })
     const readyToBill = billingStates.filter((x) => x.billing.gateOpen && x.docket?.status !== 'Submitted')
     const submittedDockets = billingStates.filter((x) => x.docket?.status === 'Submitted')
@@ -405,7 +400,7 @@ export function useSmartWorkflow(pathname?: string): SmartWorkflowSnapshot {
         authorized: canDo('/settings'),
         done: settingsDone,
         total: 4,
-        pct: clampPct(settingsDone, 4),
+        pct: sharePct(settingsDone, 4),
         actionTitle: 'Complete master configuration',
         whyRequired: 'Items, kW BOM templates, warehouses, and Installation Partners drive material planning, work orders, and dispatch checks.',
         howToComplete: [
@@ -428,8 +423,8 @@ export function useSmartWorkflow(pathname?: string): SmartWorkflowSnapshot {
         ownerRole: 'Project Head',
         authorized: canDo('/contract-compliance'),
         done: contracts.length > 0 ? contractMilestonesDone : 0,
-        total: contracts.length > 0 ? contractMilestonesTotal : 1,
-        pct: contracts.length > 0 ? clampPct(contractMilestonesDone, contractMilestonesTotal) : 0,
+        total: contracts.length > 0 ? contractMilestonesTotal : 0,
+        pct: contracts.length > 0 ? sharePct(contractMilestonesDone, contractMilestonesTotal) : 0,
         actionTitle: contracts.length === 0 ? 'Add your first contract package' : 'Finish pending compliance approvals',
         whyRequired: 'Every lot belongs to a contract package, and approved GTP plus active Insurance are mandatory gates before dispatch.',
         howToComplete: [
@@ -452,8 +447,8 @@ export function useSmartWorkflow(pathname?: string): SmartWorkflowSnapshot {
         ownerRole: 'Project Coordinator',
         authorized: canDo('/lots'),
         done: lockedLotsCount,
-        total: Math.max(1, lots.length),
-        pct: lots.length ? clampPct(lockedLotsCount, lots.length) : 0,
+        total: lots.length,
+        pct: lots.length ? sharePct(lockedLotsCount, lots.length) : 0,
         actionTitle: lots.length === 0 ? 'Register your first lot' : 'Import & lock beneficiary lists',
         whyRequired: 'Registering a lot starts the 30-day execution clock. Locking the beneficiary list unlocks Work Orders and Surveys.',
         howToComplete: [
@@ -476,8 +471,8 @@ export function useSmartWorkflow(pathname?: string): SmartWorkflowSnapshot {
         ownerRole: 'Project Coordinator',
         authorized: canDo('/work-orders'),
         done: assignedSitesCount,
-        total: Math.max(1, activeBens.length),
-        pct: activeBens.length ? clampPct(assignedSitesCount, activeBens.length) : 0,
+        total: activeBens.length,
+        pct: activeBens.length ? sharePct(assignedSitesCount, activeBens.length) : 0,
         actionTitle: unassignedSites.length > 0 ? 'Issue IP work orders for unassigned sites' : 'Follow up pending IP acceptances',
         whyRequired: 'Sites cannot be surveyed or installed until they are assigned to an Installation Partner via a work order.',
         howToComplete: [
@@ -500,8 +495,8 @@ export function useSmartWorkflow(pathname?: string): SmartWorkflowSnapshot {
         ownerRole: 'Survey team / IP surveyor',
         authorized: canDo('/survey'),
         done: surveyDoneCount,
-        total: Math.max(1, activeBens.length),
-        pct: activeBens.length ? clampPct(surveyDoneCount, activeBens.length) : 0,
+        total: activeBens.length,
+        pct: activeBens.length ? sharePct(surveyDoneCount, activeBens.length) : 0,
         actionTitle: 'Complete site surveys & submit feasibility report',
         whyRequired: 'Verified roof/electrical data and D5 feasibility reports confirm site viability before engineering design begins.',
         howToComplete: [
@@ -524,8 +519,8 @@ export function useSmartWorkflow(pathname?: string): SmartWorkflowSnapshot {
         ownerRole: 'Engineering',
         authorized: canDo('/design'),
         done: designDone,
-        total: Math.max(1, activeBens.length),
-        pct: activeBens.length ? clampPct(designDone, activeBens.length) : 0,
+        total: activeBens.length,
+        pct: activeBens.length ? sharePct(designDone, activeBens.length) : 0,
         actionTitle: 'Prepare & approve system designs',
         whyRequired: 'Approved designs are mandatory before sites become eligible for dispatch planning.',
         howToComplete: [
@@ -547,8 +542,8 @@ export function useSmartWorkflow(pathname?: string): SmartWorkflowSnapshot {
         ownerRole: 'Purchase / Stores',
         authorized: canDo('/material-purchase'),
         done: Math.max(0, readyLotsCount),
-        total: Math.max(1, lots.length),
-        pct: lots.length ? clampPct(Math.max(0, readyLotsCount), lots.length) : 0,
+        total: lots.length,
+        pct: lots.length ? sharePct(Math.max(0, readyLotsCount), lots.length) : 0,
         actionTitle: missingBomKw.length > 0 ? 'Add missing BOM template(s) in Settings' : 'Clear stock shortfalls & mark Material Ready',
         whyRequired: 'Dispatch plans require Material Ready confirmation so vehicles are never loaded short of modules or inverters.',
         howToComplete: [
@@ -571,8 +566,8 @@ export function useSmartWorkflow(pathname?: string): SmartWorkflowSnapshot {
         ownerRole: 'Dispatch team',
         authorized: canDo('/dispatch'),
         done: dispatchedOrLater,
-        total: Math.max(1, activeBens.length),
-        pct: activeBens.length ? clampPct(dispatchedOrLater, activeBens.length) : 0,
+        total: activeBens.length,
+        pct: activeBens.length ? sharePct(dispatchedOrLater, activeBens.length) : 0,
         actionTitle: 'Plan, approve, load & receive site dispatches',
         whyRequired: 'Equipment serials, challan, invoice, and e-way bill tracking unlock on-site installation.',
         howToComplete: [
@@ -595,8 +590,8 @@ export function useSmartWorkflow(pathname?: string): SmartWorkflowSnapshot {
         ownerRole: 'IP (Installation Partner)',
         authorized: canDo('/installation'),
         done: installDone,
-        total: Math.max(1, activeBens.length),
-        pct: activeBens.length ? clampPct(installDone, activeBens.length) : 0,
+        total: activeBens.length,
+        pct: activeBens.length ? sharePct(installDone, activeBens.length) : 0,
         actionTitle: qcRedo.length > 0 ? 'Fix QC-rejected installations' : 'Complete & submit site installations',
         whyRequired: 'Completed installation checklists, photos, and PR readings are required before QC review.',
         howToComplete: [
@@ -619,8 +614,8 @@ export function useSmartWorkflow(pathname?: string): SmartWorkflowSnapshot {
         ownerRole: 'QC team',
         authorized: canDo('/qc'),
         done: qcDone,
-        total: Math.max(1, activeBens.length),
-        pct: activeBens.length ? clampPct(qcDone, activeBens.length) : 0,
+        total: activeBens.length,
+        pct: activeBens.length ? sharePct(qcDone, activeBens.length) : 0,
         actionTitle: 'Review pending QC inspections',
         whyRequired: 'Only QC-passed sites advance to CSPDCL Portal Update.',
         howToComplete: [
@@ -642,8 +637,8 @@ export function useSmartWorkflow(pathname?: string): SmartWorkflowSnapshot {
         ownerRole: 'Portal / Sync team',
         authorized: canDo('/portal-update'),
         done: portalDone,
-        total: Math.max(1, activeBens.length),
-        pct: activeBens.length ? clampPct(portalDone, activeBens.length) : 0,
+        total: activeBens.length,
+        pct: activeBens.length ? sharePct(portalDone, activeBens.length) : 0,
         actionTitle: 'Upload QC-passed sites to CSPDCL portal',
         whyRequired: 'Portal submission triggers CSPDCL field inspection scheduling.',
         howToComplete: [
@@ -665,8 +660,8 @@ export function useSmartWorkflow(pathname?: string): SmartWorkflowSnapshot {
         ownerRole: 'Liaison team (district)',
         authorized: canDo('/jcr-status'),
         done: inspectionDone,
-        total: Math.max(1, activeBens.length),
-        pct: activeBens.length ? clampPct(inspectionDone, activeBens.length) : 0,
+        total: activeBens.length,
+        pct: activeBens.length ? sharePct(inspectionDone, activeBens.length) : 0,
         actionTitle: 'Update CSPDCL inspection & JCR status',
         whyRequired: 'CSPDCL inspection clearance enables net metering and final commissioning.',
         howToComplete: [
@@ -687,8 +682,8 @@ export function useSmartWorkflow(pathname?: string): SmartWorkflowSnapshot {
         ownerRole: 'Liaison team (district)',
         authorized: canDo('/commissioning'),
         done: commissionedCount,
-        total: Math.max(1, activeBens.length),
-        pct: activeBens.length ? clampPct(commissionedCount, activeBens.length) : 0,
+        total: activeBens.length,
+        pct: activeBens.length ? sharePct(commissionedCount, activeBens.length) : 0,
         actionTitle: 'Complete net metering & commissioning certificates',
         whyRequired: 'Every site in a lot must be commissioned before the lot docket can be billed.',
         howToComplete: [
@@ -709,8 +704,8 @@ export function useSmartWorkflow(pathname?: string): SmartWorkflowSnapshot {
         ownerRole: 'Billing / Accounts',
         authorized: canDo('/invoicing'),
         done: submittedDockets.length,
-        total: Math.max(1, lots.length),
-        pct: lots.length ? clampPct(submittedDockets.length, lots.length) : 0,
+        total: lots.length,
+        pct: lots.length ? sharePct(submittedDockets.length, lots.length) : 0,
         actionTitle: 'Build & submit lot dockets and invoices',
         whyRequired: 'Submitting a lot docket opens the Payment Tracker file for MNRE/CSPDCL disbursements.',
         howToComplete: [
@@ -732,8 +727,8 @@ export function useSmartWorkflow(pathname?: string): SmartWorkflowSnapshot {
         ownerRole: 'Billing / Accounts',
         authorized: canDo('/payment-tracker'),
         done: closedPayments.length,
-        total: Math.max(1, payments.length),
-        pct: payments.length ? clampPct(closedPayments.length, payments.length) : 0,
+        total: payments.length,
+        pct: payments.length ? sharePct(closedPayments.length, payments.length) : 0,
         actionTitle: 'Follow up open payment files & record receipts',
         whyRequired: 'Tracking desk movement, queries, and TDS/LD deductions closes out each lot financially.',
         howToComplete: [
@@ -752,7 +747,8 @@ export function useSmartWorkflow(pathname?: string): SmartWorkflowSnapshot {
     let firstIncompleteIdx = -1
     const stages: WorkflowStageState[] = rawStages.map((s, idx) => {
       const hasData = s.id === 'settings' || s.id === 'contract' || s.id === 'lots' || activeBens.length > 0 || lots.length > 0
-      const isComplete =
+      // A tick needs work in the stage and all of it done; an empty stage never gets one
+      const isComplete = s.total > 0 && s.done >= s.total && (
         (s.id === 'settings' && s.missing.length === 0) ||
         (s.id === 'contract' && contracts.length > 0 && s.missing.length === 0 && s.blockers.length === 0) ||
         (s.id === 'lots' && lots.length > 0 && s.missing.length === 0) ||
@@ -767,7 +763,7 @@ export function useSmartWorkflow(pathname?: string): SmartWorkflowSnapshot {
         (s.id === 'jcr' && activeBens.length > 0 && s.missing.length === 0) ||
         (s.id === 'commissioning' && activeBens.length > 0 && s.missing.length === 0) ||
         (s.id === 'billing' && lots.length > 0 && submittedDockets.length >= lots.length) ||
-        (s.id === 'payment' && payments.length > 0 && openPayments.length === 0)
+        (s.id === 'payment' && payments.length > 0 && openPayments.length === 0))
 
       if (isComplete) {
         return { ...s, status: 'completed' as const }
@@ -789,7 +785,7 @@ export function useSmartWorkflow(pathname?: string): SmartWorkflowSnapshot {
     const completedCount = stages.filter((s) => s.status === 'completed').length
     const blockedCount = stages.filter((s) => s.status === 'blocked').length
     const pendingCount = stages.filter((s) => s.status === 'pending' || s.status === 'current').length
-    const progressPct = clampPct(completedCount, stages.length)
+    const progressPct = sharePct(completedCount, stages.length)
     const currentStage =
       stages.find((s) => s.status === 'current') ||
       stages.find((s) => s.status === 'blocked') ||

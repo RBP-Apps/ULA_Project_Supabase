@@ -8,6 +8,8 @@ import {
   InsurancePolicyRecord,
   Status,
 } from './types'
+import { indiaToday } from './ula/workflow-core'
+import { INSPECTION_ADVANCE_NOTICE_DAYS, bgMissing, inspectionNoticeError } from './ula/rules'
 import { getAll, remove, removeAsync, upsert, upsertAsync } from './ula/storage'
 
 export const REQUIRED_INSURANCE_COVERAGES: InsuranceCoverage[] = [
@@ -25,11 +27,10 @@ export const PBG_PERCENT = 0.1 // 10% of contract value (Sec-3 cl. 3.10)
 export const PBG_VALIDITY_YEARS = 5 // Sec-3 cl. 3.10
 export const PBG_CLAIM_YEARS = 1 // Sec-3 cl. 3.10
 export const INSPECTION_DEADLINE_DAYS = 21 // within 21 days of LOA (Sec-5 cl. 12.11.4-12.11.5)
-export const INSPECTION_ADVANCE_NOTICE_DAYS = 15 // 15 days ahead (Sec-5 cl. 12.11.4-12.11.5)
+export { INSPECTION_ADVANCE_NOTICE_DAYS } // 15 days ahead (Sec-5 cl. 12.11.4-12.11.5)
 
 export function todayYmd(): string {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  return indiaToday()
 }
 
 export function addDays(date: string, days: number): string {
@@ -84,12 +85,8 @@ export function validatePbgDates(issueDate: string, expiryDate: string, claimExp
 /** Validate Sec-5 cl. 12.11.4-12.11.5: 15 days advance notice, submitted within 21 days of LOA. */
 export function validateInspectionCall(loaDate: string, submittedDate: string, inspectionDate: string): string[] {
   const errs: string[] = []
-  if (submittedDate && inspectionDate) {
-    const noticeDays = daysDiff(submittedDate, inspectionDate)
-    if (noticeDays < INSPECTION_ADVANCE_NOTICE_DAYS) {
-      errs.push(`Inspection notice must be at least ${INSPECTION_ADVANCE_NOTICE_DAYS} days ahead (currently ${noticeDays} day(s)).`)
-    }
-  }
+  const notice = inspectionNoticeError(submittedDate, inspectionDate)
+  if (notice) errs.push(notice)
   if (loaDate && submittedDate) {
     const deadline = addDays(loaDate, INSPECTION_DEADLINE_DAYS)
     if (submittedDate > deadline) {
@@ -247,7 +244,8 @@ export function complianceItems(c: Contract, asOf = todayYmd()): ComplianceMiles
   const primaryPbg = bgs.find((bg) => bg.bgType === 'PBG') || bgs[0]
   const pbgSubmittedDate = c.pbgSubmittedDate || primaryPbg?.submittedDate || c.pbgIssueDate || primaryPbg?.issueDate || ''
   const pbgExpiry = c.pbgExpiryDate || primaryPbg?.expiryDate || ''
-  const pbgDone = (c.pbgStatus === 'Submitted' || c.pbgStatus === 'Approved' || primaryPbg?.status === 'Submitted' || primaryPbg?.status === 'Approved') && (!pbgExpiry || pbgExpiry >= asOf)
+  const pbgDone = (c.pbgStatus === 'Submitted' || c.pbgStatus === 'Approved' || primaryPbg?.status === 'Submitted' || primaryPbg?.status === 'Approved') && (!pbgExpiry || pbgExpiry >= asOf) &&
+    Boolean(primaryPbg && !bgMissing(primaryPbg).length)
   const pbgDue = addDays(c.loaDate, PBG_SUBMIT_DAYS)
   const pbgExpired = Boolean(pbgExpiry && pbgExpiry < asOf)
 

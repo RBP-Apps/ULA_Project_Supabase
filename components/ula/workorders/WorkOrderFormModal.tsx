@@ -2,10 +2,11 @@
 
 import React, { useMemo, useState } from 'react'
 import { Save, ClipboardList } from 'lucide-react'
-import { Modal, TextField, DateField, SelectField, SearchableSelectField, TextArea, FormSection, NoteBanner, Chip, reportSave, toast, useUserName } from '../ui'
+import { Modal, TextField, DateField, SelectField, SearchableSelectField, TextArea, FormSection, NoteBanner, Chip, confirmAction, reportSave, toast, useUserName } from '../ui'
 import { useLots, useBeneficiaries, useIps, useWorkOrders, updateBeneficiariesAsync } from '@/lib/ula/data'
 import { upsertAsync, newId, nextNumber, logActivity } from '@/lib/ula/storage'
 import { summarizeLot, useSettings, stageOf, nowIso, fmtDate } from '@/lib/ula/workflow'
+import { workOrderDueWarning } from '@/lib/ula/rules'
 import type { WorkOrder, Beneficiary } from '@/lib/ula/types'
 
 /** Create a work order (split a locked lot to an IP) or edit its sites while they are not dispatched. */
@@ -47,6 +48,8 @@ export function WorkOrderFormModal({ initial, onClose }: { initial?: WorkOrder; 
   const [saving, setSaving] = useState(false)
   const lot = lots.find((l) => l.id === wo.lotId)
   const isEdit = !!initial
+  const [dueReason, setDueReason] = useState('')
+  const dueWarning = workOrderDueWarning(wo, initial, lot, settings)
 
   // Candidate sites: in this lot, not dropped, and either unassigned or already in this WO.
   const candidates = useMemo(
@@ -85,14 +88,17 @@ export function WorkOrderFormModal({ initial, onClose }: { initial?: WorkOrder; 
     if (!wo.lotId) e.lotId = 'Select a locked lot'
     if (!wo.ipId) e.ipId = 'Select an installation partner'
     if (!wo.dueDate) e.dueDate = 'Due date is required'
+    if (dueWarning && !dueReason.trim()) e.dueReason = 'Give a reason for the later due date'
     if (!wo.beneficiaryIds.length) e.sites = 'Select at least one site'
     setErrors(e)
     if (Object.keys(e).length) {
       if (e.sites) toast(e.sites, 'error')
       return
     }
-    const saved: WorkOrder = {
+    if (dueWarning && !confirmAction(`${dueWarning}\n\nSave this work order anyway?`)) return
+    const saved: WorkOrder & { overrideReason?: string } = {
       ...wo,
+      ...(dueWarning ? { overrideReason: dueReason.trim() } : {}),
       id: wo.id || newId('WO'),
       woNo: wo.woNo || nextNumber(wos.map((w) => w.woNo), 'WO'),
       issuedAt: wo.issuedAt || nowIso(),
@@ -141,7 +147,7 @@ export function WorkOrderFormModal({ initial, onClose }: { initial?: WorkOrder; 
         user,
         'WorkOrder',
         saved.id,
-        isEdit ? `Sites edited (+${added.length} / -${removed.length})` : `Issued with ${saved.beneficiaryIds.length} sites`
+        `${isEdit ? `Sites edited (+${added.length} / -${removed.length})` : `Issued with ${saved.beneficiaryIds.length} sites`}${dueWarning ? `. ${dueWarning} Reason: ${dueReason.trim()}` : ''}`
       )
       added.forEach((id) => logActivity(user, 'Beneficiary', id, `Assigned to work order ${saved.woNo}`))
       onClose()
@@ -200,7 +206,8 @@ export function WorkOrderFormModal({ initial, onClose }: { initial?: WorkOrder; 
             options={activeIps.map((i) => ({ value: i.id, label: `${i.name}${i.districts.length ? ` (${i.districts.join(', ')})` : ''}` }))}
           />
           <TextField label="Cluster / route" value={wo.cluster} onChange={(v) => setWo((w) => ({ ...w, cluster: v }))} placeholder="e.g. Abhanpur cluster" />
-          <DateField label="Due date" required value={wo.dueDate} error={errors.dueDate} onChange={(v) => setWo((w) => ({ ...w, dueDate: v }))} hint={lot ? `Lot due ${fmtDate(summarizeLot(lot, bens, settings).dueDate)}` : undefined} />
+          <DateField label="Due date" required value={wo.dueDate} error={dueWarning || errors.dueDate} onChange={(v) => setWo((w) => ({ ...w, dueDate: v }))} hint={lot ? `Lot due ${fmtDate(summarizeLot(lot, bens, settings).dueDate)}` : undefined} />
+          {dueWarning && <TextArea label="Reason for the later due date" required span2 rows={2} value={dueReason} error={errors.dueReason} onChange={setDueReason} />}
           <TextArea label="Remarks" span2 value={wo.remarks} onChange={(v) => setWo((w) => ({ ...w, remarks: v }))} />
         </div>
       </FormSection>

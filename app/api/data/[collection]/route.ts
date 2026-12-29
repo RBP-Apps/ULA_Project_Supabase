@@ -8,6 +8,9 @@ import { ALLOWED_KW, bpNumberError, sameDistrict, stageOrderError, surveyGate } 
 import type { Beneficiary } from '@/lib/ula/types'
 import { withPrivateFileLinks } from '@/lib/server/transforms'
 import { isManualEntry } from '@/lib/permissions'
+import { NEEDS_MIGRATION, NEEDS_MIGRATION_2, applyRules } from '@/lib/server/rules'
+import { stockDateError } from '@/lib/ula/rules'
+import { hasForeignFile, signFileLinks, stripFileSignatures } from '@/lib/server/file-links'
 import { authoriseWrite, scopeForUser, writableColumns } from '@/lib/server/access'
 import {
   ALLOWED_COLLECTIONS,
@@ -166,7 +169,7 @@ export async function GET(
     if (r.error) return NextResponse.json({ error: r.error }, { status: 503 })
     all[c] = (r.data || []).map((row) => normalizeRowFromDb(c, row))
   }
-  const scoped = scopeForUser(user, collection, rows, (c) => canReadCollection(user, c), all)
+  const scoped = signFileLinks(user, scopeForUser(user, collection, rows, (c) => canReadCollection(user, c), all))
   return NextResponse.json({
     data: scoped,
     count: user.isAdmin ? res.count ?? scoped.length : scoped.length,
@@ -418,7 +421,7 @@ export async function POST(
   }
 
   const keyCol = collection === 'items' ? 'code' : 'id'
-  const candidates = rawRecords.map((r) => normalizeRowForDb(collection, r))
+  const candidates = rawRecords.map((r) => normalizeRowForDb(collection, stripFileSignatures(r)))
   const keys = candidates.map((r) => String(r[keyCol] || '')).filter(Boolean)
   const stored = new Map<string, any>()
   for (let i = 0; i < keys.length; i += 100) {
@@ -426,6 +429,9 @@ export async function POST(
     const cur = await dbSelect<any[]>(table, { query: `${keyCol}=in.(${encodeURIComponent(list)})` })
     if (cur.error) return NextResponse.json({ error: cur.error }, { status: cur.status || 503 })
     for (const row of cur.data || []) stored.set(String(row[keyCol]), withPrivateFileLinks(row))
+  }
+  if (rawRecords.some((r, i) => hasForeignFile(user, r, stored.get(String(candidates[i][keyCol] || ''))))) {
+    return NextResponse.json({ error: 'Permission denied: an attached file was uploaded by another user. Upload the file again.' }, { status: 403 })
   }
   const dbRows: Record<string, any>[] = []
   const repeated: Record<string, any>[] = []
@@ -443,6 +449,8 @@ export async function POST(
         if (!manual && (posted.ref_id !== next.ref_id || ['item_code', 'warehouse_id', 'ref_type'].some((k) => posted[k] !== next[k]))) {
           return NextResponse.json({ error: `This stock entry is already recorded for ${posted.item_code}. Delete it on the Stock page and enter it again.` }, { status: 409 })
         }
+        const badDate = manual && String(next.date || '').slice(0, 10) !== String(posted.date || '').slice(0, 10) ? stockDateError(String(next.date || '')) : null
+        if (badDate) return NextResponse.json({ error: badDate }, { status: 422 })
         edits.push({ id: posted.id, by: user.name, wasQty: Number(posted.qty), qty: next.qty, remarks: next.remarks ?? '', ...(manual ? { date: next.date, itemCode: next.item_code, warehouseId: next.warehouse_id, refType: next.ref_type } : {}) })
         continue
       }
@@ -453,6 +461,8 @@ export async function POST(
   }
   const invalid = await validateRows(collection, dbRows, stored, hidesOwner(user.ulaRole))
   if (invalid) return NextResponse.json({ error: invalid }, { status: 422 })
+  const refused = await applyRules(collection, dbRows, stored, { id: user.id, name: user.name }, keyCol)
+  if (refused) return NextResponse.json({ error: refused }, { status: 422 })
 
   const onConflict = collection === 'items' ? 'code' : undefined
 
@@ -477,6 +487,8 @@ export async function POST(
   }
 
   if (res.error) {
+    if (/collector_consent|gtp_number|drawing_number|challan_code/.test(res.error)) return NextResponse.json({ error: NEEDS_MIGRATION }, { status: 400 })
+    if (/site_values|'block' column|"block"/.test(res.error)) return NextResponse.json({ error: NEEDS_MIGRATION_2 }, { status: 400 })
     if (
       collection === 'contracts' &&
       /bank_guarantees|insurance_policies|pbg_submitted_date|pbg_claim_expiry_date|inspection_submitted_date|rate_1kw|rate_2kw/i.test(
@@ -529,7 +541,7 @@ export async function POST(
     return NextResponse.json({ error: res.error }, { status: res.status || 500 })
   }
 
-  const saved = [...(res.data || []), ...repeated].map((row) => normalizeRowFromDb(collection, row))
+  const saved = signFileLinks(user, [...(res.data || []), ...repeated].map((row) => normalizeRowFromDb(collection, row)))
   return NextResponse.json({
     success: true,
     data: isBatch ? saved : saved[0] ?? rawRecords[0],
@@ -598,6 +610,12 @@ export async function DELETE(
         )
       }
     }
+  }
+
+  if (collection === 'dockets') {
+    const cur = await dbSelect<any[]>('dockets', { query: id ? `id=eq.${encodeURIComponent(id)}` : `${encodeURIComponent(camelToSnake(filterCol!))}=eq.${encodeURIComponent(filterVal!)}` })
+    if (cur.error) return NextResponse.json({ error: cur.error }, { status: 503 })
+    if (cur.data?.some((d) => d.status === 'Submitted')) return NextResponse.json({ error: 'A submitted docket cannot be deleted: its invoice is with CSPDCL.' }, { status: 409 })
   }
 
   const filterQuery = id

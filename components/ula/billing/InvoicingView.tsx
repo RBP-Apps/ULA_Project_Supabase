@@ -31,9 +31,9 @@ export function InvoicingView() {
     () =>
       lots.map((lot) => {
         const docket = dockets.find((d) => d.lotId === lot.id)
-        return { lot, docket, billing: lotBilling(lot, bens, pos, dispatches, settings, docket) }
+        return { lot, docket, billing: lotBilling(lot, bens, pos, dispatches, settings, docket, contracts.find((c) => c.id === lot.contractId)) }
       }),
-    [lots, bens, pos, dispatches, settings, dockets]
+    [lots, bens, pos, dispatches, settings, dockets, contracts]
   )
 
   const ready = rows.filter((r) => r.billing.gateOpen && r.docket?.status !== 'Submitted')

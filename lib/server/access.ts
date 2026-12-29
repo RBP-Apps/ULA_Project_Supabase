@@ -57,7 +57,8 @@ export function writableColumns(user: AuthenticatedUser, collection: string): '*
   return ROLE_WRITES[user.ulaRole || '']?.[collection] ?? null
 }
 
-const same = (a: unknown, b: unknown) => {
+/** Equal after ignoring blanks, key order and date formats. */
+export const same = (a: unknown, b: unknown) => {
   const norm = (v: unknown): unknown => {
     if (v === undefined || v === null || v === '') return null
     if (typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v)) return new Date(v).getTime()

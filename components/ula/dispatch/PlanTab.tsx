@@ -4,20 +4,16 @@ import React, { useMemo, useState } from 'react'
 import { Plus, Save, CheckCircle2, Trash2, Pencil, Truck, Search } from 'lucide-react'
 import { Modal, TextField, DateField, SelectField, TextArea, FormSection, EmptyBlock, Chip, GateBox, NoteBanner, usePaged, Pager, confirmAction, reportSave, toast, useUserName, SerialBadge, RegDateCell } from '../ui'
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
-import { useDispatches, useLots, useBeneficiaries, useIps, useWarehouses, useContracts, useContractSerial, updateBeneficiaries } from '@/lib/ula/data'
-import { upsert, remove, newId, nextNumber, logActivity } from '@/lib/ula/storage'
+import { useDispatches, useLots, useBeneficiaries, useIps, useWarehouses, useContracts, useContractSerial, updateBeneficiaries, updateBeneficiariesAsync } from '@/lib/ula/data'
+import { upsertAsync, remove, newId, nextNumber, logActivity } from '@/lib/ula/storage'
 import { stageOf, today, fmtDate, fmtDateTime, nowIso } from '@/lib/ula/workflow'
 import type { Dispatch, Lot } from '@/lib/ula/types'
-import { contractDispatchGate } from '../material/stock'
+import { dispatchBlockers } from '@/lib/ula/rules'
 
 export function useDispatchGate() {
   const contracts = useContracts()
-  return (lot?: Lot) => {
-    if (!lot) return ['Lot not found']
-    const g = contractDispatchGate(contracts.find((c) => c.id === lot.contractId), today())
-    if (!lot.materialReadyAt) g.unshift('Material Ready not sent for this lot')
-    return g
-  }
+  const bens = useBeneficiaries()
+  return (lot: Lot | undefined, siteIds: string[]) => dispatchBlockers(lot, contracts.find((c) => c.id === lot?.contractId), bens.filter((b) => siteIds.includes(b.id)))
 }
 
 export function PlanTab() {
@@ -60,11 +56,13 @@ export function PlanTab() {
     remarks: '',
   })
 
-  const approve = (d: Dispatch) => {
-    const g = gate(lots.find((l) => l.id === d.lotId))
+  const approve = async (d: Dispatch) => {
+    const g = gate(lots.find((l) => l.id === d.lotId), d.beneficiaryIds)
     if (g.length) return toast(`Cannot approve: ${g.join('; ')}`, 'error')
     if (!confirmAction(`Approve dispatch plan ${d.dispatchNo} (${d.beneficiaryIds.length} sites)? IP readiness must be confirmed.`)) return
-    if (reportSave(upsert('dispatches', { ...d, status: 'Approved', approvedBy: user, approvedAt: nowIso() }), `${d.dispatchNo} approved`)) logActivity(user, 'Dispatch', d.id, 'Plan approved by Project')
+    if (!(await upsertAsync<Dispatch>('dispatches', { ...d, status: 'Approved', approvedBy: user, approvedAt: nowIso() }))) return
+    toast(`${d.dispatchNo} approved`, 'success')
+    logActivity(user, 'Dispatch', d.id, 'Plan approved by Project')
   }
 
   const del = (d: Dispatch) => {
@@ -118,7 +116,7 @@ export function PlanTab() {
               <tbody>
                 {paged.slice.map((d) => {
                   const lot = lots.find((l) => l.id === d.lotId)
-                  const g = gate(lot)
+                  const g = gate(lot, d.beneficiaryIds)
                   return (
                     <tr key={d.id}>
                       <td data-label="Serial No."><SerialBadge value={cSerial.forLot(d.lotId) || d.serialNo} fallback={d.id} /></td>
@@ -191,9 +189,11 @@ function PlanModal({ initial, onClose }: { initial: Dispatch; onClose: () => voi
     const ids = new Set(bens.filter((b) => b.lotId === d.lotId && b.ipId).map((b) => b.ipId as string))
     return ips.filter((i) => ids.has(i.id))
   }, [bens, ips, d.lotId])
-  const g = gate(lot)
+  const g = gate(lot, d.beneficiaryIds)
+  const [saving, setSaving] = useState(false)
 
-  const save = () => {
+  const save = async () => {
+    if (saving) return
     const miss: string[] = []
     if (!d.lotId) miss.push('lot')
     if (!lot?.materialReadyAt) miss.push('Material Ready for the lot')
@@ -208,11 +208,16 @@ function PlanModal({ initial, onClose }: { initial: Dispatch; onClose: () => voi
     const isNew = !d.id
     const saved: Dispatch = { ...d, beneficiaryIds: ids, id: d.id || newId('DSP'), dispatchNo: d.dispatchNo || nextNumber(dispatches.map((x) => x.dispatchNo), 'DSP') }
     const removed = initial.beneficiaryIds.filter((id) => !ids.includes(id))
+    // The plan is saved first: a site can only be linked to a plan that already exists
+    setSaving(true)
     const ok =
-      upsert('dispatches', saved) &&
-      updateBeneficiaries(ids, (b) => ({ ...b, dispatchId: saved.id }), user, `Planned on ${saved.dispatchNo}`) &&
-      (removed.length ? updateBeneficiaries(removed, (b) => ({ ...b, dispatchId: null as unknown as undefined }), user, `Removed from ${saved.dispatchNo}`) : true)
-    if (reportSave(ok, `${saved.dispatchNo} ${isNew ? 'created' : 'updated'} — awaiting Project approval`)) {
+      (await upsertAsync('dispatches', saved)) &&
+      (await updateBeneficiariesAsync(ids, (b) => ({ ...b, dispatchId: saved.id }), user, `Planned on ${saved.dispatchNo}`)) &&
+      (await updateBeneficiariesAsync(removed, (b) => ({ ...b, dispatchId: null as unknown as undefined }), user, `Removed from ${saved.dispatchNo}`))
+    setSaving(false)
+    if (!ok) setD((x) => ({ ...x, id: saved.id, dispatchNo: saved.dispatchNo })) // saving again completes the same plan
+    else {
+      toast(`${saved.dispatchNo} ${isNew ? 'created' : 'updated'} — awaiting Project approval`, 'success')
       logActivity(user, 'Dispatch', saved.id, isNew ? `Plan created (${ids.length} sites)` : 'Plan edited')
       onClose()
     }
@@ -226,7 +231,7 @@ function PlanModal({ initial, onClose }: { initial: Dispatch; onClose: () => voi
       eyebrow="Dispatch planning"
       title={d.dispatchNo || 'New dispatch plan'}
       onClose={onClose}
-      onSubmit={save}
+      onSubmit={() => void save()}
       footer={
         <>
           <span className="muted" style={{ fontSize: 11, marginRight: 'auto' }}>
@@ -235,8 +240,8 @@ function PlanModal({ initial, onClose }: { initial: Dispatch; onClose: () => voi
           <button type="button" className="secondary-btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="primary-btn">
-            <Save className="w-4 h-4" /> Save plan
+          <button type="submit" className="primary-btn" disabled={saving}>
+            <Save className="w-4 h-4" /> {saving ? 'Saving…' : 'Save plan'}
           </button>
         </>
       }
@@ -257,7 +262,7 @@ function PlanModal({ initial, onClose }: { initial: Dispatch; onClose: () => voi
         <TextField label="Route" required value={d.route} onChange={(v) => setD({ ...d, route: v })} placeholder="e.g. Raipur WH → Abhanpur → Gobra Nayapara" />
         <TextArea label="Remarks" span2 rows={2} value={d.remarks} onChange={(v) => setD({ ...d, remarks: v })} />
       </div>
-      {d.lotId && <GateBox missing={g} okText="Contract & Compliance gate clear: GTP approved, insurance valid, Material Ready sent" title="Dispatch gate closed — the plan can be saved but not approved" />}
+      {d.lotId && <GateBox missing={g} okText="Dispatch gate clear: GTP approved, insurance valid, Material Ready sent, consents in place" title="Dispatch gate closed — the plan can be saved but not approved" />}
       {lot?.materialReadyPartial && <NoteBanner>Material Ready was sent for part of this lot only (design-approved sites).</NoteBanner>}
       <FormSection
         title={`Sites ready for dispatch (${eligible.length})`}
@@ -282,6 +287,7 @@ function PlanModal({ initial, onClose }: { initial: Dispatch; onClose: () => voi
                   <th>Beneficiary Name</th>
                   <th>Application No.</th>
                   <th>Capacity (kW)</th>
+                  <th>Consumer Consent</th>
                   <th>Sub-division</th>
                   <th>Address</th>
                 </tr>
@@ -299,6 +305,7 @@ function PlanModal({ initial, onClose }: { initial: Dispatch; onClose: () => voi
                     </td>
                     <td data-label="Application No.">{b.appNo || '—'}</td>
                     <td data-label="Capacity (kW)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{b.sanctionedKw}</td>
+                    <td data-label="Consumer Consent"><Chip tone={b.survey.consent === 'Accepted' ? 'good' : b.survey.consent === 'Refused' ? 'bad' : 'warn'}>{b.survey.consent || 'Pending'}</Chip></td>
                     <td data-label="Sub-division">{b.subDivision || '—'}</td>
                     <td data-label="Address" style={{ maxWidth: 240, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{b.address || '—'}</td>
                   </tr>
