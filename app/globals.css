@@ -155,7 +155,6 @@ button { cursor: pointer; }
 .search-box input { border: 0; outline: 0; background: transparent; width: 100%; color: #344950; font-size: 11px; }
 .search-box input::placeholder { color: #9ba8ad; }
 .notification-btn { position: relative; }
-.notification-btn span { position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; background: #e45e60; border: 1px solid #fff; border-radius: 50%; }
 .top-user { gap: 8px; flex-shrink: 0; }
 .top-user-info strong, .top-user-info span { max-width: 170px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Narrow desktop and tablet: the bar has no room for the name, the avatar stays */

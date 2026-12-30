@@ -3,6 +3,7 @@ import { dbRpc, dbSelect, dbSelectAll, dbUpsert } from '@/lib/server/supabase'
 import { getAuthenticatedUser } from '@/lib/server/auth'
 import { isManualEntry } from '@/lib/permissions'
 import { isDirector } from '@/lib/server/access'
+import { writeLog } from '@/lib/server/activity'
 import { TABLE_MAP, fromDatabaseRecord, toDatabaseRecord } from '@/lib/server/transforms'
 
 const BACKUP_KEYS = Object.keys(TABLE_MAP).filter((k) => k !== 'settings')
@@ -108,6 +109,7 @@ export async function POST(req: Request) {
     await resetEntries(lowered)
   }
 
+  if (restored) await writeLog(user, [{ entity: 'Settings', entityId: 'data', action: `Database backup restored (${restored} records${errors.length ? `, ${errors.length} errors` : ''})` }])
   if (errors.length > 0 && restored === 0) {
     return NextResponse.json({ error: errors.join('; ') }, { status: 500 })
   }

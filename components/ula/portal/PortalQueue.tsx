@@ -7,7 +7,7 @@ import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
 import { PortalForm, markUploaded } from './PortalForm'
 import { QueueFilters, useQueueFilter, lastQcEvent } from '../installation/QueueFilters'
 import { useBeneficiaries, useLotMap, useIpMap, useContractSerial, updateBeneficiaries, usePurchaseOrders } from '@/lib/ula/data'
-import { PORTAL_FIELDS, dcrSource, portalGate, stageOf, useSettings, addWorkingDays, workingDaysBetween, today, fmtDate, fmtDateTime } from '@/lib/ula/workflow'
+import { indiaDay, PORTAL_FIELDS, dcrSource, portalGate, stageOf, useSettings, addWorkingDays, workingDaysBetween, today, fmtDate, fmtDateTime } from '@/lib/ula/workflow'
 import type { Beneficiary } from '@/lib/ula/types'
 
 const TABS = ['Pending', 'Uploaded'] as const
@@ -33,7 +33,7 @@ export function PortalQueue() {
 
   const dueOf = (b: Beneficiary) => {
     const pass = lastQcEvent(b, 'Passed')
-    return pass ? addWorkingDays(pass.at.slice(0, 10), settings.sla.portalUploadWorkingDays) : ''
+    return pass ? addWorkingDays(indiaDay(pass.at), settings.sla.portalUploadWorkingDays) : ''
   }
   const isLate = (b: Beneficiary) => {
     const d = dueOf(b)
@@ -71,7 +71,7 @@ export function PortalQueue() {
       return
     }
     if (!confirmAction(`Mark portal upload done for ${ok.length} site(s)?${failed.length ? ` ${failed.length} site(s) with missing fields will be skipped.` : ''}`)) return
-    if (reportSave(updateBeneficiaries(ok.map((b) => b.id), (x) => ({ ...x, portal: markUploaded({ ...x.portal, dcrPoId: dcrSource(x, pos)?.id }, user) }), user, 'Portal upload completed (bulk) — Annex G clock started'), `${ok.length} site(s) marked uploaded`)) {
+    if (reportSave(updateBeneficiaries(ok.map((b) => b.id), (x) => ({ ...x, portal: markUploaded({ ...x.portal, dcrPoId: dcrSource(x, pos)?.id }, user) })), `${ok.length} site(s) marked uploaded`)) {
       if (failed.length) toast(`Skipped — fields incomplete: ${failed.map((b) => `${b.name}: ${portalGate(b, pos).join(', ')}`).join(' | ')}`, 'error')
       setSel(new Set())
     }

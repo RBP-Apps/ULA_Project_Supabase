@@ -498,7 +498,7 @@ export function GuidanceView() {
       </section>
 
       {/* Main Layout: Left Stepper Navigation + Right Detailed Panel */}
-      <div className="primary-grid" style={{ gridTemplateColumns: 'minmax(280px, 340px) minmax(0, 1fr)', gap: 18 }}>
+      <div className="primary-grid guidance-grid">
         {/* Left Side: Sequential Workflow Stepper */}
         <section className="card" style={{ display: 'flex', flexDirection: 'column', maxHeight: 'calc(100vh - 160px)', overflow: 'hidden' }}>
           <div className="card-head" style={{ borderBottom: '1px solid #edf2f4', padding: '12px 14px' }}>
@@ -840,7 +840,7 @@ export function GuidanceView() {
             {/* 1. OVERVIEW & 10 CORE PURPOSE ATTRIBUTES TAB */}
             {activeTab === 'overview' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 14 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))', gap: 14 }}>
                   {/* Attribute 1: Purpose */}
                   <div style={{ background: '#f8fafb', border: '1px solid #e5ecef', borderRadius: 8, padding: '14px 16px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
@@ -958,7 +958,7 @@ export function GuidanceView() {
                     <h3 style={{ fontSize: 13, color: '#13323c', marginBottom: 10 }}>
                       {t.keyButtons} ({getLocalizedText(currentModule.title, lang)})
                     </h3>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 10 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))', gap: 10 }}>
                       {currentModule.keyActionButtons.map((btn, idx) => (
                         <div
                           key={idx}
@@ -1002,7 +1002,7 @@ export function GuidanceView() {
                   </p>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 14 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(300px, 100%), 1fr))', gap: 14 }}>
                   {currentModule.dataSources.map((ds, idx) => (
                     <div
                       key={idx}
@@ -1132,7 +1132,7 @@ export function GuidanceView() {
                       </p>
 
                       {/* 4 Details Grid */}
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10 }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(260px, 100%), 1fr))', gap: 10 }}>
                         <div style={{ background: '#f8fafb', padding: '8px 12px', borderRadius: 6, fontSize: 11 }}>
                           <strong style={{ color: '#137a6e', display: 'block', marginBottom: 2 }}>
                             {t.whyRequired}
@@ -1295,7 +1295,7 @@ export function GuidanceView() {
                 )}
 
                 {/* Explanation & System Impact */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 12 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))', gap: 12 }}>
                   <div style={{ background: '#f0f9f8', border: '1px solid #cbe7e1', borderRadius: 8, padding: '12px 14px' }}>
                     <strong style={{ color: '#106f62', fontSize: 11.5, display: 'block', marginBottom: 4 }}>
                       {lang === 'hi' ? 'प्रक्रिया स्पष्टीकरण (Process Explanation):' : 'Process Explanation:'}

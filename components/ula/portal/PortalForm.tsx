@@ -24,12 +24,12 @@ export function PortalForm({ b, onClose }: { b: Beneficiary; onClose: () => void
   const linked: PortalData = source ? { ...p, dcrPoId: source.id } : p
 
   const save = () => {
-    if (reportSave(updateBeneficiary(b.id, (x) => ({ ...x, portal: linked }), user, 'Portal upload status saved'), 'Portal status saved')) onClose()
+    if (reportSave(updateBeneficiary(b.id, (x) => ({ ...x, portal: linked })), 'Portal status saved')) onClose()
   }
   const complete = () => {
     if (missing.length) return
     if (!confirmAction(`Mark portal upload done for ${b.name}? This starts CSPDCL's Annex G inspection clock.`)) return
-    if (reportSave(updateBeneficiary(b.id, (x) => ({ ...x, portal: markUploaded(linked, user) }), user, 'Portal upload completed — Annex G clock started'), `${b.name} uploaded on National Portal`)) onClose()
+    if (reportSave(updateBeneficiary(b.id, (x) => ({ ...x, portal: markUploaded(linked, user) })), `${b.name} uploaded on National Portal`)) onClose()
   }
 
   return (

@@ -104,7 +104,7 @@ export function Topbar({ collapsed, onToggleCollapse, onOpenMobile }: TopbarProp
       <div className="topbar-right">
         {/* Search: lots, beneficiaries, packages */}
         <div className="notif-wrap" ref={searchRef}>
-          <div className="search-box">
+          <label className="search-box">
             <Search className="w-4 h-4 text-slate-400 shrink-0" />
             <input
               type="text"
@@ -118,7 +118,7 @@ export function Topbar({ collapsed, onToggleCollapse, onOpenMobile }: TopbarProp
               onFocus={() => setSearchOpen(true)}
               onKeyDown={(e) => e.key === 'Escape' && setSearchOpen(false)}
             />
-          </div>
+          </label>
           {searchOpen && results && (
             <div className="notif-panel" style={{ left: 0, right: 'auto' }}>
               {results.bens.length + results.lots.length + results.contracts.length === 0 && <div className="notif-item">No matches for “{q}”.</div>}
@@ -207,9 +207,9 @@ export function Topbar({ collapsed, onToggleCollapse, onOpenMobile }: TopbarProp
 
         {/* Topbar User Profile */}
         <div className="top-user">
-          <span className="avatar">{user?.avatar || 'AS'}</span>
+          <span className="avatar">{user?.avatar || ''}</span>
           <div className="top-user-info">
-            <strong>{user?.name || 'Ankit Sharma'}</strong>
+            <strong>{user?.name || ''}</strong>
             <span>{user?.entity || 'CSPDCL'}</span>
           </div>
         </div>

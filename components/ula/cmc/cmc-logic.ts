@@ -1,10 +1,8 @@
-'use client'
-
 // CMC schedule & billing rules (Sec-4 cl. 7.3, 7.8, 11.2; Sec-5 cl. 12.6): 5 years = 20 quarters from commissioning.
 
 import type { Contract } from '@/lib/types'
-import type { Beneficiary, CmcVisit, Lot, Settings } from '@/lib/ula/types'
-import { isCommissioned, parseYmd, toYmd, today, siteValue } from '@/lib/ula/workflow'
+import type { Beneficiary, CmcBill, CmcVisit, Lot, Settings } from '@/lib/ula/types'
+import { fmtDate, indiaToday, isCommissioned, parseYmd, toYmd, today, siteValue } from '@/lib/ula/workflow-core'
 
 export const CMC_QUARTERS = 20
 
@@ -33,6 +31,24 @@ export function commissionedSites(bens: Beneficiary[], settings: Settings) {
 export function visitFor(visits: CmcVisit[], beneficiaryId: string, quarter: number) {
   return visits.find((v) => v.beneficiaryId === beneficiaryId && v.quarter === quarter)
 }
+
+/** Everything a quarterly visit must carry. Used by the form and by the server. */
+export function visitErrors(v: CmcVisit, site: Beneficiary | undefined, visits: CmcVisit[], asOf = indiaToday()): string[] {
+  const errs: string[] = []
+  if (!site?.commissioning?.commissionedDate) errs.push('Select a commissioned site')
+  if (!(Number.isInteger(v.quarter) && v.quarter >= 1 && v.quarter <= CMC_QUARTERS)) errs.push('Select the CMC quarter')
+  if (!v.visitDate) errs.push('Visit date is required')
+  else if (site?.commissioning?.commissionedDate && v.visitDate < site.commissioning.commissionedDate) errs.push('Visit date is before commissioning')
+  else if (v.visitDate > asOf) errs.push('Visit date cannot be in the future')
+  if (site && v.quarter && visits.some((x) => x.id !== v.id && x.beneficiaryId === site.id && x.quarter === v.quarter)) errs.push(`Q${v.quarter} visit already logged for this site`)
+  if (!v.cleaning) errs.push('Module cleaning must be done on every quarterly visit')
+  if (!(v.pr > 0 && v.pr <= 100)) errs.push('PR must be above 0 and up to 100%')
+  if (!(v.cuf > 0 && v.cuf <= 100)) errs.push('CUF must be above 0 and up to 100%')
+  if (!v.photos?.length) errs.push('At least one geotagged visit photo')
+  return errs
+}
+
+export const CMC_BILL_STEPS: Record<CmcBill['status'], CmcBill['status'][]> = { Draft: ['Submitted'], Submitted: ['Paid'], Paid: [] }
 
 export interface SiteSchedule {
   b: Beneficiary
@@ -84,7 +100,7 @@ export function cmcBillBlockers(lot: Lot, quarter: number, bens: Beneficiary[], 
   if (!sites.length) return ['No commissioned sites in this lot']
   const start = lotCmcStart(lot.id, sites)
   const end = quarterDue(start, quarter)
-  if (end > asOf) out.push(`Quarter ${quarter} ends on ${end}`)
+  if (end > asOf) out.push(`Quarter ${quarter} ends on ${fmtDate(end)}`)
   sites.forEach((b) => {
     const v = visitFor(visits, b.id, quarter)
     if (!v) out.push(`${b.appNo} (${b.name}): no visit logged for Q${quarter}`)

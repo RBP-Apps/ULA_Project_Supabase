@@ -10,7 +10,7 @@ import { useDispatches, useIps, useItems, useStockCounts, useStockMoves, useStoc
 import { newId, stockAction } from '@/lib/ula/storage'
 import { fmtDate, fmtDateTime, indiaToday } from '@/lib/ula/workflow'
 import type { StockCount, StockMove, StockTransfer } from '@/lib/ula/types'
-import { normalVehicleNo, ownRecordError, stockDateError, vehicleNoError } from '@/lib/ula/rules'
+import { normalVehicleNo, ownRecordError, stockDateError, vehicleNoError, wholeQtyError } from '@/lib/ula/rules'
 import { useStockRights } from '../users/roles'
 import { returnableFromIp, stockBalance } from './stock'
 import { isManualEntry } from '@/lib/permissions'
@@ -160,6 +160,8 @@ function TransferModal({ onClose }: { onClose: () => void }) {
     const used = lines.filter((l) => l.itemCode)
     if (!used.length || used.some((l) => !(l.qty > 0))) return toast('Select the material and enter a quantity greater than zero', 'error')
     if (new Set(used.map((l) => l.itemCode)).size !== used.length) return toast('Each material can appear only once', 'error')
+    const part = used.map((l) => wholeQtyError(l.qty, items.find((i) => i.code === l.itemCode))).find(Boolean)
+    if (part) return toast(part, 'error')
     const over = used.find((l) => l.qty > have(l.itemCode))
     if (over) return toast(`${over.itemCode}: only ${have(over.itemCode)} in stock at the source godown`, 'error')
     void run('transfer_send', { id, fromWarehouseId: f.from, toWarehouseId: f.to, date: f.date, lines: used, vehicleNo: normalVehicleNo(f.vehicleNo), remarks: f.remarks.trim() }, 'Transfer saved. Stock is now in transit.')
@@ -195,7 +197,7 @@ function TransferModal({ onClose }: { onClose: () => void }) {
 }
 
 function ReceiveModal({ transfer, onClose }: { transfer: StockTransfer; onClose: () => void }) {
-  const { wh } = useNames()
+  const { wh, items } = useNames()
   const { saving, run } = useSave(onClose)
   const [date, setDate] = useState(indiaToday())
   const dateError = stockDateError(date, 'Received date')
@@ -208,6 +210,8 @@ function ReceiveModal({ transfer, onClose }: { transfer: StockTransfer; onClose:
     if (dateError) return toast(dateError, 'error')
     const over = lines.find((l) => l.received < 0 || l.damaged < 0 || l.received + l.damaged > l.sent)
     if (over) return toast(`${over.itemCode}: received and damaged together cannot exceed ${over.sent}`, 'error')
+    const part = lines.flatMap((l) => [l.received, l.damaged].map((q) => wholeQtyError(q, items.find((i) => i.code === l.itemCode)))).find(Boolean)
+    if (part) return toast(part, 'error')
     if (short && !remarks.trim()) return toast('Give the reason for the short quantity in remarks', 'error')
     void run('transfer_receive', { id: transfer.id, date, remarks: remarks.trim(), lines: lines.map(({ itemCode, received, damaged }) => ({ itemCode, received, damaged })) }, `${transfer.transferNo} received into ${wh(transfer.toWarehouseId)}`)
   }
@@ -297,7 +301,7 @@ export function IpReturnsTab() {
 }
 
 function ReturnModal({ onClose }: { onClose: () => void }) {
-  const { whs, item } = useNames()
+  const { whs, items, item } = useNames()
   const ips = useIps()
   const dispatches = useDispatches()
   const moves = useStockMoves()
@@ -319,6 +323,8 @@ function ReturnModal({ onClose }: { onClose: () => void }) {
     if (!lines.length) return toast('Enter at least one returned quantity', 'error')
     const over = lines.find((l) => l.good < 0 || l.damaged < 0 || l.good + l.damaged > l.max)
     if (over) return toast(`${over.itemCode}: at most ${over.max} can be returned`, 'error')
+    const part = lines.flatMap((l) => [l.good, l.damaged].map((q) => wholeQtyError(q, items.find((i) => i.code === l.itemCode)))).find(Boolean)
+    if (part) return toast(part, 'error')
     void run('return_post', { id, ...f, remarks: f.remarks.trim(), lines: lines.map(({ itemCode, good, damaged }) => ({ itemCode, good, damaged })) }, 'Return saved and good material added to stock')
   }
 
@@ -438,6 +444,8 @@ function CountModal({ onClose }: { onClose: () => void }) {
     if (!lines.length) return toast('Enter the counted quantity of at least one material', 'error')
     const bad = lines.find((l) => !Number.isFinite(l.physical) || l.physical < 0)
     if (bad) return toast(`${bad.itemCode}: the counted quantity is not valid`, 'error')
+    const part = lines.filter((l) => l.physical !== l.system).map((l) => wholeQtyError(l.physical, items.find((i) => i.code === l.itemCode))).find(Boolean)
+    if (part) return toast(part, 'error')
     const noReason = lines.find((l) => l.physical !== l.system && !l.reason)
     if (noReason) return toast(`${noReason.itemCode}: give the reason for the difference`, 'error')
     void run('count_submit', { id, ...f, remarks: f.remarks.trim(), lines: lines.map(({ itemCode, physical, reason }) => ({ itemCode, physical, reason })) }, 'Count sent for approval. Stock is not changed yet.')
@@ -564,6 +572,8 @@ export function MinLevelModal({ itemCode, warehouseId, current, onClose }: { ite
   const save = () => {
     if (!m.itemCode || !m.warehouseId) return toast('Select the material and godown', 'error')
     if (!(m.minQty >= 0)) return toast('Enter zero or more', 'error')
+    const part = wholeQtyError(m.minQty, items.find((i) => i.code === m.itemCode))
+    if (part) return toast(part, 'error')
     void run('min_level', m, m.minQty > 0 ? 'Minimum stock level saved' : 'Minimum stock level removed')
   }
   return (
@@ -609,6 +619,8 @@ export function EditEntryModal({ move, canAdjust, onClose }: { move: StockMove; 
     if (dateError) return toast(dateError, 'error')
     if (!f.qty) return toast('Quantity cannot be zero. Delete the entry instead.', 'error')
     if (f.qty < 0 && f.refType !== 'Adjustment' && f.refType !== 'Stock Count') return toast('Quantity must be positive', 'error')
+    const part = f.qty * sign === Number(move.qty) && f.itemCode === move.itemCode ? null : wholeQtyError(f.qty, items.find((i) => i.code === f.itemCode))
+    if (part) return toast(part, 'error')
     if (manual && !f.remarks.trim()) return toast('Give a reason', 'error')
     void run(
       'entry_update',

@@ -2,13 +2,13 @@
 
 import React, { useMemo, useState } from 'react'
 import { Truck, Save, Send, Printer, Lock } from 'lucide-react'
-import { Modal, TextField, NumberField, FormSection, EmptyBlock, Chip, GateBox, NoteBanner, usePaged, Pager, confirmAction, toast, useUserName, SerialBadge, RegDateCell } from '../ui'
+import { Modal, TextField, NumberField, FormSection, EmptyBlock, Chip, GateBox, NoteBanner, usePaged, Pager, confirmAction, toast, SerialBadge, RegDateCell } from '../ui'
 import { useDispatches, useLots, useBeneficiaries, useIps, useWarehouses, useBomTemplates, useItems, useStockMoves, usePurchaseOrders, useContractSerial, updateBeneficiariesAsync } from '@/lib/ula/data'
-import { upsertAsync, upsertManyAsync, logActivity } from '@/lib/ula/storage'
+import { upsertAsync, upsertManyAsync } from '@/lib/ula/storage'
 import { fmtDate, fmtDateTime, nowIso, indiaToday } from '@/lib/ula/workflow'
 import type { Beneficiary, Dispatch, StockMove } from '@/lib/ula/types'
-import { bomForSites, moduleQtyPerSite, stockBalance } from '../material/stock'
-import { normalVehicleNo, vehicleNoError } from '@/lib/ula/rules'
+import { bomForSites, missingKwText, moduleQtyPerSite, stockBalance } from '../material/stock'
+import { ewayBillError, invoiceRepeatError, normalVehicleNo, vehicleNoError } from '@/lib/ula/rules'
 import { useDispatchGate } from './PlanTab'
 
 export function DispatchTab() {
@@ -127,7 +127,6 @@ function DispatchModal({ dispatch, onClose }: { dispatch: Dispatch; onClose: () 
   const items = useItems()
   const moves = useStockMoves()
   const pos = usePurchaseOrders()
-  const user = useUserName()
   const gate = useDispatchGate()
   const lot = lots.find((l) => l.id === dispatch.lotId)
   const locked = dispatch.status !== 'Approved'
@@ -164,8 +163,12 @@ function DispatchModal({ dispatch, onClose }: { dispatch: Dispatch; onClose: () 
   if (!v.vehicleNo.trim()) problems.push('Vehicle number')
   else if (vehicleError) problems.push(vehicleError)
   if (!/^\d{10}$/.test(v.driverMobile.replace(/\D/g, '').slice(-10))) problems.push('Driver mobile (10 digits)')
+  const invoiceError = v.invoiceNo.trim() ? invoiceRepeatError({ id: dispatch.id, invoiceNo: v.invoiceNo }, dispatches) : null
+  const ewayError = v.ewayBillNo.trim() ? ewayBillError(v.ewayBillNo) : null
   if (!v.invoiceNo.trim()) problems.push('Tax invoice no.')
+  else if (invoiceError) problems.push(invoiceError)
   if (!v.ewayBillNo.trim()) problems.push('E-way bill no.')
+  else if (ewayError) problems.push(ewayError)
   const seen = new Map<string, string>()
   sites.forEach((b) => {
     const d = drafts[b.id]
@@ -183,7 +186,7 @@ function DispatchModal({ dispatch, onClose }: { dispatch: Dispatch; onClose: () 
     })
   })
   const bom = bomForSites(sites, boms)
-  bom.missingKw.forEach((k) => problems.push(`No BOM template for ${k} kW`))
+  if (bom.missingKw.length) problems.push(missingKwText(bom.missingKw))
   bom.lines.forEach((l) => {
     const have = stockBalance(moves, l.itemCode, dispatch.warehouseId)
     if (have < l.qty) problems.push(`Stock: ${l.itemCode} needs ${l.qty}, warehouse has ${have}`)
@@ -223,9 +226,7 @@ function DispatchModal({ dispatch, onClose }: { dispatch: Dispatch; onClose: () 
           dispatchId: dispatch.id,
           ...(final ? { dispatchedAt: at } : {}),
         }
-      },
-      user,
-      final ? `Dispatched on ${dispatch.dispatchNo} (vehicle ${v.vehicleNo}); serials locked` : undefined
+      }
     )
 
   const [saving, setSaving] = useState(false)
@@ -235,13 +236,13 @@ function DispatchModal({ dispatch, onClose }: { dispatch: Dispatch; onClose: () 
 
   const saveDraft = async () => {
     if (saving) return
-    if (vehicleError) return toast(vehicleError, 'error')
+    const wrong = vehicleError || invoiceError || ewayError
+    if (wrong) return toast(wrong, 'error')
     setSaving(true)
     const ok = (await upsertAsync('dispatches', { ...dispatch, ...v, vehicleNo: normalVehicleNo(v.vehicleNo) })) && (await writeBens(false, ''))
     setSaving(false)
     if (!ok) return
     toast('Draft saved — serials are not locked until the vehicle is dispatched', 'success')
-    logActivity(user, 'Dispatch', dispatch.id, 'Loading draft saved')
   }
 
   const markDispatched = async () => {
@@ -258,7 +259,6 @@ function DispatchModal({ dispatch, onClose }: { dispatch: Dispatch; onClose: () 
     setSaving(false)
     if (ok) {
       toast(`${dispatch.dispatchNo} dispatched — receipt expected from the IP`, 'success')
-      logActivity(user, 'Dispatch', dispatch.id, `Dispatched: vehicle ${v.vehicleNo}, challan ${challanNo}, invoice ${v.invoiceNo}, e-way ${v.ewayBillNo}`)
       onClose()
     }
   }
@@ -326,8 +326,8 @@ function DispatchModal({ dispatch, onClose }: { dispatch: Dispatch; onClose: () 
           <TextField label="Vehicle no." required disabled={locked} placeholder="CG04AB1234" error={locked ? undefined : vehicleError || undefined} value={v.vehicleNo} onChange={(x) => setV({ ...v, vehicleNo: x.toUpperCase() })} />
           <TextField label="Driver mobile" required disabled={locked} value={v.driverMobile} onChange={(x) => setV({ ...v, driverMobile: x })} />
           <TextField label="Delivery challan no." disabled value={challanNo} placeholder="Issued when the plan is approved" onChange={() => undefined} hint="Numbered by the system for this godown" />
-          <TextField label="Tax invoice no." required disabled={locked} value={v.invoiceNo} onChange={(x) => setV({ ...v, invoiceNo: x })} />
-          <TextField label="E-way bill no." required disabled={locked} value={v.ewayBillNo} onChange={(x) => setV({ ...v, ewayBillNo: x })} hint="Open point: Accounts to confirm which document travels with each vehicle" />
+          <TextField label="Tax invoice no." required disabled={locked} error={locked ? undefined : invoiceError || undefined} value={v.invoiceNo} onChange={(x) => setV({ ...v, invoiceNo: x })} />
+          <TextField label="E-way bill no." required disabled={locked} error={locked ? undefined : ewayError || undefined} value={v.ewayBillNo} onChange={(x) => setV({ ...v, ewayBillNo: x })} hint="12 digits" />
         </div>
       </FormSection>
 

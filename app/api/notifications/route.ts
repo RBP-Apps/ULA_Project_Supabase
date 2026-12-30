@@ -1,3 +1,4 @@
+import { indiaToday } from '@/lib/ula/workflow-core'
 import { NextResponse } from 'next/server'
 import { getAuthenticatedUser } from '@/lib/server/auth'
 import { writableColumns } from '@/lib/server/access'
@@ -160,7 +161,7 @@ export async function POST(req: Request) {
     recipients.push({ email: '', role: 'Project Head', mobile: '' })
   }
 
-  const todayKey = new Date().toISOString().slice(0, 10)
+  const todayKey = indiaToday()
   const created: any[] = []
   let skippedDuplicates = 0
   let schemaMissing = false

@@ -22,13 +22,12 @@ import {
   CheckField,
   usePaged,
   Pager,
-  reportSave,
-  useUserName,
+  reportSave,
 } from '../ui'
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
 import { useBeneficiaries, useLots, useLotMap, useContractSerial, updateBeneficiary } from '@/lib/ula/data'
 import { useCollection } from '@/lib/ula/storage'
-import { stageOf, jirGate, jirComplete, annexGSteps, useSettings, fmtDate, fmtDateTime, downloadCsv, today } from '@/lib/ula/workflow'
+import { indiaDay, stageOf, jirGate, jirComplete, annexGSteps, useSettings, fmtDate, fmtDateTime, downloadCsv, today } from '@/lib/ula/workflow'
 import type { Beneficiary, CommissioningData, Docket } from '@/lib/ula/types'
 import { QueueToolbar, matchesBen, isLotBilled } from './common'
 
@@ -295,7 +294,6 @@ export function JcrView() {
 function JirModal({ id, onClose }: { id: string; onClose: () => void }) {
   const bens = useBeneficiaries()
   const settings = useSettings()
-  const user = useUserName()
   const b = bens.find((x) => x.id === id)
   const [c, setC] = useState<CommissioningData | null>(b ? { ...b.commissioning, aeName: b.commissioning.aeName || b.aeName } : null)
   if (!b || !c) return null
@@ -303,12 +301,12 @@ function JirModal({ id, onClose }: { id: string; onClose: () => void }) {
   const draft: Beneficiary = { ...b, commissioning: c }
   const missing = jirGate(draft)
   const step = annexGSteps(draft, settings.sla).find((s) => s.step === 'CSPDCL inspection after upload')
-  const uploadDay = b.portal.uploadedAt?.slice(0, 10) || ''
+  const uploadDay = indiaDay(b.portal.uploadedAt)
 
   const save = () => {
     if (c.inspectionDate && uploadDay && c.inspectionDate < uploadDay) return void toast('Inspection date cannot be before the portal upload date.', 'error')
     if (c.inspectionDate && c.inspectionDate > today()) return void toast('Inspection date cannot be in the future.', 'error')
-    const ok = updateBeneficiary(id, (x) => ({ ...x, commissioning: c }), user, missing.length ? 'JIR details saved (incomplete)' : `JIR completed — inspected ${c.inspectionDate} by AE ${c.aeName}`)
+    const ok = updateBeneficiary(id, (x) => ({ ...x, commissioning: c }))
     if (reportSave(ok, missing.length ? 'JIR details saved — still incomplete' : 'JIR complete — site moves to commissioning')) onClose()
   }
 

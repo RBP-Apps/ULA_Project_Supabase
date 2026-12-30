@@ -96,7 +96,7 @@ export function LoginForm() {
           <input
             id="login-email"
             type="text"
-            placeholder="admin@suryasetu.gov.in or admin"
+            placeholder="name@company.com"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             autoComplete="username"

@@ -24,6 +24,20 @@ export interface InstallationPartner {
   email: string
   districts: string[]
   ratePerKw: number // IP rate card, Rs per kW
+  // Point 19. Blank until the partner's own papers are entered
+  rate1kw?: number // Rs per 1 kW system; when filled it is used instead of the rate per kW
+  rate2kw?: number
+  agreementNo?: string
+  agreementDate?: string
+  agreementExpiry?: string
+  agreementFile?: FileRef
+  pdcDetails?: string
+  materialLimit?: number // Rs of material the partner may hold
+  gstNo?: string
+  bankName?: string
+  bankAccount?: string
+  ifsc?: string
+  dailyTarget?: number // sites per day
   active: boolean
   createdAt: string
 }
@@ -195,6 +209,8 @@ export interface DesignData {
   approvedBy: string
   approvedAt?: string
   remarks: string
+  /** Whether this site needs a DC distribution box. Not asked in old designs: blank counts as required. */
+  dcdb?: 'Required' | 'Not required'
   /** Logins that prepared this design. Written by the server only. */
   byIds?: string[]
   approvedById?: string
@@ -293,7 +309,7 @@ export interface Beneficiary {
   inverterSerial: string
   dispatchId?: string
   dispatchedAt?: string
-  received?: { at: string; by: string; shortage: string; damage: string; photos: FileRef[] }
+  received?: { at: string; by: string; shortage: string; damage: string; photos: FileRef[]; lines?: { kind: 'Shortage' | 'Damage'; itemCode: string; qty: number; note?: string }[] }
   survey: SurveyData
   design: DesignData
   installation: InstallationData

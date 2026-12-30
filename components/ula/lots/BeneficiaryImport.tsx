@@ -3,22 +3,22 @@
 import React, { useMemo, useState } from 'react'
 import * as XLSX from 'xlsx'
 import { Upload, Download, CheckCircle2, AlertTriangle, ClipboardPaste, Loader2 } from 'lucide-react'
-import { Modal, NoteBanner, Chip, toast, useUserName } from '../ui'
+import { Modal, NoteBanner, Chip, toast } from '../ui'
 import { useBeneficiaries, useContracts } from '@/lib/ula/data'
-import { upsertManyAsync, newId, logActivity } from '@/lib/ula/storage'
+import { upsertManyAsync, newId } from '@/lib/ula/storage'
 import { ALLOWED_KW, blankBeneficiary, bpNumberError, sameDistrict, parseDelimited, downloadCsv, getApprovedRateForKw, useSettings } from '@/lib/ula/workflow'
-import { areaError, mobileError } from '@/lib/ula/rules'
+import { PORTAL_BLANKS, areaError, mobileError, pendingDetails } from '@/lib/ula/rules'
 import type { Beneficiary, Lot } from '@/lib/ula/types'
 
 // Column aliases so the CSPDCL Excel/CSV sheet can be uploaded or pasted directly.
 type ColumnKey = keyof Beneficiary | 'consent'
 const COLUMNS: { key: ColumnKey; label: string; required: boolean; aliases: string[] }[] = [
-  { key: 'appNo', label: 'Application No', required: true, aliases: ['application no', 'application number', 'app no', 'pm surya ghar application', 'registration no', 'application id'] },
-  { key: 'name', label: 'Beneficiary Name', required: true, aliases: ['name', 'beneficiary name', 'consumer name', 'applicant name'] },
-  { key: 'address', label: 'Address', required: true, aliases: ['address', 'site address', 'installation address'] },
+  { key: 'appNo', label: 'Application No', required: true, aliases: ['application no', 'application number', 'app no', 'pm surya ghar application', 'registration no', 'application id', 'app id'] },
+  { key: 'name', label: 'Beneficiary Name', required: false, aliases: ['name', 'beneficiary name', 'consumer name', 'applicant name'] },
+  { key: 'address', label: 'Address', required: false, aliases: ['address', 'site address', 'installation address'] },
   { key: 'mobile', label: 'Mobile', required: true, aliases: ['mobile', 'mobile no', 'phone', 'contact no'] },
   { key: 'consumerNo', label: 'Consumer (BP) No', required: true, aliases: ['consumer no', 'bp no', 'bp number', 'consumer number', 'service no'] },
-  { key: 'sanctionedKw', label: 'Sanctioned kW', required: true, aliases: ['sanctioned kw', 'kw', 'capacity', 'capacity kw', 'kwp', 'sanctioned capacity'] },
+  { key: 'sanctionedKw', label: 'Sanctioned kW', required: false, aliases: ['sanctioned kw', 'kw', 'capacity', 'capacity kw', 'kwp', 'sanctioned capacity'] },
   { key: 'district', label: 'District', required: false, aliases: ['district'] },
   { key: 'division', label: 'Division', required: false, aliases: ['division'] },
   { key: 'subDivision', label: 'Sub-division', required: false, aliases: ['sub-division', 'sub division', 'subdivision'] },
@@ -34,20 +34,22 @@ const consentOf = (v?: string): 'Pending' | 'Accepted' | 'Refused' | undefined =
   return ['accepted', 'yes', 'y'].includes(t) ? 'Accepted' : ['refused', 'rejected', 'no', 'n'].includes(t) ? 'Refused' : undefined
 }
 
-const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+/** "PM Surya Ghar Application Number", "Application No." and "application no" are the same column. */
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().replace(/\b(number|num|nos)\b/g, 'no').replace(/^pm surya ghar /, '')
 
 interface ParsedRow {
   line: number
   values: Partial<Record<ColumnKey, string>>
   errors: string[]
   warnings: string[]
+  /** An existing site of this lot whose blank name, address or kW this row completes */
+  fills?: Beneficiary
 }
 
 export function BeneficiaryImport({ lot, onClose }: { lot: Lot; onClose: () => void }) {
   const all = useBeneficiaries()
   const contracts = useContracts()
   const settings = useSettings()
-  const user = useUserName()
   const [text, setText] = useState('')
   const [sheetRows, setSheetRows] = useState<string[][] | null>(null)
   const [sourceFileName, setSourceFileName] = useState('')
@@ -99,10 +101,14 @@ export function BeneficiaryImport({ lot, onClose }: { lot: Lot; onClose: () => v
         if (!values[c.key]) errors.push(`${c.label} missing`)
       })
       const app = (values.appNo || '').trim().toLowerCase()
+      const known = existingAppNos.get(app)
+      const fills =
+        app && known?.lotId === lot.id && known.consumerNo.trim().toUpperCase() === (values.consumerNo || '').toUpperCase() && PORTAL_BLANKS.some((k) => !String(known[k] || '').trim() && values[k])
+          ? known
+          : undefined
       if (app) {
         if (seen.has(app)) errors.push('Duplicate application no. in this file')
-        const ex = existingAppNos.get(app)
-        if (ex) errors.push(ex.lotId === lot.id ? 'Already in this lot' : 'Already allotted in another lot')
+        if (known && !fills) errors.push(known.lotId === lot.id ? 'Already in this lot' : 'Already allotted in another lot')
         seen.add(app)
       }
       const kw = Number(values.sanctionedKw)
@@ -122,7 +128,7 @@ export function BeneficiaryImport({ lot, onClose }: { lot: Lot; onClose: () => v
         if (bad) errors.push(bad)
         if (seenBp.has(bp)) errors.push('Duplicate BP number in this file')
         const owner = bpOwner.get(bp)
-        if (owner) errors.push(`BP number already exists on ${owner.name} (${owner.appNo})`)
+        if (owner && owner.id !== fills?.id) errors.push(`BP number already exists on ${owner.name} (${owner.appNo})`)
         seenBp.add(bp)
       }
       if (values.district && !sameDistrict(values.district, lot.district)) errors.push(`District "${values.district}" is not the lot district (${lot.district})`)
@@ -132,7 +138,10 @@ export function BeneficiaryImport({ lot, onClose }: { lot: Lot; onClose: () => v
       if (badMobile) errors.push(badMobile)
       if (!consentOf(values.consent)) errors.push(`Consumer consent "${values.consent}" must be Accepted, Refused or Pending`)
       if (!values.district) warnings.push(`District blank — lot district (${lot.district}) will be used`)
-      out.push({ line: i + 1, values, errors, warnings })
+      if (fills) warnings.push('Completes the blank details of a site already in this lot')
+      const left = pendingDetails({ name: values.name || fills?.name || '', address: values.address || fills?.address || '', sanctionedKw: Number(values.sanctionedKw) || fills?.sanctionedKw || 0 })
+      if (left.length) warnings.push(`Pending until the survey: ${left.join(', ')}`)
+      out.push({ line: i + 1, values, errors, warnings, fills })
     }
     return { error: '', rows: out, mapping }
   }, [sheetRows, text, all, existingAppNos, lot.id, lot.district, lot.division, settings, contract])
@@ -195,6 +204,8 @@ export function BeneficiaryImport({ lot, onClose }: { lot: Lot; onClose: () => v
   const commit = async () => {
     if (!valid.length || importing) return
     const records: Beneficiary[] = valid.map((r) => {
+      // Only the blanks are filled; everything already recorded stays
+      if (r.fills) return { ...r.fills, name: r.fills.name || r.values.name || '', address: r.fills.address || r.values.address || '', sanctionedKw: r.fills.sanctionedKw || Number(r.values.sanctionedKw) || 0 }
       const b = blankBeneficiary({
         id: newId('BEN'),
         lotId: lot.id,
@@ -217,12 +228,6 @@ export function BeneficiaryImport({ lot, onClose }: { lot: Lot; onClose: () => v
       const ok = await upsertManyAsync('beneficiaries', records)
       if (ok) {
         toast(`${records.length} beneficiaries imported into ${lot.lotNo}`, 'success')
-        logActivity(
-          user,
-          'Lot',
-          lot.id,
-          `Imported ${records.length} beneficiaries${sourceFileName ? ` from ${sourceFileName}` : ''}${invalid.length ? ` (${invalid.length} skipped)` : ''}`
-        )
         onClose()
       }
     } finally {

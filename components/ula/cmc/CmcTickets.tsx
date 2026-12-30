@@ -2,14 +2,14 @@
 
 import React, { useMemo, useState } from 'react'
 import { Plus, Search, Save, CheckCircle2, PlayCircle } from 'lucide-react'
-import { Modal, SelectField, TextArea, EmptyBlock, Chip, usePaged, Pager, reportSave, toast, useUserName, SerialBadge, RegDateCell, RegDateRangeFilter, matchesRegDate } from '../ui'
+import { Modal, SelectField, TextArea, EmptyBlock, Chip, usePaged, Pager, reportSave, toast, SerialBadge, RegDateCell, RegDateRangeFilter, matchesRegDate } from '../ui'
 import { useBeneficiaries, useContractSerial } from '@/lib/ula/data'
-import { useCollection, upsert, patch, newId, nextNumber, logActivity } from '@/lib/ula/storage'
+import { useCollection, upsert, patch, newId, nextNumber } from '@/lib/ula/storage'
 import { fmtDateTime, hoursSince, nowIso, useSettings } from '@/lib/ula/workflow'
+import { ticketError } from '@/lib/ula/rules'
 import type { Beneficiary, ComplaintTicket } from '@/lib/ula/types'
 import { DynamicSelect } from '../DynamicSelect'
 
-const SOURCES: ComplaintTicket['source'][] = ['Consumer', 'CSPDCL', 'Monitoring']
 const STATUSES = ['All', 'Open', 'In Progress', 'Closed'] as const
 
 export function CmcTickets({ sites }: { sites: Beneficiary[] }) {
@@ -17,7 +17,6 @@ export function CmcTickets({ sites }: { sites: Beneficiary[] }) {
   const bens = useBeneficiaries()
   const settings = useSettings()
   const cSerial = useContractSerial()
-  const user = useUserName()
   const [q, setQ] = useState('')
   const [status, setStatus] = useState<(typeof STATUSES)[number]>('All')
   const [fromDate, setFromDate] = useState('')
@@ -37,21 +36,20 @@ export function CmcTickets({ sites }: { sites: Beneficiary[] }) {
   const paged = usePaged(rows, 25)
 
   const create = (t: ComplaintTicket) => {
-    if (!t.beneficiaryId) return toast('Select the site', 'error')
-    if (!t.description.trim()) return toast('Describe the complaint', 'error')
     const rec: ComplaintTicket = { ...t, id: newId('TKT'), ticketNo: nextNumber(tickets.map((x) => x.ticketNo), 'TKT'), openedAt: nowIso(), status: 'Open', resolution: '' }
+    const bad = ticketError(rec)
+    if (bad) return toast(bad, 'error')
     if (reportSave(upsert('tickets', rec), `${rec.ticketNo} opened`)) {
-      logActivity(user, 'Beneficiary', rec.beneficiaryId, `Complaint ${rec.ticketNo} opened (${rec.source})`)
       setCreating(null)
     }
   }
   const start = (t: ComplaintTicket) => {
-    if (reportSave(patch<ComplaintTicket>('tickets', t.id, (x) => ({ ...x, status: 'In Progress' })), `${t.ticketNo} in progress`)) logActivity(user, 'Beneficiary', t.beneficiaryId, `Complaint ${t.ticketNo} work started`)
+    reportSave(patch<ComplaintTicket>('tickets', t.id, (x) => ({ ...x, status: 'In Progress' })), `${t.ticketNo} in progress`)
   }
   const close = (t: ComplaintTicket) => {
-    if (!t.resolution.trim()) return toast('Resolution is required to close a ticket', 'error')
+    const bad = ticketError({ ...t, status: 'Closed' }, t)
+    if (bad) return toast(bad, 'error')
     if (reportSave(patch<ComplaintTicket>('tickets', t.id, (x) => ({ ...x, status: 'Closed', closedAt: nowIso(), resolution: t.resolution.trim() })), `${t.ticketNo} closed`)) {
-      logActivity(user, 'Beneficiary', t.beneficiaryId, `Complaint ${t.ticketNo} closed`)
       setClosing(null)
     }
   }

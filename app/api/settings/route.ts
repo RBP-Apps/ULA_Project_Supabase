@@ -3,6 +3,8 @@ import { dbSelect, dbUpsert } from '@/lib/server/supabase'
 import { canWriteSettings, getAuthenticatedUser } from '@/lib/server/auth'
 import { NEEDS_MIGRATION_2 } from '@/lib/server/rules'
 import { isDirector } from '@/lib/server/access'
+import { changeEntries, writeLog } from '@/lib/server/activity'
+import { settingsError } from '@/lib/ula/rules'
 import { fromDatabaseRecord, toDatabaseRecord } from '@/lib/server/transforms'
 
 export async function GET(req: Request) {
@@ -44,13 +46,14 @@ export async function PUT(req: Request) {
   }
 
   const raw = toDatabaseRecord(body)
-  if (!isDirector(user)) {
-    const cur = await dbSelect<any[]>('app_settings', { query: 'id=eq.default', limit: 1 })
-    if (cur.error) return NextResponse.json({ error: cur.error }, { status: 503 })
-    if (JSON.stringify(cur.data?.[0]?.rate_card ?? []) !== JSON.stringify(raw.rate_card ?? [])) {
-      return NextResponse.json({ error: 'Permission denied: only the Director can change approved rates.' }, { status: 403 })
-    }
+  const cur = await dbSelect<any[]>('app_settings', { query: 'id=eq.default', limit: 1 })
+  if (cur.error) return NextResponse.json({ error: cur.error }, { status: 503 })
+  const before = cur.data?.[0]
+  if (!isDirector(user) && JSON.stringify(before?.rate_card ?? []) !== JSON.stringify(raw.rate_card ?? [])) {
+    return NextResponse.json({ error: 'Permission denied: only the Director can change approved rates.' }, { status: 403 })
   }
+  // A figure left out keeps its saved value; a wrong one is refused instead of being replaced silently
+  const figure = (key: string, fallback: number) => (raw[key] === undefined ? Number(before?.[key]) || fallback : Number(raw[key]))
   const areas = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.map((x) => String(x ?? '').trim()).filter(Boolean))] : [])
   const dbRecord: Record<string, any> = {
     id: 'default',
@@ -61,12 +64,15 @@ export async function PUT(req: Request) {
     divisions: areas(raw.divisions),
     ...(raw.sub_divisions === undefined ? {} : { sub_divisions: areas(raw.sub_divisions) }),
     ...(raw.blocks === undefined ? {} : { blocks: areas(raw.blocks) }),
-    cmc_share_percent: Number(raw.cmc_share_percent) || 20,
-    min_pr_commissioning: Number(raw.min_pr_commissioning) || 75,
-    min_cuf_cmc: Number(raw.min_cuf_cmc) || 19,
+    cmc_share_percent: figure('cmc_share_percent', 20),
+    min_pr_commissioning: figure('min_pr_commissioning', 75),
+    min_cuf_cmc: figure('min_cuf_cmc', 19),
     photo_policy: 'strict',
     updated_at: new Date().toISOString(),
   }
+
+  const bad = settingsError(fromDatabaseRecord<any>(dbRecord))
+  if (bad) return NextResponse.json({ error: `${bad}.` }, { status: 422 })
 
   let res = await dbUpsert<any[]>('app_settings', dbRecord, 'id')
   if (res.error && /sub_divisions|blocks/.test(res.error)) {
@@ -78,6 +84,7 @@ export async function PUT(req: Request) {
     return NextResponse.json({ error: res.error }, { status: res.status || 500 })
   }
 
+  if (res.data?.[0]) await writeLog(user, changeEntries('settings', res.data, new Map(before ? [['default', before]] : [])))
   const saved = res.data?.[0] ? fromDatabaseRecord<Record<string, any>>(res.data[0]) : body
   return NextResponse.json({ success: true, data: saved, syncedAt: new Date().toISOString() })
 }

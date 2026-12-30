@@ -30,7 +30,7 @@ import {
 import { useAllowedPages } from './users/roles'
 import type { FileRef } from '@/lib/ula/types'
 import { saveFile, deleteFile, openFile, getFileBlob, formatSize } from '@/lib/ula/files'
-import { fmtDateTime } from '@/lib/ula/workflow'
+import { indiaDay, fmtDateTime } from '@/lib/ula/workflow'
 import { onMutationError, useCollection, writesConfirmed } from '@/lib/ula/storage'
 import { useAuth } from '@/lib/auth-context'
 import { CameraCapture, type PhotoPlace } from './CameraCapture'
@@ -72,7 +72,7 @@ function formatFriendlyError(raw: string): { issue: string; reason: string; acti
   const text = (raw || '').trim()
   const lower = text.toLowerCase()
 
-  if (lower.includes('material ready')) {
+  if (lower.includes('material ready not sent')) {
     return {
       issue: 'Dispatch plan cannot be saved yet because Material Ready has not been sent for this lot.',
       reason: 'Purchase / Stores must confirm that stock covers this lot before dispatch planning begins.',
@@ -130,11 +130,11 @@ function formatFriendlyError(raw: string): { issue: string; reason: string; acti
       action: 'Check the existing record or enter a unique value before saving again.',
     }
   }
-  if (lower.includes('locked')) {
+  if (/\blist\b.*\bis locked\b/.test(lower)) {
     return {
       issue: 'This beneficiary list is locked.',
       reason: text,
-      action: 'Direct edits or deletions are disabled for locked records. Use Request correction / addition for approval (or sign in as Admin / Director / Project Head).',
+      action: 'Direct edits or deletions are disabled for locked records. On the lot page use Request correction or Request addition; another authorised person approves it.',
     }
   }
   if (lower.includes('survey or dispatch data')) {
@@ -432,7 +432,7 @@ export function Tabs<T extends string>({
               onClick={() => onChange(t)}
             >
               <span className="tab-step-num" aria-hidden="true">
-                {isDoneZero ? '✓' : idx + 1}
+                {idx + 1}
               </span>
               <span className="tab-label">{t}</span>
               {counts && count !== undefined && (
@@ -482,10 +482,10 @@ export function GateBox({ missing, okText, title }: { missing: string[]; okText:
   return (
     <div className="gate-box">
       <strong>
-        <AlertTriangle className="w-4 h-4" /> {title || `Gate closed — ${missing.length} item(s) missing`}
+        <AlertTriangle className="w-4 h-4" /> {title || `Gate closed — ${new Set(missing).size} item(s) missing`}
       </strong>
       <ul>
-        {missing.map((m) => (
+        {[...new Set(missing)].map((m) => (
           <li key={m}>{m}</li>
         ))}
       </ul>
@@ -633,17 +633,23 @@ export function TextField(p: BaseFieldProps & { value: string; onChange: (v: str
 }
 
 export function NumberField(p: BaseFieldProps & { value: number; onChange: (v: number) => void; min?: number; max?: number; step?: number; placeholder?: string }) {
+  // While the box is cleared (or only a minus is typed) the value counts as 0 but the box stays empty
+  const [cleared, setCleared] = useState(false)
   return (
     <FieldWrap {...p}>
       <input
         type="number"
-        value={p.value === 0 || p.value ? String(p.value) : ''}
+        value={!cleared && (p.value === 0 || p.value) ? String(p.value) : ''}
         min={p.min}
         max={p.max}
         step={p.step ?? 'any'}
         placeholder={p.placeholder}
         disabled={p.disabled}
-        onChange={(e) => p.onChange(e.target.value === '' ? 0 : Number(e.target.value))}
+        onChange={(e) => {
+          setCleared(e.target.value === '')
+          p.onChange(e.target.value === '' ? 0 : Number(e.target.value))
+        }}
+        onBlur={() => setCleared(false)}
       />
     </FieldWrap>
   )
@@ -1052,12 +1058,15 @@ function PhotoMeta({ file }: { file: FileRef }) {
 /** Fixed photo list (one slot per required photo). */
 export function PhotoSlots({
   slots,
+  labelOf = (s) => s,
   value,
   onChange,
   disabled,
   check,
 }: {
   slots: string[]
+  /** Wording of a slot, when it differs from the name it is stored under */
+  labelOf?: (slot: string) => string
   /** Refuses a photo taken at the wrong place, before it is saved */
   check?: (at: PhotoPlace) => string | null
   value: Record<string, FileRef | undefined>
@@ -1075,7 +1084,7 @@ export function PhotoSlots({
         const f = value[s]
         return (
           <div key={s} className={`photo-slot ${f ? 'filled' : ''}`}>
-            <span className="label">{s}</span>
+            <span className="label">{labelOf(s)}</span>
             {f ? (
               <>
                 <Thumb file={f} />
@@ -1110,12 +1119,60 @@ export function PhotoSlots({
 }
 
 /** Open-ended photo list (e.g. survey photos, damage photos). */
+/**
+ * Asks for a reason inside the app instead of a browser prompt. `ask` gives the text, or null when
+ * cancelled; the second value is the window itself, to be placed in the page.
+ */
+export function useReason(): [ask: (title: string, label?: string) => Promise<string | null>, window: React.ReactNode] {
+  const [open, setOpen] = useState<{ title: string; label: string; done: (v: string | null) => void } | null>(null)
+  const ask = (title: string, label = 'Reason') => new Promise<string | null>((done) => setOpen({ title, label, done }))
+  const finish = (v: string | null) => {
+    open?.done(v)
+    setOpen(null)
+  }
+  return [ask, open && <ReasonModal key={open.title} title={open.title} label={open.label} onDone={finish} />]
+}
+
+function ReasonModal({ title, label, onDone }: { title: string; label: string; onDone: (v: string | null) => void }) {
+  const [text, setText] = useState('')
+  const [tried, setTried] = useState(false)
+  const blank = !text.trim()
+  return (
+    <Modal
+      size="narrow"
+      title={title}
+      onClose={() => onDone(null)}
+      onSubmit={() => (blank ? setTried(true) : onDone(text.trim()))}
+      footer={
+        <>
+          <button type="button" className="secondary-btn" onClick={() => onDone(null)}>
+            Cancel
+          </button>
+          <button type="submit" className="primary-btn">
+            Save
+          </button>
+        </>
+      }
+    >
+      <TextArea label={label} required value={text} onChange={setText} />
+      {tried && blank && (
+        <small className="err" role="alert">
+          {label} is required
+        </small>
+      )}
+    </Modal>
+  )
+}
+
 export function PhotoList({
   value,
   onChange,
   disabled,
   min,
+  check,
 }: {
+  /** Refuses a photo taken at the wrong place, before it is saved */
+  check?: (at: PhotoPlace) => string | null
   value: FileRef[]
   onChange: (next: FileRef[]) => void
   disabled?: boolean
@@ -1145,7 +1202,7 @@ export function PhotoList({
         ))}
         {!disabled && (
           <div className="photo-slot" style={{ justifyContent: 'center', alignItems: 'center' }}>
-            <PhotoInput label="Capture photo" title="Take a site photo" onPhoto={(ref) => onChange([...value, ref])} />
+            <PhotoInput label="Capture photo" title="Take a site photo" check={check} onPhoto={(ref) => onChange([...value, ref])} />
           </div>
         )}
       </div>
@@ -1237,8 +1294,7 @@ export function ProgressBar({ pct }: { pct: number }) {
 // ---------------- shared Serial Number & Register Date helpers (matches ContractList) ----------------
 
 export function isoRegDate(val?: string): string {
-  if (!val) return ''
-  return String(val).slice(0, 10)
+  return indiaDay(val)
 }
 
 export function fmtRegDate(val?: string): string {

@@ -18,7 +18,9 @@ import type {
 } from './types'
 import type { Contract } from '../types'
 import { isPagePermitted, isTabPermitted } from '../permissions'
-import {
+import { indiaDay,
+  fmtDate,
+  fmtDateTime,
   addDays,
   addWorkingDays,
   commissioningGate,
@@ -166,7 +168,7 @@ export function buildProcessActions(x: ProcessActionInputs, asOf = today()): Pro
     } else if (primaryPbg.expiryDate && primaryPbg.expiryDate < asOf) {
       hasBlocked = true
       trackDue(primaryPbg.expiryDate)
-      missing.push(`PBG expired on ${primaryPbg.expiryDate}`)
+      missing.push(`PBG expired on ${fmtDate(primaryPbg.expiryDate)}`)
     } else if (!['Submitted', 'Approved', 'Active'].includes(String(primaryPbg.status || ''))) {
       missing.push('PBG submission pending')
       if (c.loaDate) {
@@ -307,7 +309,7 @@ export function buildProcessActions(x: ProcessActionInputs, asOf = today()): Pro
           basePath: '/survey',
           tab: 'Lot feasibility reports',
           title: `Feasibility report: Lot ${lot.lotNo}`,
-          reason: overdue ? `D5 feasibility deadline (${s.d5}) passed` : `${s.surveyPending} survey(s) pending for D5 report`,
+          reason: overdue ? `D5 feasibility deadline (${fmtDate(s.d5)}) passed` : `${s.surveyPending} survey(s) pending for D5 report`,
           responsibleRole: 'Survey team / IP surveyor',
           dueDate: s.d5,
           nextAction: 'Complete surveys and record feasibility report submission to CSPDCL.',
@@ -380,7 +382,7 @@ export function buildProcessActions(x: ProcessActionInputs, asOf = today()): Pro
           title: `Work order ${w.woNo}`,
           reason: late ? `Unaccepted for ${Math.floor(hrs)}h (SLA ${sla.workOrderAcceptHours}h)` : 'Awaiting IP acceptance',
           responsibleRole: 'IP (Installation Partner)',
-          dueDate: addDays(w.issuedAt.slice(0, 10), Math.ceil(sla.workOrderAcceptHours / 24)),
+          dueDate: addDays(indiaDay(w.issuedAt), Math.ceil(sla.workOrderAcceptHours / 24)),
           nextAction: 'Accept or decline this work order so execution can begin.',
         })
       )
@@ -485,7 +487,7 @@ export function buildProcessActions(x: ProcessActionInputs, asOf = today()): Pro
       }
       case 'In Transit': {
         const hrs = b.dispatchedAt ? hoursSince(b.dispatchedAt) : 0
-        const due = b.dispatchedAt ? addDays(b.dispatchedAt.slice(0, 10), Math.ceil(sla.vehicleReceiveHours / 24)) : ''
+        const due = b.dispatchedAt ? addDays(indiaDay(b.dispatchedAt), Math.ceil(sla.vehicleReceiveHours / 24)) : ''
         const late = hrs > sla.vehicleReceiveHours
         out.push(
           mk({
@@ -529,7 +531,7 @@ export function buildProcessActions(x: ProcessActionInputs, asOf = today()): Pro
         break
       }
       case 'QC': {
-        const due = b.installation.submittedAt ? addDays(b.installation.submittedAt.slice(0, 10), Math.ceil(sla.qcHours / 24)) : ''
+        const due = b.installation.submittedAt ? addDays(indiaDay(b.installation.submittedAt), Math.ceil(sla.qcHours / 24)) : ''
         out.push(
           mk({
             id: `ben-qc-${b.id}`,
@@ -550,7 +552,7 @@ export function buildProcessActions(x: ProcessActionInputs, asOf = today()): Pro
       }
       case 'Portal Update': {
         const pass = [...b.qc.history].reverse().find((h) => h.result === 'Passed')
-        const due = pass ? addWorkingDays(pass.at.slice(0, 10), sla.portalUploadWorkingDays) : ''
+        const due = pass ? addWorkingDays(indiaDay(pass.at), sla.portalUploadWorkingDays) : ''
         out.push(
           mk({
             id: `ben-prt-${b.id}`,
@@ -571,7 +573,7 @@ export function buildProcessActions(x: ProcessActionInputs, asOf = today()): Pro
         break
       }
       case 'Inspection': {
-        const due = b.portal.uploadedAt ? addWorkingDays(b.portal.uploadedAt.slice(0, 10), sla.cspdclInspectDays) : ''
+        const due = b.portal.uploadedAt ? addWorkingDays(indiaDay(b.portal.uploadedAt), sla.cspdclInspectDays) : ''
         out.push(
           mk({
             id: `ben-jcr-${b.id}`,
@@ -646,7 +648,7 @@ export function buildProcessActions(x: ProcessActionInputs, asOf = today()): Pro
 
   for (const bill of x.ipBills) {
     if (bill.status !== 'Submitted') continue
-    const at = (bill.submittedAt || bill.billDate).slice(0, 10)
+    const at = indiaDay(bill.submittedAt || bill.billDate)
     const due = addDays(at, 7)
     out.push(
       mk({
@@ -667,7 +669,7 @@ export function buildProcessActions(x: ProcessActionInputs, asOf = today()): Pro
 
   for (const t of x.tickets) {
     if (t.status === 'Closed') continue
-    const due = addDays(t.openedAt.slice(0, 10), Math.ceil(sla.ticketCloseHours / 24))
+    const due = addDays(indiaDay(t.openedAt), Math.ceil(sla.ticketCloseHours / 24))
     out.push(
       mk({
         id: `tkt-${t.id}`,
@@ -695,9 +697,9 @@ export function buildProcessActions(x: ProcessActionInputs, asOf = today()): Pro
           recordId: m.id,
           basePath: '/system-info',
           title: `Site not reporting`,
-          reason: `No logger data for > 24h (last: ${m.lastDataAt.slice(0, 16).replace('T', ' ')})`,
+          reason: `No logger data for > 24h (last: ${fmtDateTime(m.lastDataAt)})`,
           responsibleRole: 'O&M team',
-          dueDate: m.lastDataAt.slice(0, 10),
+          dueDate: indiaDay(m.lastDataAt),
           nextAction: 'Check M2M SIM recharge and logger connectivity.',
         })
       )

@@ -19,11 +19,12 @@ import {
   Chip,
   reportSave,
   toast,
+  useReason,
   useUserName,
 } from '../ui'
 import { SignaturePad } from './SignaturePad'
 import { DynamicSelect } from '../DynamicSelect'
-import { useBeneficiaries, useLotMap, updateBeneficiary } from '@/lib/ula/data'
+import { useBeneficiaries, useLotMap, useWorkOrders, updateBeneficiary } from '@/lib/ula/data'
 import { deleteFile } from '@/lib/ula/files'
 import {
   surveyGate,
@@ -33,6 +34,7 @@ import {
   ORIENTATIONS,
   SHADE_LEVELS,
   SURVEY_PHOTO_MIN,
+  ALLOWED_KW,
   stageOf,
   nowIso,
   today,
@@ -42,8 +44,8 @@ import {
   fmtDate,
   fmtDateTime,
 } from '@/lib/ula/workflow'
-import { firstError, surveyErrors } from '@/lib/ula/rules'
-import type { SurveyData } from '@/lib/ula/types'
+import { firstError, pendingDetails, surveyErrors, surveyPhotoError, workOrderAcceptError } from '@/lib/ula/rules'
+import type { Beneficiary, SurveyData } from '@/lib/ula/types'
 
 const RTS_NOTE = 'Existing rooftop solar found — household ineligible (Sec-1 cl. 1.2)'
 
@@ -52,7 +54,11 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
   const lots = useLotMap()
   const settings = useSettings()
   const user = useUserName()
+  const workOrders = useWorkOrders()
+  const [askReason, reasonWindow] = useReason()
   const b = bens.find((x) => x.id === id)
+  // Details the portal list did not give (point 13). They are filled here once.
+  const [fill, setFill] = useState<Partial<Pick<Beneficiary, 'name' | 'address' | 'sanctionedKw'>>>({})
   const [s, setS] = useState<SurveyData | null>(b ? b.survey : null)
   const [sigMode, setSigMode] = useState<'pad' | 'upload'>('pad')
   const [statusNoticeDismissed, setStatusNoticeDismissed] = useState(false)
@@ -72,8 +78,11 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
   const lot = lots.get(b.lotId)
   const editable = s.status === 'Pending' || s.status === 'Returned'
   const reviewing = b.survey.status === 'Submitted'
-  const requirements = surveyRequirements({ ...b, survey: s })
-  const missing = requirements.filter((r) => !r.done).map((r) => r.label)
+  const blanks = pendingDetails(b)
+  const details = Object.fromEntries(Object.entries({ name: fill.name?.trim(), address: fill.address?.trim(), sanctionedKw: fill.sanctionedKw }).filter(([k, v]) => v && !b[k as keyof Beneficiary])) as typeof fill
+  const requirements = surveyRequirements({ ...b, ...details, survey: s })
+  const orderError = editable ? workOrderAcceptError(workOrders.find((w) => w.id === b.workOrderId)) : null
+  const missing = [...requirements.filter((r) => !r.done).map((r) => r.label), ...(orderError ? [orderError] : [])]
   const errors = surveyErrors(s)
   const invalid = firstError(errors)
   const due = lot ? addDays(lot.allotmentDate, settings.sla.surveyDays) : ''
@@ -113,11 +122,11 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
   const setFile = (patchS: Partial<SurveyData>) => {
     const next = { ...s, ...patchS }
     setS(next)
-    updateBeneficiary(b.id, (x) => ({ ...x, survey: { ...x.survey, ...patchS } }), user)
+    updateBeneficiary(b.id, (x) => ({ ...x, survey: { ...x.survey, ...patchS } }))
   }
 
-  const persist = (next: SurveyData, msg: string, action: string) => {
-    if (reportSave(updateBeneficiary(b.id, (x) => ({ ...x, survey: next }), user, action), msg)) {
+  const persist = (next: SurveyData, msg: string) => {
+    if (reportSave(updateBeneficiary(b.id, (x) => ({ ...x, ...details, survey: next })), msg)) {
       setS(next)
       return true
     }
@@ -126,13 +135,13 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
 
   const saveDraft = () => {
     if (invalid) return toast(invalid, 'error')
-    persist({ ...s, surveyor: s.surveyor || user }, 'Survey draft saved', 'Survey draft saved')
+    persist({ ...s, surveyor: s.surveyor || user }, 'Survey draft saved')
   }
 
   const submit = () => {
     if (invalid) return toast(invalid, 'error')
     if (missing.length) return toast(`Cannot submit survey: ${missing.join(', ')}`, 'error')
-    if (persist({ ...s, surveyor: s.surveyor || user, status: 'Submitted', submittedAt: nowIso(), returnReason: undefined }, 'Survey submitted for review', 'Survey submitted')) onClose()
+    if (persist({ ...s, surveyor: s.surveyor || user, status: 'Submitted', submittedAt: nowIso(), returnReason: undefined }, 'Survey submitted for review')) onClose()
   }
 
   const accept = () => {
@@ -145,19 +154,19 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
         : b.survey.feasible === 'No'
           ? 'Survey accepted — site sent for CSPDCL review (not feasible)'
           : 'Survey accepted — site moves to Design'
-    if (persist(next, msg, `Survey accepted${b.survey.feasible === 'No' ? ' (not feasible)' : ''}`)) onClose()
+    if (persist(next, msg)) onClose()
   }
 
-  const returnSurvey = () => {
-    const reason = window.prompt('Reason for returning this survey to the surveyor:')
-    if (!reason?.trim()) return
-    if (persist({ ...b.survey, status: 'Returned', returnReason: reason.trim() }, 'Survey returned to surveyor', `Survey returned: ${reason.trim()}`)) onClose()
+  const returnSurvey = async () => {
+    const reason = await askReason('Return survey to the surveyor', 'Reason for returning')
+    if (!reason) return
+    if (persist({ ...b.survey, status: 'Returned', returnReason: reason }, 'Survey returned to surveyor')) onClose()
   }
 
-  const reopen = () => {
-    const reason = window.prompt('Reason for reopening this accepted survey:')
-    if (!reason?.trim()) return
-    persist({ ...b.survey, status: 'Returned', returnReason: reason.trim(), acceptedAt: undefined, cspdclReview: '', cspdclReviewDate: undefined, cspdclReviewRemarks: undefined }, 'Survey reopened for correction', `Survey reopened: ${reason.trim()}`)
+  const reopen = async () => {
+    const reason = await askReason('Reopen accepted survey', 'Reason for reopening')
+    if (!reason) return
+    persist({ ...b.survey, status: 'Returned', returnReason: reason, acceptedAt: undefined, cspdclReview: '', cspdclReviewDate: undefined, cspdclReviewRemarks: undefined }, 'Survey reopened for correction')
   }
 
   return (
@@ -189,7 +198,7 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
           )}
           {reviewing && (
             <>
-              <button type="button" className="danger-btn" onClick={returnSurvey}>
+              <button type="button" className="danger-btn" onClick={() => void returnSurvey()}>
                 <Undo2 className="w-4 h-4" /> Return
               </button>
               <button type="button" className="primary-btn" onClick={accept}>
@@ -198,7 +207,7 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
             </>
           )}
           {canReopen && (
-            <button type="button" className="outline-btn" onClick={reopen}>
+            <button type="button" className="outline-btn" onClick={() => void reopen()}>
               <RotateCcw className="w-4 h-4" /> Reopen
             </button>
           )}
@@ -220,6 +229,17 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
       )}
       {editable && <GateBox missing={missing} title={`${requirements.length - missing.length} of ${requirements.length} survey items completed — ${missing.length} pending`} okText={`All ${requirements.length} survey items captured — ready to submit`} />}
       {reviewing && <NoteBanner>Submitted {fmtDateTime(s.submittedAt)} by {s.surveyor || 'surveyor'}. Review photos and details, then accept or return.</NoteBanner>}
+
+      {editable && blanks.length > 0 && (
+        <FormSection title="Details missing in the imported list" icon={ClipboardCheck}>
+          <div className="form-grid">
+            {!b.name && <TextField label="Beneficiary name" required value={fill.name || ''} onChange={(v) => setFill({ ...fill, name: v })} />}
+            {!b.sanctionedKw && <SelectField label="Sanctioned kW" required value={fill.sanctionedKw ? String(fill.sanctionedKw) : ''} options={ALLOWED_KW.map(String)} onChange={(v) => setFill({ ...fill, sanctionedKw: Number(v) || undefined })} />}
+            {!b.address && <TextArea label="Address" required value={fill.address || ''} onChange={(v) => setFill({ ...fill, address: v })} />}
+          </div>
+          <small className="muted">These are saved with the draft and cannot be changed here afterwards.</small>
+        </FormSection>
+      )}
 
       <FormSection title="Site assessment" icon={ClipboardCheck}>
         <div className="form-grid">
@@ -256,7 +276,7 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
       </FormSection>
 
       <FormSection title="Pre-installation geotagged photos (roof, space, shade obstacles)" icon={Camera}>
-        <PhotoList value={s.photos} disabled={!editable} onChange={(p) => setFile({ photos: p })} />
+        <PhotoList value={s.photos} disabled={!editable} check={(at) => surveyPhotoError(s.photos, at, settings)} onChange={(p) => setFile({ photos: p })} />
       </FormSection>
 
       <FormSection
@@ -293,6 +313,7 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
       </FormSection>
     </Modal>
 
+    {reasonWindow}
     {centerNotice && (
       <div
         className="center-error-backdrop"

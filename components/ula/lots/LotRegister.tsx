@@ -3,11 +3,11 @@
 import React, { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { Plus, Search, Eye, Pencil, Trash2, BriefcaseBusiness, Lock, Download } from 'lucide-react'
-import { PageHeader, MiniStat, EmptyBlock, DaysChip, ProgressBar, Chip, usePaged, Pager, useSort, confirmAction, reportSave, toast, useUserName, SerialBadge, RegDateCell, RegDateRangeFilter, matchesRegDate } from '../ui'
+import { PageHeader, MiniStat, EmptyBlock, DaysChip, ProgressBar, Chip, usePaged, Pager, useSort, confirmAction, reportSave, toast, SerialBadge, RegDateCell, RegDateRangeFilter, matchesRegDate } from '../ui'
 import { LotFormModal } from './LotFormModal'
 import { ProcessActionButton } from '../ProcessAction'
 import { useContracts, useLotSummaries, useBeneficiaries, useWorkOrders } from '@/lib/ula/data'
-import { removeWhere, remove, logActivity } from '@/lib/ula/storage'
+import { removeWhere, remove } from '@/lib/ula/storage'
 import { isLotAtRisk, isLotPastDue, ldLabel, fmtDate, fmtInrShort, downloadCsv, useSettings, ldRefundTracker, portfolioLdSummary, LD_REFUND_DEADLINE } from '@/lib/ula/workflow'
 import { deleteFile } from '@/lib/ula/files'
 import type { Lot, Beneficiary, WorkOrder } from '@/lib/ula/types'
@@ -20,7 +20,6 @@ export function LotRegister() {
   const bens = useBeneficiaries()
   const wos = useWorkOrders()
   const settings = useSettings()
-  const user = useUserName()
   const [q, setQ] = useState('')
   const [status, setStatus] = useState<(typeof STATUS_FILTERS)[number]>('All')
   const [pkg, setPkg] = useState('')
@@ -88,7 +87,7 @@ export function LotRegister() {
       removeWhere<WorkOrder>('workOrders', (w) => w.lotId === lot.id) &&
       remove('lots', lot.id)
     if (lot.allotmentLetter) deleteFile(lot.allotmentLetter.id)
-    if (reportSave(ok, `Lot ${lot.lotNo} deleted`)) logActivity(user, 'Lot', lot.id, `Lot ${lot.lotNo} deleted`)
+    reportSave(ok, `Lot ${lot.lotNo} deleted`)
   }
 
   const exportCsv = () => {

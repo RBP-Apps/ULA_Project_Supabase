@@ -46,7 +46,7 @@ import {
   validateInspectionCall,
   validatePbgDates,
 } from '@/lib/contracts-store'
-import { areaOptions, bgMissing, bgStatus, contractApprovals, contractErrors, policyMissing, withDatedStatuses, withLiveStatuses } from '@/lib/ula/rules'
+import { areaOptions, bgMissing, bgStatus, contractApprovals, contractErrors, pbgAmountWarning, policyMissing, withDatedStatuses, withLiveStatuses } from '@/lib/ula/rules'
 import { saveFile } from '@/lib/ula/files'
 import { useSettings } from '@/lib/ula/workflow'
 import { useDropdownOptions } from '@/lib/dropdowns'
@@ -114,6 +114,8 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
 
   const formErrors = contractErrors(form, initial.id ? initial : undefined, true)
   const loaDateError = formErrors.loaAcceptanceDate
+  const pbgWarning = pbgAmountWarning(form)
+  const fieldError = (key: string) => formErrors[key] && <small className="text-rose-600 font-medium mt-1 block">{formErrors[key]}</small>
   const approvals = contractApprovals(form)
   /** What is still needed before the item counts as complete */
   const needs = (key: string) => {
@@ -222,7 +224,6 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
       bankGuarantees: (prev.bankGuarantees || []).map((row) => {
         if (row.id !== id) return row
         const next = { ...row, ...patch }
-        if (!patch.status) next.status = bgStatus(next)
         // Auto-suggest Sec-3 cl. 3.10 PBG dates when issue/expiry date is set
         if (next.bgType === 'PBG') {
           if (patch.issueDate && !patch.expiryDate && !row.expiryDate) {
@@ -236,6 +237,8 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
             next.claimExpiryDate = addYears(patch.expiryDate, PBG_CLAIM_YEARS)
           }
         }
+        // The status follows the dates, also the suggested ones
+        if (!patch.status) next.status = bgStatus(next)
         return next
       }),
     }))
@@ -500,6 +503,7 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
                   value={form.contractValue || ''}
                   onChange={(e) => setField('contractValue', Number(e.target.value))}
                 />
+                {fieldError('contractValue')}
               </label>
 
               <label className="field">
@@ -512,6 +516,7 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
                   value={form.kwp || ''}
                   onChange={(e) => setField('kwp', Number(e.target.value))}
                 />
+                {fieldError('kwp')}
               </label>
 
               <label className="field">
@@ -698,6 +703,11 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
               </div>
             </div>
 
+            {pbgWarning && (
+              <div className="mb-3 p-2.5 rounded-lg border border-amber-300 bg-amber-50 text-xs text-amber-800">
+                <AlertTriangle className="w-3.5 h-3.5 inline mr-1" /> {pbgWarning}
+              </div>
+            )}
             {bgs.length === 0 ? (
               <div className="p-4 mb-4 rounded-lg border border-dashed border-slate-300 bg-slate-50 text-center text-xs text-slate-500">
                 No Bank Guarantees added yet. Click <strong>Add Bank Guarantee</strong> to record PBG or additional BGs under this contract.
@@ -832,6 +842,7 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
                               <option key={s} value={s}>{s}</option>
                             ))}
                           </select>
+                          {fieldError(`bgDate:${bg.id}`)}
                           {formErrors[`bg:${bg.id}`] ? (
                             <small className="text-rose-600 font-medium mt-1 block">{formErrors[`bg:${bg.id}`]}</small>
                           ) : (
@@ -934,6 +945,7 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
                   value={form.signedDate}
                   onChange={(e) => setField('signedDate', e.target.value)}
                 />
+                {fieldError('signedDate')}
               </label>
 
               <label className="field upload-field">
@@ -1010,6 +1022,7 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
                   value={form.gtpApprovedDate}
                   onChange={(e) => setField('gtpApprovedDate', e.target.value)}
                 />
+                {fieldError('gtpApprovedDate')}
               </label>
 
               <label className="field">
@@ -1094,6 +1107,7 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
                   value={form.drawingApprovedDate}
                   onChange={(e) => setField('drawingApprovedDate', e.target.value)}
                 />
+                {fieldError('drawingApprovedDate')}
               </label>
 
               <label className="field">

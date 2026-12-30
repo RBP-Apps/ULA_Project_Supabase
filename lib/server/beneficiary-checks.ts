@@ -127,7 +127,9 @@ export async function validateBeneficiaries(rows: Record<string, any>[], stored:
       if (owner) return `Duplicate consumer (BP) number "${bp}" already exists on ${shown(owner)}.`
     }
     if (bp) bpOwner.set(bp.toUpperCase(), label(r))
-    if ((!before || Number(r.sanctioned_kw) !== Number(before.sanctioned_kw)) && !ALLOWED_KW.includes(Number(r.sanctioned_kw))) {
+    // The portal list has no kW: a new site may start without it, the survey fills it (point 13)
+    const kwPending = !before && !Number(r.sanctioned_kw)
+    if (!kwPending && (!before || Number(r.sanctioned_kw) !== Number(before.sanctioned_kw)) && !ALLOWED_KW.includes(Number(r.sanctioned_kw))) {
       return `${label(r)}: only ${ALLOWED_KW.join(' kW and ')} kW systems are allowed in this project.`
     }
     const lot = lotById.get(String(r.lot_id))

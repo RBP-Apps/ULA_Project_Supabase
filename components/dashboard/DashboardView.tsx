@@ -43,7 +43,7 @@ import {
 } from '@/lib/ula/data'
 import { syncWithSupabase, useCollection, useDbStatus } from '@/lib/ula/storage'
 import type { PaymentFollowUp, UlaRole } from '@/lib/ula/types'
-import {
+import { indiaDay, toYmd,
   commissionedKw,
   isLotAtRisk,
   isLotPastDue,
@@ -139,7 +139,7 @@ const BUCKET_META: Record<StatusBucket, { label: string; color: string; tone: 'g
 const PAGE_SIZE = 15
 
 function isoDate(v?: string): string {
-  return v ? v.slice(0, 10) : ''
+  return indiaDay(v)
 }
 
 function getWeekKey(iso: string): string {
@@ -148,7 +148,7 @@ function getWeekKey(iso: string): string {
   if (isNaN(d.getTime())) return ''
   const diff = (d.getDay() + 6) % 7
   d.setDate(d.getDate() - diff)
-  return d.toISOString().slice(0, 10)
+  return toYmd(d)
 }
 
 function siteStatusBucket(
@@ -427,6 +427,7 @@ export function DashboardView() {
   const fRejected = useMemo(() => filtered.filter((r) => r.statusBucket === 'rejected'), [filtered])
 
   // By kW and without dropped sites, as in Reports
+  const activeSiteCount = fSites.filter((r) => r.stage !== 'Dropped').length // same count as Lots & Beneficiaries (N-33)
   const { total: totalSiteKw, done: completedSiteKw, pct: siteCompletionPct } = commissionedKw(fSites.map((r) => ({ stage: r.stage as Stage, kw: r.kw })))
   const totalContractValue = fContracts.reduce((a, r) => a + r.value, 0)
   const totalOutstanding = fPayments.filter((r) => r.statusBucket !== 'completed').reduce((a, r) => a + r.value, 0)
@@ -641,7 +642,7 @@ export function DashboardView() {
   const copySummary = async () => {
     const lines = [
       `SuryaSetu ULA Dashboard Summary — ${fmtDate(today())}`,
-      `Total filtered records: ${filtered.length} (${fSites.length} sites, ${fContracts.length} contracts, ${fLots.length} lots)`,
+      `Total filtered records: ${filtered.length} (${activeSiteCount} active sites, ${fSites.length - activeSiteCount} dropped sites, ${fContracts.length} contracts, ${fLots.length} lots)`,
       `Completed: ${fCompleted.length} · In Progress: ${fInProgress.length} · Pending: ${fPending.length} · Delayed: ${fDelayed.length} · Rejected: ${fRejected.length}`,
       `Active kW: ${totalSiteKw} · Commissioned kW: ${completedSiteKw} (${siteCompletionPct}%)`,
       `LD exposure: ${fmtInrShort(totalLd)} · Outstanding Receivable: ${fmtInrShort(totalOutstanding)}`,
@@ -800,7 +801,7 @@ export function DashboardView() {
             <BriefcaseBusiness className="w-4 h-4 text-teal-600" />
           </div>
           <strong>{filtered.length}</strong>
-          <small>{fSites.length} sites · {totalSiteKw} kW</small>
+          <small>{activeSiteCount} active sites · {totalSiteKw} kW{fSites.length > activeSiteCount ? ` · ${fSites.length - activeSiteCount} dropped` : ''}</small>
         </button>
 
         <button

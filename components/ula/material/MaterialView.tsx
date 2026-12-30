@@ -3,12 +3,12 @@
 import React, { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { AlertTriangle, ShoppingCart, PackageCheck, Send, Boxes } from 'lucide-react'
-import { PageHeader, Tabs, MiniStat, EmptyBlock, Chip, Modal, NoteBanner, GateBox, CheckField, toast, useUserName, DaysChip } from '../ui'
+import { PageHeader, Tabs, MiniStat, EmptyBlock, Chip, Modal, NoteBanner, GateBox, CheckField, toast, DaysChip } from '../ui'
 import { useLots, useBeneficiaries, useBomTemplates, useStockMoves, useDispatches, usePurchaseOrders, useItems, useWarehouses, useStockMinLevels } from '@/lib/ula/data'
-import { patchAsync, logActivity } from '@/lib/ula/storage'
-import { addDays, today, daysBetween, fmtDate, fmtDateTime, nowIso, useSettings, stageOf, downloadCsv } from '@/lib/ula/workflow'
+import { patchAsync } from '@/lib/ula/storage'
+import { addDays, today, daysBetween, fmtDate, fmtDateTime, nowIso, useSettings, downloadCsv } from '@/lib/ula/workflow'
 import type { Lot, PurchaseOrder } from '@/lib/ula/types'
-import { lotBomRows, activeSites, bomForSites, stockBalance, isOpenPo, lowStock } from './stock'
+import { isLotShort, isOnOrder, isOpenPo, lotBomRows, lowStock, materialReadiness, materialReadyProblems, missingKwText, planLots } from './stock'
 import { PurchaseOrdersTab, PoFormModal } from './PurchaseOrders'
 import { StockTab } from './StockTab'
 import { IpReturnsTab, StockCountTab, TransfersTab } from './StockRegisters'
@@ -25,19 +25,13 @@ export function MaterialView() {
   const dispatches = useDispatches()
   const pos = usePurchaseOrders()
 
-  const lotStats = useMemo(
-    () =>
-      lots.map((l) => {
-        const r = lotBomRows(l.id, bens, boms, moves, dispatches, pos, undefined, l)
-        return { lot: l, short: r.rows.filter((x) => x.shortfall > 0).length, missingKw: r.missingKw.length }
-      }),
-    [lots, bens, boms, moves, dispatches, pos]
-  )
+  // A lot is short when material is missing or a size has no BOM, so its need is unknown
+  const shortLots = useMemo(() => [...planLots(lots, bens, boms, moves, dispatches, pos).values()].filter(isLotShort).length, [lots, bens, boms, moves, dispatches, pos])
   const minLevels = useStockMinLevels()
   const low = useMemo(() => lowStock(moves, minLevels), [moves, minLevels])
   const t = today()
   const openPos = pos.filter(isOpenPo)
-  const atRisk = openPos.filter((p) => p.expectedDate && p.expectedDate < t && p.status !== 'Requested')
+  const atRisk = openPos.filter((p) => p.expectedDate && p.expectedDate < t && isOnOrder(p))
 
   return (
     <div className="page-wrap">
@@ -47,7 +41,7 @@ export function MaterialView() {
         description="Lot BOM from the 1 kW / 2 kW mix, stock by warehouse, shortfall → purchase request → PO → pre-dispatch inspection → GRN, then Material Ready to Dispatch and Project."
       />
       <div className="mini-stats">
-        <MiniStat label="Lots with shortfall" value={lotStats.filter((s) => s.short > 0).length} tone={lotStats.some((s) => s.short > 0) ? 'bad' : undefined} onClick={() => setTab('Lot BOM')} />
+        <MiniStat label="Lots with shortfall" value={shortLots} tone={shortLots ? 'bad' : undefined} hint="Material short or BOM missing" onClick={() => setTab('Lot BOM')} />
         <MiniStat label="Open requests / POs" value={openPos.length} onClick={() => setTab('Purchase Orders')} />
         <MiniStat label="POs past expected date" value={atRisk.length} tone={atRisk.length ? 'warn' : undefined} hint="Delivery date at risk" onClick={() => setTab('Purchase Orders')} />
         <MiniStat label="Below minimum stock" value={low.length} tone={low.length ? 'bad' : undefined} onClick={() => setTab('Stock')} />
@@ -81,7 +75,7 @@ function LotBomTab() {
   const [request, setRequest] = useState<PurchaseOrder | null>(null)
 
   const lot = lots.find((l) => l.id === lotId) || lots[0]
-  const data = useMemo(() => (lot ? lotBomRows(lot.id, bens, boms, moves, dispatches, pos, wh, lot) : null), [lot, bens, boms, moves, dispatches, pos, wh])
+  const data = useMemo(() => (lot ? lotBomRows(lot, lots, bens, boms, moves, dispatches, pos, wh) : null), [lot, lots, bens, boms, moves, dispatches, pos, wh])
 
   if (!lots.length) return <EmptyBlock icon={Boxes} title="No lots yet" text="The lot BOM is built as soon as a lot and its beneficiary list exist (D0)." />
   if (!lot || !data) return null
@@ -135,8 +129,8 @@ function LotBomTab() {
               disabled={!data.rows.length}
               onClick={() =>
                 downloadCsv(`${lot.lotNo}-bom.csv`, [
-                  ['Item', 'Name', 'Required', 'Dispatched', 'Remaining', 'Stock', 'On order', 'Shortfall'],
-                  ...data.rows.map((r) => [r.itemCode, itemName(r.itemCode), r.required, r.dispatched, r.remaining, r.stock, r.onOrder, r.shortfall]),
+                  ['Item', 'Name', 'Required', 'Dispatched', 'Remaining', 'Stock', 'Kept for this lot', 'On order', 'Shortfall'],
+                  ...data.rows.map((r) => [r.itemCode, itemName(r.itemCode), r.required, r.dispatched, r.remaining, r.stock, r.reserved, r.onOrder, r.shortfall]),
                 ])
               }
             >
@@ -151,7 +145,7 @@ function LotBomTab() {
           {data.missingKw.length > 0 && (
             <div className="gate-box bad">
               <strong>
-                <AlertTriangle className="w-4 h-4" /> No BOM template for {data.missingKw.join(', ')} kW — those sites are not counted.{' '}
+                <AlertTriangle className="w-4 h-4" /> {missingKwText(data.missingKw)} — those sites are not counted.{' '}
                 <Link href="/settings" className="underline">
                   Define templates in Settings
                 </Link>
@@ -179,6 +173,7 @@ function LotBomTab() {
                   <th>Dispatched</th>
                   <th>Remaining Need</th>
                   <th>In Stock</th>
+                  <th>Kept for This Lot</th>
                   <th>On Order</th>
                   <th>Shortfall</th>
                 </tr>
@@ -192,6 +187,7 @@ function LotBomTab() {
                     <td data-label="Dispatched" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{r.dispatched}</td>
                     <td data-label="Remaining Need" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{r.remaining}</td>
                     <td data-label="In Stock" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{r.stock}</td>
+                    <td data-label="Kept for This Lot" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{r.reserved}</td>
                     <td data-label="On Order" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{r.onOrder}</td>
                     <td data-label="Shortfall">{r.shortfall > 0 ? <Chip tone="bad">{r.shortfall}</Chip> : <Chip tone="good">Covered</Chip>}</td>
                   </tr>
@@ -200,7 +196,7 @@ function LotBomTab() {
             </table>
           </div>
         )}
-        <div className="pager">Stock is shared across lots; on-order counts open requests/POs for this lot and for general stock.</div>
+        <div className="pager">The same stock is never counted for two lots: lots with Material Ready come first, then the oldest allotment date. On Order counts raised POs only, not purchase requests.</div>
       </section>
       {request && <PoFormModal initial={request} onClose={() => setRequest(null)} />}
     </div>
@@ -246,7 +242,7 @@ function MaterialReadyTab() {
           </thead>
           <tbody>
             {[...lots].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '') || (b.id || '').localeCompare(a.id || '')).map((l) => {
-              const r = readiness(l, bens, boms, moves)
+              const r = materialReadiness(l, lots, bens, boms, moves)
               const target = addDays(l.allotmentDate, settings.sla.materialReadyTargetDay)
               return (
                 <tr key={l.id}>
@@ -287,36 +283,21 @@ function MaterialReadyTab() {
 /** Never "Yes" while a size has no approved BOM: its material cannot be checked. */
 function Coverage({ scope }: { scope: { sites: number; short: unknown[]; missingKw: number[] } }) {
   if (!scope.sites) return <>—</>
-  if (scope.missingKw.length) return <Chip tone="bad">Not ready: no BOM for {scope.missingKw.join(', ')} kW</Chip>
+  if (scope.missingKw.length) return <Chip tone="bad">Not ready: {missingKwText(scope.missingKw)}</Chip>
   if (scope.short.length) return <Chip tone="bad">Not ready: {scope.short.length} item(s) short</Chip>
   return <Chip tone="good">Yes</Chip>
-}
-
-function readiness(lot: Lot, bens: ReturnType<typeof useBeneficiaries>, boms: ReturnType<typeof useBomTemplates>, moves: ReturnType<typeof useStockMoves>) {
-  const undispatched = activeSites(bens, lot.id).filter((b) => !b.dispatchedAt)
-  const approved = undispatched.filter((b) => stageOf(b) === 'Awaiting Dispatch')
-  const check = (sites: typeof undispatched) => {
-    const bom = bomForSites(sites, boms)
-    const short = bom.lines.filter((l) => stockBalance(moves, l.itemCode) < l.qty).map((l) => ({ ...l, stock: Math.max(0, stockBalance(moves, l.itemCode)) }))
-    return { sites: sites.length, short, missingKw: bom.missingKw }
-  }
-  return { full: check(undispatched), part: check(approved) }
 }
 
 function MaterialReadyModal({ lot, onClose }: { lot: Lot; onClose: () => void }) {
   const bens = useBeneficiaries()
   const boms = useBomTemplates()
   const moves = useStockMoves()
-  const user = useUserName()
-  const r = readiness(lot, bens, boms, moves)
+  const lots = useLots()
+  const r = materialReadiness(lot, lots, bens, boms, moves)
   const [partial, setPartial] = useState(r.full.short.length > 0 || r.full.missingKw.length > 0)
   const [sending, setSending] = useState(false)
   const scope = partial ? r.part : r.full
-  const missing = [
-    ...(scope.sites === 0 ? [partial ? 'No design-approved undispatched sites yet' : 'No undispatched sites'] : []),
-    ...scope.missingKw.map((k) => `No BOM template for ${k} kW`),
-    ...scope.short.map((s) => `${s.itemCode}: need ${s.qty}, in stock ${s.stock}`),
-  ]
+  const missing = materialReadyProblems(lot, partial, r)
 
   const send = async () => {
     if (missing.length || sending) return
@@ -325,7 +306,6 @@ function MaterialReadyModal({ lot, onClose }: { lot: Lot; onClose: () => void })
       const ok = await patchAsync<Lot>('lots', lot.id, (l) => ({ ...l, materialReadyAt: nowIso(), materialReadyPartial: partial }))
       if (ok) {
         toast(`Material Ready sent for ${lot.lotNo} (${partial ? 'part-lot' : 'full lot'}) to Dispatch and Project`, 'success')
-        logActivity(user, 'Lot', lot.id, `Material Ready sent (${partial ? `part-lot, ${scope.sites} sites` : 'full lot'})`)
         onClose()
       }
     } finally {

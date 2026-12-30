@@ -2,14 +2,14 @@
 
 import React, { useMemo, useState } from 'react'
 import { Plus, Search, Eye, Pencil, CheckCircle2, XCircle, Lock, Trash2, ClipboardList, Download, AlertTriangle } from 'lucide-react'
-import { PageHeader, MiniStat, EmptyBlock, Chip, DaysChip, ProgressBar, Modal, usePaged, Pager, confirmAction, reportSave, useUserName, toast, SerialBadge, RegDateCell, RegDateRangeFilter, matchesRegDate, sortLatestFirst } from '../ui'
+import { PageHeader, MiniStat, EmptyBlock, Chip, DaysChip, ProgressBar, Modal, usePaged, Pager, confirmAction, reportSave, useReason, toast, SerialBadge, RegDateCell, RegDateRangeFilter, matchesRegDate, sortLatestFirst } from '../ui'
 import { StatusPill } from '@/components/contracts/StatusPill'
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
 import { WorkOrderFormModal } from './WorkOrderFormModal'
 import { ProcessActionButton } from '../ProcessAction'
 import { useWorkOrders, useBeneficiaries, useLotMap, useIpMap, useContractSerial, updateBeneficiariesAsync } from '@/lib/ula/data'
-import { patch, patchAsync, removeAsync, logActivity } from '@/lib/ula/storage'
-import { useSettings, stageOf, STAGE_TONE, fmtDate, fmtDateTime, daysBetween, today, hoursSince, nowIso, downloadCsv } from '@/lib/ula/workflow'
+import { patch, patchAsync, removeAsync } from '@/lib/ula/storage'
+import { indiaDay, useSettings, stageOf, STAGE_TONE, fmtDate, fmtDateTime, daysBetween, today, hoursSince, nowIso, downloadCsv } from '@/lib/ula/workflow'
 import type { WorkOrder, Beneficiary } from '@/lib/ula/types'
 
 const STATUS = ['All', 'Issued', 'Accepted', 'Declined', 'Closed'] as const
@@ -21,7 +21,6 @@ export function WorkOrdersView() {
   const ips = useIpMap()
   const cSerial = useContractSerial()
   const settings = useSettings()
-  const user = useUserName()
   const [q, setQ] = useState('')
   const [status, setStatus] = useState<(typeof STATUS)[number]>('All')
   const [lotId, setLotId] = useState('')
@@ -66,25 +65,23 @@ export function WorkOrdersView() {
   const lotOptions = Array.from(new Set(wos.map((w) => w.lotId))).map((id) => lots.get(id)).filter(Boolean)
   const ipOptions = Array.from(new Set(wos.map((w) => w.ipId))).map((id) => ips.get(id)).filter(Boolean)
 
+  const [askReason, reasonWindow] = useReason()
   const accept = (w: WorkOrder) => {
-    if (reportSave(patch<WorkOrder>('workOrders', w.id, (x) => ({ ...x, status: 'Accepted', acceptedAt: nowIso() })), `${w.woNo} accepted`))
-      logActivity(user, 'WorkOrder', w.id, 'Accepted by IP')
+    reportSave(patch<WorkOrder>('workOrders', w.id, (x) => ({ ...x, status: 'Accepted', acceptedAt: nowIso() })), `${w.woNo} accepted`)
   }
   const decline = async (w: WorkOrder) => {
     const sites = siteList(w)
     if (sites.some((b) => b.dispatchId)) return toast('Some sites are already dispatched — this work order cannot be declined.', 'error')
-    const reason = window.prompt(`Reason ${w.woNo} is declined (sites will be unassigned):`)
-    if (reason === null) return
+    const reason = await askReason(`Decline ${w.woNo} (its sites will be unassigned)`, 'Reason for declining')
+    if (!reason) return
     const ok = await patchAsync<WorkOrder>('workOrders', w.id, (x) => ({ ...x, status: 'Declined', remarks: [x.remarks, `Declined: ${reason}`].filter(Boolean).join('\n') }))
     if (!ok) return
     const unlinkOk = await updateBeneficiariesAsync(
       w.beneficiaryIds,
-      (b) => (b.workOrderId === w.id ? { ...b, workOrderId: null as unknown as undefined, ipId: null as unknown as undefined } : b),
-      user,
-      `Unassigned — ${w.woNo} declined`
+      (b) => (b.workOrderId === w.id ? { ...b, workOrderId: null as unknown as undefined, ipId: null as unknown as undefined } : b)
     )
     if (!unlinkOk) return
-    if (reportSave(true, `${w.woNo} declined; ${sites.length} site(s) are unassigned again`)) logActivity(user, 'WorkOrder', w.id, `Declined: ${reason}`)
+    reportSave(true, `${w.woNo} declined; ${sites.length} site(s) are unassigned again`)
   }
   const close = (w: WorkOrder, done: number, total: number) => {
     if (done < total) {
@@ -100,7 +97,7 @@ export function WorkOrdersView() {
       )
     }
     if (!confirmAction(`Close ${w.woNo}?`)) return
-    if (reportSave(patch<WorkOrder>('workOrders', w.id, (x) => ({ ...x, status: 'Closed' })), `${w.woNo} closed`)) logActivity(user, 'WorkOrder', w.id, 'Closed')
+    reportSave(patch<WorkOrder>('workOrders', w.id, (x) => ({ ...x, status: 'Closed' })), `${w.woNo} closed`)
   }
   const cancel = async (w: WorkOrder) => {
     const sites = siteList(w)
@@ -109,20 +106,18 @@ export function WorkOrdersView() {
     // Unlink beneficiaries BEFORE deleting the work order row so the FK constraint allows deletion.
     const unlinkOk = await updateBeneficiariesAsync(
       w.beneficiaryIds,
-      (b) => (b.workOrderId === w.id ? { ...b, workOrderId: null as unknown as undefined, ipId: null as unknown as undefined } : b),
-      user,
-      `Unassigned — ${w.woNo} cancelled`
+      (b) => (b.workOrderId === w.id ? { ...b, workOrderId: null as unknown as undefined, ipId: null as unknown as undefined } : b)
     )
     if (!unlinkOk) return
     const delOk = await removeAsync('workOrders', w.id)
     if (!delOk) return
-    if (reportSave(true, `${w.woNo} deleted`)) logActivity(user, 'WorkOrder', w.id, 'Cancelled and deleted')
+    reportSave(true, `${w.woNo} deleted`)
   }
 
   const exportCsv = () =>
     downloadCsv('work-orders.csv', [
       ['WO', 'Lot', 'IP', 'Cluster', 'Issued', 'Due', 'Status', 'Accepted at', 'Sites', 'kW', 'Commissioned'],
-      ...filtered.map((r) => [r.w.woNo, lots.get(r.w.lotId)?.lotNo, ips.get(r.w.ipId)?.name, r.w.cluster, r.w.issuedAt.slice(0, 10), r.w.dueDate, r.w.status, r.w.acceptedAt?.slice(0, 10), r.sites.length, r.kw, r.commissioned]),
+      ...filtered.map((r) => [r.w.woNo, lots.get(r.w.lotId)?.lotNo, ips.get(r.w.ipId)?.name, r.w.cluster, indiaDay(r.w.issuedAt), r.w.dueDate, r.w.status, indiaDay(r.w.acceptedAt), r.sites.length, r.kw, r.commissioned]),
     ])
 
   const detailRow = rows.find((r) => r.w.id === detail)
@@ -130,6 +125,7 @@ export function WorkOrdersView() {
 
   return (
     <div className="page-wrap">
+      {reasonWindow}
       <PageHeader
         eyebrow="Project Setup · Work orders"
         title="Work Orders"

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { dbDelete, dbInsert, dbSelect, dbUpdate, dbUpsert } from '@/lib/server/supabase'
 import { ESCALATES_TO } from '@/lib/ula/alerts-core'
 import { isDirector } from '@/lib/server/access'
+import { differences, writeLog } from '@/lib/server/activity'
 import { isAdminTitle } from '@/lib/permissions'
 import {
   canManageUsers,
@@ -87,7 +88,7 @@ export async function POST(req: Request) {
 
   // Check if user already exists
   const existingRes = await dbSelect<any[]>('app_users', {
-    select: 'id,email,role',
+    select: 'id,name,email,role,entity,mobile,active,allowed_pages',
     query: `email=ilike.${encodeURIComponent(email)}`,
     limit: 1,
   })
@@ -96,11 +97,13 @@ export async function POST(req: Request) {
   }
   const exists = Boolean(existingRes.data && existingRes.data.length > 0)
 
+  let roleBefore: Record<string, any> | undefined
   if (exists) {
     const curRole = await dbSelect<any[]>('role_assignments', { query: `id=eq.${encodeURIComponent(email)}`, limit: 1 })
     if (curRole.error) return NextResponse.json({ error: curRole.error }, { status: 503 })
     const existing = rankError(actor, { role: String(existingRes.data![0].role || ''), ulaRole: curRole.data?.[0]?.role })
     if (existing) return NextResponse.json({ error: existing }, { status: 403 })
+    roleBefore = curRole.data?.[0]
   }
   if (!exists && !ulaRole) return NextResponse.json({ error: 'Select a role for the new user.' }, { status: 400 })
 
@@ -179,6 +182,11 @@ export async function POST(req: Request) {
     }
   }
 
+  const before = { ...existingRes.data?.[0], access: roleBefore?.role }
+  const after = { name, role, entity, mobile, active, allowed_pages: allowedPages, access: ulaRole || roleBefore?.role }
+  const changes = [...differences(after, before), ...(password && exists ? ['password changed'] : [])]
+  if (!exists) await writeLog(actor, [{ entity: 'User', entityId: email, action: `User "${name}" added as ${ulaRole}` }])
+  else if (changes.length) await writeLog(actor, [{ entity: 'User', entityId: email, action: `User "${name}": ${changes.join('; ')}` }])
   return NextResponse.json({ success: true, email, updated: exists })
 }
 
@@ -209,5 +217,6 @@ export async function DELETE(req: Request) {
   }
   const delRole = await dbDelete('role_assignments', `id=eq.${encodeURIComponent(email)}`)
   if (delRole.error) return NextResponse.json({ error: `The login was deleted, but not its role: ${delRole.error}` }, { status: 500 })
+  await writeLog(actor, [{ entity: 'User', entityId: email, action: 'User account deleted' }])
   return NextResponse.json({ success: true })
 }

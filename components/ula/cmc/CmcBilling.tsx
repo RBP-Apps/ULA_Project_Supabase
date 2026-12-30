@@ -2,9 +2,9 @@
 
 import React, { useMemo, useState } from 'react'
 import { FileText, Send, BadgeCheck } from 'lucide-react'
-import { EmptyBlock, Chip, GateBox, NoteBanner, reportSave, confirmAction, toast, useUserName, Modal, DateField, TextArea, CheckField } from '../ui'
+import { EmptyBlock, Chip, GateBox, NoteBanner, reportSave, confirmAction, toast, Modal, DateField, TextArea, CheckField } from '../ui'
 import { useBeneficiaries, useContracts, useLots } from '@/lib/ula/data'
-import { useCollection, upsert, patch, newId, logActivity } from '@/lib/ula/storage'
+import { useCollection, upsert, patch, newId } from '@/lib/ula/storage'
 import { fmtDate, fmtInr, fmtInrShort, today, useSettings } from '@/lib/ula/workflow'
 import type { CmcBill, CmcVisit, Lot } from '@/lib/ula/types'
 import { CMC_QUARTERS, cmcBillBlockers, commissionedSites, lotCmcStart, lotCmcValue, quarterBillAmount, quarterDue } from './cmc-logic'
@@ -15,7 +15,6 @@ export function CmcBilling({ visits }: { visits: CmcVisit[] }) {
   const bens = useBeneficiaries()
   const bills = useCollection<CmcBill>('cmcBills')
   const settings = useSettings()
-  const user = useUserName()
   const [lotId, setLotId] = useState('')
   const [raising, setRaising] = useState<CmcBill | null>(null)
 
@@ -43,17 +42,16 @@ export function CmcBilling({ visits }: { visits: CmcVisit[] }) {
     if (!b.billDate) return
     const rec = { ...b, id: newId('CMCB'), amount: perQ, status: 'Draft' as const }
     if (reportSave(upsert('cmcBills', rec), `CMC bill Q${b.quarter} drafted for ${lot.lotNo}`)) {
-      logActivity(user, 'Lot', lot.id, `CMC bill Q${b.quarter} drafted (${fmtInr(perQ)})`)
       setRaising(null)
     }
   }
   const advance = (b: CmcBill, to: CmcBill['status']) => {
     if (to === 'Submitted' && !b.aeVerified) return toast('The AE must verify this CMC bill before submission.', 'error')
     if (!confirmAction(`Mark Q${b.quarter} bill as ${to}?`)) return
-    if (reportSave(patch<CmcBill>('cmcBills', b.id, (x) => ({ ...x, status: to })), `Q${b.quarter} bill ${to.toLowerCase()}`)) logActivity(user, 'Lot', lot.id, `CMC bill Q${b.quarter} ${to}`)
+    reportSave(patch<CmcBill>('cmcBills', b.id, (x) => ({ ...x, status: to })), `Q${b.quarter} bill ${to.toLowerCase()}`)
   }
   const verify = (b: CmcBill, v: boolean) => {
-    if (reportSave(patch<CmcBill>('cmcBills', b.id, (x) => ({ ...x, aeVerified: v })), v ? 'AE verification recorded' : 'AE verification removed')) logActivity(user, 'Lot', lot.id, `CMC bill Q${b.quarter} AE verification ${v ? 'recorded' : 'removed'}`)
+    reportSave(patch<CmcBill>('cmcBills', b.id, (x) => ({ ...x, aeVerified: v })), v ? 'AE verification recorded' : 'AE verification removed')
   }
 
   return (

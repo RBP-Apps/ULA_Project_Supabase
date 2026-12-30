@@ -123,12 +123,15 @@ export function authoriseWrite(user: AuthenticatedUser, collection: string, inco
   if (columns === '*') return { error: null, row: incoming }
   if (!current) return denied(`Permission denied: ${user.ulaRole} cannot add ${collection}.`)
 
+  // Whoever fills the survey may complete a name, address or kW that the portal list left blank (point 13)
+  const fillsBlank = (k: string) => collection === 'beneficiaries' && columns.includes('survey') && ['name', 'address', 'sanctioned_kw'].includes(k) && !Number(current[k]) && !String(current[k] || '').trim().replace(/^0(\.0+)?$/, '')
+
   const row: Row = { ...current }
   let allowed = 0
   let refused = 0
   for (const [k, v] of Object.entries(incoming)) {
     if (k === 'id' || k === 'created_at' || k === 'updated_at' || same(v, current[k])) continue
-    if (columns.includes(k)) {
+    if (columns.includes(k) || fillsBlank(k)) {
       row[k] = v
       allowed++
     } else refused++
@@ -160,6 +163,8 @@ export function authoriseWrite(user: AuthenticatedUser, collection: string, inco
 const PAGE_ONLY = new Set(['roles', 'activity', 'payments', 'dockets', 'ipBills', 'cmcBills', 'stockMoves', 'stockTransfers', 'stockReturns', 'stockCounts', 'stockMinLevels'])
 const PARTNER_READS = new Set(['lots', 'beneficiaries', 'workOrders', 'dispatches', 'ipBills', 'ips', 'items', 'bomTemplates', 'warehouses', 'roles'])
 
+const PARTNER_PRIVATE = ['rate1kw', 'rate2kw', 'agreementFile', 'pdcDetails', 'gstNo', 'bankName', 'bankAccount', 'ifsc']
+
 const strip = (row: Row, keys: string[]): Row => {
   const out = { ...row }
   keys.forEach((k) => delete out[k])
@@ -171,6 +176,9 @@ export function scopeForUser(user: AuthenticatedUser, collection: string, record
   if (user.isAdmin) return records
   if (!user.ulaRole) return []
   if (collection === 'roles') return canRead('roles') ? records : records.filter((r) => r.id === user.email)
+
+  // Commercial and bank details of a partner: the Director, Billing and the partner itself
+  if (collection === 'ips' && user.ulaRole !== IP && user.ulaRole !== 'Billing / Accounts') records = records.map((r) => strip(r, PARTNER_PRIVATE))
 
   if (user.ulaRole === IP) {
     if (!user.ipId || !PARTNER_READS.has(collection)) return []

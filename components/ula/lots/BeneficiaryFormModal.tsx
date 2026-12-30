@@ -15,9 +15,9 @@ import {
   useUserName,
 } from '../ui'
 import { useBeneficiaries, useContracts } from '@/lib/ula/data'
-import { patchAsync, upsertAsync, newId, logActivity } from '@/lib/ula/storage'
+import { patchAsync, upsertAsync, newId } from '@/lib/ula/storage'
 import { ALLOWED_KW, blankBeneficiary, bpNumberError, sameDistrict, getApprovedRateForKw, nowIso, useSettings } from '@/lib/ula/workflow'
-import { CORRECTION_FIELDS, areaOptions, mobileError } from '@/lib/ula/rules'
+import { CORRECTION_FIELDS, areaOptions, mobileError, pendingDetails } from '@/lib/ula/rules'
 import type { Beneficiary, DistrictShareRecord, Lot, LotCorrectionRequest } from '@/lib/ula/types'
 
 const DS_STATUS_OPTS = ['Pending', 'Partial', 'Received', 'Not Applicable'] as const
@@ -73,7 +73,13 @@ export function BeneficiaryFormModal({
     [b.sanctionedKw, settings, contract]
   )
 
-  const set = <K extends keyof Beneficiary>(k: K, v: Beneficiary[K]) => setB((x) => ({ ...x, [k]: v }))
+  const set = <K extends keyof Beneficiary>(k: K, v: Beneficiary[K]) => {
+    setB((x) => ({ ...x, [k]: v }))
+    setErrors(({ [k]: _fixed, ...rest }) => rest)
+  }
+  // Name, address and kW are not in the portal list: they may wait for the survey, but cannot be emptied again
+  const mayWait = (k: 'name' | 'address' | 'sanctionedKw') => !initial || !String(initial[k] || '').trim() || initial[k] === 0
+  const pending = pendingDetails(b)
   const updateDs = (patch: Partial<DistrictShareRecord>) => {
     setDs((prev) => {
       const next = { ...prev, ...patch }
@@ -109,8 +115,8 @@ export function BeneficiaryFormModal({
         all.some((x) => x.id !== b.id && (x.appNo || '').trim().toLowerCase() === b.appNo.trim().toLowerCase())
       )
         e.appNo = 'This PM Surya Ghar application number already exists'
-      if (!b.name.trim()) e.name = 'Required'
-      if (!b.address.trim()) e.address = 'Required'
+      if (!b.name.trim() && !mayWait('name')) e.name = 'Required'
+      if (!b.address.trim() && !mayWait('address')) e.address = 'Required'
       const badMobile = mobileError(b.mobile)
       if (badMobile) e.mobile = badMobile
       // A wrong value already on record can stay while other details are edited; a new one must be right
@@ -119,7 +125,7 @@ export function BeneficiaryFormModal({
         const bad = bpNumberError(b.consumerNo) || (owner ? `This BP number already exists on ${owner.name} (${owner.appNo})` : null)
         if (bad) e.consumerNo = bad
       }
-      if ((!initial || b.sanctionedKw !== initial.sanctionedKw) && !ALLOWED_KW.includes(b.sanctionedKw)) e.sanctionedKw = `Only ${ALLOWED_KW.join(' kW or ')} kW is allowed`
+      if (!(mayWait('sanctionedKw') && !b.sanctionedKw) && (!initial || b.sanctionedKw !== initial.sanctionedKw) && !ALLOWED_KW.includes(b.sanctionedKw)) e.sanctionedKw = `Only ${ALLOWED_KW.join(' kW or ')} kW is allowed`
     }
     if (!b.district.trim()) e.district = 'Required'
     else if ((!initial || b.district !== initial.district) && !sameDistrict(b.district, lot.district)) e.district = `Must be the lot district (${lot.district})`
@@ -152,7 +158,7 @@ export function BeneficiaryFormModal({
           id: newId('COR'),
           type: isEditing ? 'edit' : 'add',
           beneficiaryId: initial?.id,
-          beneficiaryLabel: `${b.name} (${b.appNo})`,
+          beneficiaryLabel: `${b.name || 'Name pending'} (${b.appNo})`,
           fieldChanges: changes,
           reason: correctionReason.trim(),
           requestedBy: user,
@@ -165,7 +171,6 @@ export function BeneficiaryFormModal({
         }))
         if (ok) {
           toast(`Correction request submitted for authorized approval.`, 'success')
-          logActivity(user, 'Lot', lot.id, `Submitted correction request for ${reqItem.beneficiaryLabel}`)
           onClose()
         }
         return
@@ -191,17 +196,7 @@ export function BeneficiaryFormModal({
       }
       const ok = await upsertAsync('beneficiaries', saved)
       if (ok) {
-        toast(isNew ? `${saved.name} added to ${lot.lotNo}` : `${saved.name} updated`, 'success')
-        logActivity(
-          user,
-          'Beneficiary',
-          saved.id,
-          isNew
-            ? `Added manually to ${lot.lotNo}`
-            : locked
-            ? 'Admin mapping / District Share updated'
-            : 'Details edited'
-        )
+        toast(isNew ? `${saved.name || saved.appNo} added to ${lot.lotNo}` : `${saved.name || saved.appNo} updated`, 'success')
         onClose()
       }
     } finally {
@@ -267,7 +262,7 @@ export function BeneficiaryFormModal({
           />
           <TextField
             label="Beneficiary name"
-            required
+            required={!mayWait('name')}
             value={b.name}
             onChange={(v) => set('name', v)}
             error={errors.name}
@@ -292,7 +287,7 @@ export function BeneficiaryFormModal({
           <div>
             <NumberField
               label="Sanctioned kW"
-              required
+              required={!mayWait('sanctionedKw')}
               value={b.sanctionedKw}
               onChange={(v) => set('sanctionedKw', v)}
               error={errors.sanctionedKw}
@@ -308,7 +303,7 @@ export function BeneficiaryFormModal({
           </div>
           <TextField
             label="Address"
-            required
+            required={!mayWait('address')}
             span2
             value={b.address}
             onChange={(v) => set('address', v)}
@@ -317,6 +312,8 @@ export function BeneficiaryFormModal({
           />
         </div>
       </FormSection>
+
+      {pending.length > 0 && !locked && <NoteBanner>{pending.join(', ')} can stay blank now. The survey cannot be submitted until they are filled.</NoteBanner>}
 
       <FormSection title="Administrative mapping">
         <div className="form-grid">

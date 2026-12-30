@@ -2,19 +2,20 @@
 
 import React, { useMemo, useState } from 'react'
 import { Search, Pencil, Save, Plus, Trash2, Radio, Download } from 'lucide-react'
-import { PageHeader, MiniStat, EmptyBlock, Chip, Modal, DateField, NumberField, TextField, FormSection, NoteBanner, usePaged, Pager, reportSave, toast, useUserName } from '../ui'
+import { PageHeader, MiniStat, EmptyBlock, Chip, Modal, DateField, NumberField, TextField, FormSection, NoteBanner, usePaged, Pager, reportSave, toast } from '../ui'
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
 import { useBeneficiaries, useLotMap } from '@/lib/ula/data'
-import { useCollection, upsert, logActivity } from '@/lib/ula/storage'
+import { useCollection, upsert } from '@/lib/ula/storage'
 import { fmtDate, fmtDateTime, hoursSince, daysBetween, today, downloadCsv } from '@/lib/ula/workflow'
+import { monitoringError } from '@/lib/ula/rules'
 import type { Beneficiary, MonitoringRecord } from '@/lib/ula/types'
 
 const NOT_REPORTING_HOURS = 24
 const SIM_ALERT_DAYS = 15
 
-// Not reporting: no data for 24 h — since the last data point, or since installation if none has arrived yet.
+// Not reporting: no data for 24 h from a commissioned site, since the last data point or since commissioning (N-34).
 function flags(m: MonitoringRecord | undefined, b: Beneficiary) {
-  const since = m?.lastDataAt || b.installation?.installedAt || ''
+  const since = b.commissioning?.commissionedDate ? m?.lastDataAt || b.commissioning.commissionedDate : ''
   const notReporting = !!since && hoursSince(since) > NOT_REPORTING_HOURS
   const simDays = m?.simExpiry ? daysBetween(today(), m.simExpiry) : null
   const simDue = simDays !== null && simDays <= SIM_ALERT_DAYS
@@ -163,7 +164,6 @@ export function MonitoringView() {
 }
 
 function MonitoringModal({ b, initial, onClose }: { b: Beneficiary; initial: MonitoringRecord; onClose: () => void }) {
-  const user = useUserName()
   const [m, setM] = useState<MonitoringRecord>(initial)
   // datetime-local wants YYYY-MM-DDTHH:mm in local time
   const toLocal = (iso: string) => {
@@ -175,14 +175,10 @@ function MonitoringModal({ b, initial, onClose }: { b: Beneficiary; initial: Mon
   }
 
   const save = () => {
-    if (m.firstDataAt && m.firstDataAt > today()) return toast('First data date cannot be in the future', 'error')
-    if (m.lastDataAt && new Date(m.lastDataAt).getTime() > Date.now() + 60_000) return toast('Last data time cannot be in the future', 'error')
-    if (m.firstDataAt && m.lastDataAt && m.lastDataAt.slice(0, 10) < m.firstDataAt) return toast('Last data cannot be before first data', 'error')
-    if (m.generation.some((g) => !/^\d{4}-\d{2}$/.test(g.month) || g.kwh < 0)) return toast('Each generation row needs a month and non-negative kWh', 'error')
-    if (new Set(m.generation.map((g) => g.month)).size !== m.generation.length) return toast('Duplicate month in generation entries', 'error')
+    const bad = monitoringError(m)
+    if (bad) return toast(bad, 'error')
     const rec = { ...m, id: b.id, generation: [...m.generation].sort((a, c) => c.month.localeCompare(a.month)) }
     if (reportSave(upsert('monitoring', rec), `Monitoring data saved for ${b.name}`)) {
-      logActivity(user, 'Beneficiary', b.id, 'Monitoring data updated')
       onClose()
     }
   }
@@ -230,7 +226,7 @@ function MonitoringModal({ b, initial, onClose }: { b: Beneficiary; initial: Mon
             <div key={i} className="form-grid" style={{ gridTemplateColumns: '1fr 1fr auto', alignItems: 'end' }}>
               <label className="field">
                 <span>Month</span>
-                <input type="month" value={g.month} onChange={(e) => setM({ ...m, generation: m.generation.map((x, j) => (j === i ? { ...x, month: e.target.value } : x)) })} />
+                <input type="month" max={today().slice(0, 7)} value={g.month} onChange={(e) => setM({ ...m, generation: m.generation.map((x, j) => (j === i ? { ...x, month: e.target.value } : x)) })} />
               </label>
               <NumberField label="kWh" value={g.kwh} min={0} onChange={(v) => setM({ ...m, generation: m.generation.map((x, j) => (j === i ? { ...x, kwh: v } : x)) })} />
               <button type="button" className="action-icon-btn danger" title="Remove" onClick={() => setM({ ...m, generation: m.generation.filter((_, j) => j !== i) })}>

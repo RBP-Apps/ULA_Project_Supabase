@@ -18,8 +18,7 @@ import {
   usePaged,
   Pager,
   confirmAction,
-  toast,
-  useUserName,
+  toast,
   FileChip,
   SerialBadge,
   RegDateCell,
@@ -27,10 +26,10 @@ import {
   matchesRegDate,
 } from '../ui'
 import { useLots, usePurchaseOrders, useItems, useWarehouses, useContractSerial } from '@/lib/ula/data'
-import { getById, upsertAsync, upsertManyAsync, removeAsync, newId, nextNumber, logActivity } from '@/lib/ula/storage'
+import { getById, upsertAsync, upsertManyAsync, removeAsync, newId, nextNumber } from '@/lib/ula/storage'
 import { today, indiaToday, fmtDate, fmtInr, daysBetween, downloadCsv } from '@/lib/ula/workflow'
 import type { PurchaseOrder, StockMove } from '@/lib/ula/types'
-import { calledInspectionDate, firstError, grnDateError, purchaseErrors } from '@/lib/ula/rules'
+import { calledInspectionDate, firstError, grnDateError, linesError, purchaseErrors, wholeQtyError } from '@/lib/ula/rules'
 import { isOpenPo } from './stock'
 import { DynamicSelect } from '../DynamicSelect'
 
@@ -45,7 +44,6 @@ export function PurchaseOrdersTab() {
   const pos = usePurchaseOrders()
   const lots = useLots()
   const cSerial = useContractSerial()
-  const user = useUserName()
   const [q, setQ] = useState('')
   const [status, setStatus] = useState('')
   const [lotF, setLotF] = useState('')
@@ -89,20 +87,17 @@ export function PurchaseOrdersTab() {
     setBusy(false)
     if (!ok) return
     toast(`${poNo} raised on ${p.vendor}`, 'success')
-    logActivity(user, 'PurchaseOrder', p.id, `${prNo} converted to ${poNo}`)
   }
 
   const cancel = async (p: PurchaseOrder) => {
     if (!confirmAction(`Cancel ${p.poNo}?`)) return
     if (!(await upsertAsync<PurchaseOrder>('purchaseOrders', { ...p, status: 'Cancelled' }))) return
     toast(`${p.poNo} cancelled`, 'success')
-    logActivity(user, 'PurchaseOrder', p.id, 'Cancelled')
   }
   const del = async (p: PurchaseOrder) => {
     if (!confirmAction(`Delete request ${p.poNo}?`)) return
     if (!(await removeAsync('purchaseOrders', p.id))) return
     toast(`${p.poNo} deleted`, 'success')
-    logActivity(user, 'PurchaseOrder', p.id, 'Request deleted')
   }
 
   return (
@@ -267,7 +262,6 @@ function atRisk(p: PurchaseOrder, t: string) {
 export function PoFormModal({ initial, onClose }: { initial: PurchaseOrder; onClose: () => void }) {
   const lots = useLots()
   const items = useItems()
-  const user = useUserName()
   const [p, setP] = useState<PurchaseOrder>(initial)
   const raised = p.status !== 'Requested'
   const [saving, setSaving] = useState(false)
@@ -283,9 +277,10 @@ export function PoFormModal({ initial, onClose }: { initial: PurchaseOrder; onCl
     if (!lines.length) return toast('Add at least one item line', 'error')
     if (lines.some((l) => !(l.qty > 0))) return toast('Every line needs a quantity greater than 0', 'error')
     if (new Set(lines.map((l) => l.itemCode)).size !== lines.length) return toast('Each item can appear once', 'error')
+    const badLine = linesError(lines, initial.id ? initial.lines : undefined, items)
+    if (badLine) return toast(badLine, 'error')
     if (lines.some((l) => l.rate < 0)) return toast('Rate cannot be negative', 'error')
     if (raised && (!p.vendor.trim() || !p.expectedDate || lines.some((l) => !(l.rate > 0)))) return toast('A raised PO needs vendor, expected date and rates', 'error')
-    const isNew = !p.id
     const saved: PurchaseOrder = {
       ...p,
       lines,
@@ -300,7 +295,6 @@ export function PoFormModal({ initial, onClose }: { initial: PurchaseOrder; onCl
     if (!ok) return
     // A new request gets its number from the database
     toast(`${getById<PurchaseOrder>('purchaseOrders', saved.id)?.poNo || 'Purchase request'} saved`, 'success')
-    logActivity(user, 'PurchaseOrder', saved.id, isNew ? 'Purchase request created' : 'Edited')
     onClose()
   }
 
@@ -351,7 +345,6 @@ export function PoFormModal({ initial, onClose }: { initial: PurchaseOrder; onCl
 }
 
 function InspectionModal({ po, mode, onClose }: { po: PurchaseOrder; mode: 'call' | 'result'; onClose: () => void }) {
-  const user = useUserName()
   const [calledAt, setCalledAt] = useState(po.inspection?.calledAt || indiaToday())
   const called = calledInspectionDate(po.inspection)
   const [date, setDate] = useState(called)
@@ -366,7 +359,7 @@ function InspectionModal({ po, mode, onClose }: { po: PurchaseOrder; mode: 'call
   const errors = date ? purchaseErrors(next, po) : {}
   const dateError = errors.inspectionDate
 
-  const persist = async (message: string, action: string) => {
+  const persist = async (message: string) => {
     if (saving) return
     const invalid = errors.noticeDate || dateError
     if (invalid) return toast(invalid, 'error')
@@ -375,7 +368,6 @@ function InspectionModal({ po, mode, onClose }: { po: PurchaseOrder; mode: 'call
     setSaving(false)
     if (!ok) return
     toast(message, 'success')
-    logActivity(user, 'PurchaseOrder', po.id, action)
     onClose()
   }
 
@@ -383,15 +375,12 @@ function InspectionModal({ po, mode, onClose }: { po: PurchaseOrder; mode: 'call
     if (mode === 'call') {
       if (!calledAt || !date) return toast('Call date and inspection date are required', 'error')
       if (date < calledAt) return toast('Inspection date cannot be before the call date', 'error')
-      await persist(`Inspection called for ${po.poNo} on ${fmtDate(date)}`, `Pre-dispatch inspection called for ${date}`)
+      await persist(`Inspection called for ${po.poNo} on ${fmtDate(date)}`)
     } else {
       if (!result) return toast('Select the inspection result', 'error')
       if (!date) return toast('Inspection date is required', 'error')
       if (result === 'Failed' && !remarks.trim()) return toast('Give the reason for failure', 'error')
-      await persist(
-        result === 'Cleared' ? `${po.poNo} cleared — ready for GRN` : `${po.poNo} failed inspection; re-inspection needed`,
-        `Inspection ${result}${remarks ? `: ${remarks}` : ''}`
-      )
+      await persist(result === 'Cleared' ? `${po.poNo} cleared — ready for GRN` : `${po.poNo} failed inspection; re-inspection needed`)
     }
   }
 
@@ -430,7 +419,6 @@ function GrnModal({ po, onClose }: { po: PurchaseOrder; onClose: () => void }) {
   const pos = usePurchaseOrders()
   const items = useItems()
   const whs = useWarehouses()
-  const user = useUserName()
   const hasModules = po.lines.some((l) => items.find((i) => i.code === l.itemCode)?.category === 'Module')
   const [g, setG] = useState<NonNullable<PurchaseOrder['grn']>>({
     // If the stock of an earlier GRN was deleted, its number and certificates are used again
@@ -452,6 +440,8 @@ function GrnModal({ po, onClose }: { po: PurchaseOrder; onClose: () => void }) {
   g.received.forEach((r) => {
     const ordered = po.lines.find((l) => l.itemCode === r.itemCode)?.qty || 0
     if (r.qty < 0 || r.qty > ordered) missing.push(`${r.itemCode}: received must be 0–${ordered}`)
+    const bad = wholeQtyError(r.qty, items.find((i) => i.code === r.itemCode))
+    if (bad) missing.push(bad)
   })
   if (!g.received.some((r) => r.qty > 0)) missing.push('At least one received quantity')
   if (hasModules) {
@@ -483,7 +473,6 @@ function GrnModal({ po, onClose }: { po: PurchaseOrder; onClose: () => void }) {
     setPosting(false)
     if (!ok) return
     toast(`${g.grnNo} posted — ${moves.length} item(s) added to stock${short.length ? ' (PO short-closed)' : ''}`, 'success')
-    logActivity(user, 'PurchaseOrder', po.id, `GRN ${g.grnNo} posted${short.length ? `; short-closed (${shortText})` : ''}`)
     onClose()
   }
 

@@ -2453,6 +2453,12 @@ body {
     border: 0;
     opacity: 0;
   }
+  .topbar .search-box:focus-within {
+    position: fixed;
+    top: 9px;
+    width: auto !important;
+    justify-content: flex-start;
+  }
   .topbar .search-box:focus-within input {
     width: 100%;
     opacity: 1;
@@ -2551,4 +2557,27 @@ body {
   line-height: 1.4;
   color: #1e293b;
   overflow-wrap: anywhere;
+}
+
+/* A site from the portal list without a name yet */
+td strong:empty::before { content: 'Name pending'; font-weight: 500; opacity: .65; }
+
+/* Phone: the work list comes before the count cards (test report point 27) */
+@media (max-width: 767px) {
+  .page-wrap.work-first { display: flex; flex-direction: column; }
+  .page-wrap.work-first > .mini-stats { order: 1; margin-top: 16px; }
+  .content-scroll:has(> .work-first) { display: flex; flex-direction: column; }
+  .content-scroll:has(> .work-first) > * { flex-shrink: 0; }
+  .content-scroll:has(> .work-first) > .swg-banner { order: 1; }
+  /* The alert keeps its title, reason and button; the rest is on the dashboard */
+  .content-scroll:has(> .work-first) .pf-meta,
+  .content-scroll:has(> .work-first) .pf-missing { display: none; }
+}
+
+.page-heading button { white-space: nowrap; }
+
+/* Guidance: module list beside the text, above it on small screens */
+.primary-grid.guidance-grid { grid-template-columns: minmax(280px, 340px) minmax(0, 1fr); gap: 18px; }
+@media (max-width: 900px) {
+  .primary-grid.guidance-grid { grid-template-columns: minmax(0, 1fr); }
 }

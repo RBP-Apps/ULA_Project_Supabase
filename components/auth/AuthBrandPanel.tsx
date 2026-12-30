@@ -88,7 +88,7 @@ export function AuthBrandPanel() {
         {/* Footer Authority */}
         <div className="auth-brand-footer">
           <Building2 className="w-4 h-4 text-slate-400" />
-          <span>Chhattisgarh State Power Distribution Company Limited (CSPDCL)</span>
+          <span>RBP Energy (India) Pvt. Ltd.</span>
         </div>
       </div>
     </aside>

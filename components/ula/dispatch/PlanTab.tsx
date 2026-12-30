@@ -5,10 +5,10 @@ import { Plus, Save, CheckCircle2, Trash2, Pencil, Truck, Search } from 'lucide-
 import { Modal, TextField, DateField, SelectField, TextArea, FormSection, EmptyBlock, Chip, GateBox, NoteBanner, usePaged, Pager, confirmAction, reportSave, toast, useUserName, useUserId, SerialBadge, RegDateCell } from '../ui'
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
 import { useDispatches, useLots, useBeneficiaries, useIps, useWarehouses, useContracts, useContractSerial, updateBeneficiaries, updateBeneficiariesAsync } from '@/lib/ula/data'
-import { upsertAsync, remove, newId, nextNumber, logActivity } from '@/lib/ula/storage'
+import { getById, upsertAsync, remove, newId, nextNumber } from '@/lib/ula/storage'
 import { stageOf, today, fmtDate, fmtDateTime, nowIso } from '@/lib/ula/workflow'
 import type { Dispatch, Lot } from '@/lib/ula/types'
-import { dispatchBlockers, ownRecordError } from '@/lib/ula/rules'
+import { dispatchBlockers, ownRecordError, planDateError } from '@/lib/ula/rules'
 
 export function useDispatchGate() {
   const contracts = useContracts()
@@ -63,13 +63,12 @@ export function PlanTab() {
     if (!confirmAction(`Approve dispatch plan ${d.dispatchNo} (${d.beneficiaryIds.length} sites)? IP readiness must be confirmed.`)) return
     if (!(await upsertAsync<Dispatch>('dispatches', { ...d, status: 'Approved', approvedBy: user, approvedAt: nowIso() }))) return
     toast(`${d.dispatchNo} approved`, 'success')
-    logActivity(user, 'Dispatch', d.id, 'Plan approved by Project')
   }
 
   const del = (d: Dispatch) => {
     if (!confirmAction(`Delete dispatch plan ${d.dispatchNo}? Its sites return to the planning queue.`)) return
-    const ok = updateBeneficiaries(d.beneficiaryIds, (b) => (b.dispatchedAt ? b : { ...b, dispatchId: null as unknown as undefined }), user, `Removed from plan ${d.dispatchNo}`) && remove('dispatches', d.id)
-    if (reportSave(ok, `${d.dispatchNo} deleted`)) logActivity(user, 'Dispatch', d.id, 'Plan deleted')
+    const ok = updateBeneficiaries(d.beneficiaryIds, (b) => (b.dispatchedAt ? b : { ...b, dispatchId: null as unknown as undefined })) && remove('dispatches', d.id)
+    reportSave(ok, `${d.dispatchNo} deleted`)
   }
 
   return (
@@ -175,8 +174,6 @@ function PlanModal({ initial, onClose }: { initial: Dispatch; onClose: () => voi
   const bens = useBeneficiaries()
   const ips = useIps()
   const whs = useWarehouses()
-  const cSerial = useContractSerial()
-  const user = useUserName()
   const gate = useDispatchGate()
   const [d, setD] = useState<Dispatch>(initial)
   const [view, setView] = useState<string | null>(null)
@@ -190,22 +187,26 @@ function PlanModal({ initial, onClose }: { initial: Dispatch; onClose: () => voi
     const ids = new Set(bens.filter((b) => b.lotId === d.lotId && b.ipId).map((b) => b.ipId as string))
     return ips.filter((i) => ids.has(i.id))
   }, [bens, ips, d.lotId])
-  const g = gate(lot, d.beneficiaryIds)
+  // A site that has moved on or was dropped since the plan was made is not counted; it is not in the table either
+  const chosen = d.beneficiaryIds.filter((id) => eligible.some((b) => b.id === id))
+  const g = gate(lot, chosen)
   const [saving, setSaving] = useState(false)
+  const dateError = planDateError(d.plannedDate, initial.id ? initial.plannedDate : undefined)
 
   const save = async () => {
     if (saving) return
     const miss: string[] = []
     if (!d.lotId) miss.push('lot')
-    if (!lot?.materialReadyAt) miss.push('Material Ready for the lot')
+    if (lot && !lot.materialReadyAt) miss.push('Material Ready for the lot')
     if (!d.ipId) miss.push('IP')
     if (!d.warehouseId) miss.push('warehouse')
     if (!d.cluster.trim()) miss.push('cluster')
     if (!d.route.trim()) miss.push('route')
     if (!d.plannedDate) miss.push('planned date')
-    const ids = d.beneficiaryIds.filter((id) => eligible.some((b) => b.id === id))
+    const ids = chosen
     if (!ids.length) miss.push('at least one site')
     if (miss.length) return toast(`Required: ${miss.join(', ')}`, 'error')
+    if (dateError) return toast(dateError, 'error')
     const isNew = !d.id
     const saved: Dispatch = { ...d, beneficiaryIds: ids, id: d.id || newId('DSP'), dispatchNo: d.dispatchNo || nextNumber(dispatches.map((x) => x.dispatchNo), 'DSP') }
     const removed = initial.beneficiaryIds.filter((id) => !ids.includes(id))
@@ -213,13 +214,13 @@ function PlanModal({ initial, onClose }: { initial: Dispatch; onClose: () => voi
     setSaving(true)
     const ok =
       (await upsertAsync('dispatches', saved)) &&
-      (await updateBeneficiariesAsync(ids, (b) => ({ ...b, dispatchId: saved.id }), user, `Planned on ${saved.dispatchNo}`)) &&
-      (await updateBeneficiariesAsync(removed, (b) => ({ ...b, dispatchId: null as unknown as undefined }), user, `Removed from ${saved.dispatchNo}`))
+      (await updateBeneficiariesAsync(ids, (b) => ({ ...b, dispatchId: saved.id }))) &&
+      (await updateBeneficiariesAsync(removed, (b) => ({ ...b, dispatchId: null as unknown as undefined })))
     setSaving(false)
     if (!ok) setD((x) => ({ ...x, id: saved.id, dispatchNo: saved.dispatchNo })) // saving again completes the same plan
     else {
-      toast(`${saved.dispatchNo} ${isNew ? 'created' : 'updated'} — awaiting Project approval`, 'success')
-      logActivity(user, 'Dispatch', saved.id, isNew ? `Plan created (${ids.length} sites)` : 'Plan edited')
+      // The database gives the final number when two people save at the same time
+      toast(`${getById<Dispatch>('dispatches', saved.id)?.dispatchNo || saved.dispatchNo} ${isNew ? 'created' : 'updated'} — awaiting Project approval`, 'success')
       onClose()
     }
   }
@@ -236,7 +237,7 @@ function PlanModal({ initial, onClose }: { initial: Dispatch; onClose: () => voi
       footer={
         <>
           <span className="muted" style={{ fontSize: 11, marginRight: 'auto' }}>
-            {d.beneficiaryIds.length} site(s) selected
+            {chosen.length} site(s) selected
           </span>
           <button type="button" className="secondary-btn" onClick={onClose}>
             Cancel
@@ -258,7 +259,7 @@ function PlanModal({ initial, onClose }: { initial: Dispatch; onClose: () => voi
         />
         <SelectField label="Installation partner" required value={d.ipId} onChange={(v) => setD({ ...d, ipId: v, beneficiaryIds: [] })} options={ipOptions.map((i) => ({ value: i.id, label: i.name }))} hint={d.lotId && !ipOptions.length ? 'No sites of this lot are assigned to an IP yet (Work Orders)' : undefined} />
         <SelectField label="Dispatch from warehouse" required value={d.warehouseId} onChange={(v) => setD({ ...d, warehouseId: v })} options={whs.map((w) => ({ value: w.id, label: `${w.name} (${w.kind})` }))} />
-        <DateField label="Planned date" required value={d.plannedDate} onChange={(v) => setD({ ...d, plannedDate: v })} />
+        <DateField label="Planned date" required min={today()} error={dateError || undefined} value={d.plannedDate} onChange={(v) => setD({ ...d, plannedDate: v })} />
         <TextField label="Cluster" required value={d.cluster} onChange={(v) => setD({ ...d, cluster: v })} placeholder="e.g. Abhanpur block" />
         <TextField label="Route" required value={d.route} onChange={(v) => setD({ ...d, route: v })} placeholder="e.g. Raipur WH → Abhanpur → Gobra Nayapara" />
         <TextArea label="Remarks" span2 rows={2} value={d.remarks} onChange={(v) => setD({ ...d, remarks: v })} />
@@ -269,8 +270,8 @@ function PlanModal({ initial, onClose }: { initial: Dispatch; onClose: () => voi
         title={`Sites ready for dispatch (${eligible.length})`}
         aside={
           eligible.length > 0 && (
-            <button type="button" className="outline-btn btn-sm" onClick={() => setD({ ...d, beneficiaryIds: d.beneficiaryIds.length === eligible.length ? [] : eligible.map((b) => b.id) })}>
-              {d.beneficiaryIds.length === eligible.length ? 'Clear all' : 'Select all'}
+            <button type="button" className="outline-btn btn-sm" onClick={() => setD({ ...d, beneficiaryIds: chosen.length === eligible.length ? [] : eligible.map((b) => b.id) })}>
+              {chosen.length === eligible.length ? 'Clear all' : 'Select all'}
             </button>
           )
         }

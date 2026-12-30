@@ -219,6 +219,11 @@ function takeSaved<T extends { id: string }>(c: CollectionName, saved: T[] | und
   if (byId.size) setMemoryKey(COLLECTIONS[c], getAll<T>(c).map((r) => byId.get(r.id) || r))
 }
 
+/** Log entries the server wrote for this save, sent back to people who may read the log. */
+function takeActivity(entries: unknown) {
+  if (Array.isArray(entries) && entries.length) setMemoryKey(COLLECTIONS.activity, [...entries, ...getAll<{ id: string }>('activity')].slice(0, 500))
+}
+
 async function apiUpsert<T extends { id: string }>(
   c: CollectionName,
   record: T
@@ -234,6 +239,7 @@ async function apiUpsert<T extends { id: string }>(
     if (!res.ok) {
       return { ok: false, error: json.error || `Save failed (HTTP ${res.status})` }
     }
+    takeActivity(json.activity)
     return { ok: true, data: json.data as T }
   } catch (e: any) {
     return { ok: false, error: e?.message || 'Database connection failed.' }
@@ -256,6 +262,7 @@ async function apiUpsertMany<T extends { id: string }>(
     if (!res.ok) {
       return { ok: false, error: json.error || `Batch save failed (HTTP ${res.status})` }
     }
+    takeActivity(json.activity)
     return { ok: true, data: json.data as T[] }
   } catch (e: any) {
     return { ok: false, error: e?.message || 'Database connection failed.' }
@@ -272,6 +279,7 @@ async function apiDelete(c: CollectionName, id: string): Promise<{ ok: boolean; 
     if (!res.ok) {
       return { ok: false, error: json.error || `Delete failed (HTTP ${res.status})` }
     }
+    takeActivity(json.activity)
     return { ok: true }
   } catch (e: any) {
     return { ok: false, error: e?.message || 'Database connection failed.' }
@@ -599,20 +607,6 @@ export function useHydrated() {
 
 export function notifyChange() {
   emit()
-}
-
-/** Record a completed action. Nothing is logged when any database write of the same action failed. */
-export function logActivity(by: string, entity: string, entityId: string, action: string) {
-  void writesConfirmed().then(async (saved) => {
-    if (!saved) return
-    const entry = { id: newId('ACT'), at: new Date().toISOString(), by, entity, entityId, action }
-    const res = await apiUpsert('activity', entry)
-    if (!res.ok) {
-      console.error('Activity log API error:', res.error)
-      return
-    }
-    setMemoryKey(COLLECTIONS.activity, [res.data || entry, ...getAll<{ id: string }>('activity')].slice(0, 500))
-  })
 }
 
 export function clearAllUlaData() {

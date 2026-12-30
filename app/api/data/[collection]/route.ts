@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { dbDelete, dbInsert, dbRpc, dbSelect, dbSelectAll, dbUpsert } from '@/lib/server/supabase'
+import { dbDelete, dbRpc, dbSelect, dbSelectAll, dbUpsert } from '@/lib/server/supabase'
 import {
   canReadCollection,
   getAuthenticatedUser,
@@ -7,8 +7,9 @@ import {
 import { uniqueIdError, validateBeneficiaries } from '@/lib/server/beneficiary-checks'
 import { withPrivateFileLinks } from '@/lib/server/transforms'
 import { isManualEntry } from '@/lib/permissions'
-import { NEEDS_MIGRATION, NEEDS_MIGRATION_2, NEEDS_MIGRATION_3, applyRules, lockedListError } from '@/lib/server/rules'
-import { stockDateError } from '@/lib/ula/rules'
+import { NEEDS_MIGRATION, NEEDS_MIGRATION_2, NEEDS_MIGRATION_3, NEEDS_MIGRATION_4, applyRules, deleteError, lockedListError } from '@/lib/server/rules'
+import { changeEntries, removedEntries, writeLog } from '@/lib/server/activity'
+import { stockDateError, wholeQtyError } from '@/lib/ula/rules'
 import { hasForeignFile, signFileLinks, stripFileSignatures } from '@/lib/server/file-links'
 import { authoriseWrite, scopeForUser, writableColumns } from '@/lib/server/access'
 import {
@@ -61,6 +62,19 @@ function normalizeRowFromDb(collection: string, row: Record<string, any>): Recor
   const rec = fromDatabaseRecord<Record<string, any>>(row)
   if (collection === 'items' && rec.code && !rec.id) rec.id = rec.code
   return rec
+}
+
+/** Names what is repeated, from the unique rule the database refused (N-28). */
+function duplicateMessage(error: string): string {
+  if (/logger/i.test(error)) return 'This data logger ID is already registered on another site.'
+  if (/sim_no/i.test(error)) return 'This M2M SIM number is already registered on another site.'
+  if (/challan_code/i.test(error)) return 'This challan code is already used by another godown.'
+  if (/challan_no/i.test(error)) return 'This challan number is already used. Save again to get the next one.'
+  if (/lot_no/i.test(error)) return 'This lot number already exists.'
+  if (/app_no/i.test(error)) return 'This application number already exists on another site.'
+  if (/item_masters/i.test(error)) return 'This item code already exists.'
+  if (/invoice/i.test(error)) return 'This invoice number is already used.'
+  return 'This record already exists. Refresh the page and check before saving it again.'
 }
 
 /** Field logins see only their own sites, so another site's consumer is not named to them. */
@@ -129,7 +143,8 @@ export async function POST(
   }
 
   // Account roles are changed only through /api/users, which protects administrator accounts
-  if (READ_ONLY.has(collection) || collection === 'roles' || (collection !== 'activity' && !writableColumns(user, collection))) {
+  // and the activity log is written only by the server itself
+  if (READ_ONLY.has(collection) || collection === 'roles' || collection === 'activity' || !writableColumns(user, collection)) {
     return NextResponse.json(
       { error: `Permission denied: you are not authorized to modify ${collection}.` },
       { status: 403 }
@@ -151,22 +166,6 @@ export async function POST(
   }
 
   const table = TABLE_MAP[collection]
-
-  // The log is written by the server under the signed-in name, and entries are never overwritten
-  if (collection === 'activity') {
-    const entries = rawRecords.map((r) => ({
-      id: String(r.id || ''),
-      at: new Date().toISOString(),
-      by_user: user.name,
-      entity: String(r.entity || ''),
-      entity_id: String(r.entityId || ''),
-      action: String(r.action || ''),
-    }))
-    const ins = await dbInsert<any[]>(table, entries)
-    if (ins.error) return NextResponse.json({ error: ins.error }, { status: ins.status || 500 })
-    const saved = (ins.data || []).map((row) => normalizeRowFromDb(collection, row))
-    return NextResponse.json({ data: isBatch ? saved : saved[0] })
-  }
 
   // Server-side uniqueness validation for contract Package Code / Tender Ref
   if (collection === 'contracts') {
@@ -246,6 +245,9 @@ export async function POST(
         }
         const badDate = manual && String(next.date || '').slice(0, 10) !== String(posted.date || '').slice(0, 10) ? stockDateError(String(next.date || '')) : null
         if (badDate) return NextResponse.json({ error: badDate }, { status: 422 })
+        const item = await dbSelect<any[]>('item_masters', { query: `code=eq.${encodeURIComponent(String(next.item_code))}`, limit: 1 })
+        const badQty = Number(posted.qty) !== Number(next.qty) ? wholeQtyError(Number(next.qty), item.data?.[0]) : null
+        if (badQty) return NextResponse.json({ error: `${badQty}.` }, { status: 422 })
         edits.push({ id: posted.id, by: user.name, wasQty: Number(posted.qty), qty: next.qty, remarks: next.remarks ?? '', ...(manual ? { date: next.date, itemCode: next.item_code, warehouseId: next.warehouse_id, refType: next.ref_type } : {}) })
         continue
       }
@@ -287,6 +289,7 @@ export async function POST(
   }
 
   if (res.error) {
+    if (collection === 'ips' && /schema cache|column/i.test(res.error)) return NextResponse.json({ error: NEEDS_MIGRATION_4 }, { status: 400 })
     if (/collector_consent|gtp_number|drawing_number|challan_code/.test(res.error)) return NextResponse.json({ error: NEEDS_MIGRATION }, { status: 400 })
     if (/maker_ids/.test(res.error)) return NextResponse.json({ error: NEEDS_MIGRATION_3 }, { status: 400 })
     if (/site_values|'block' column|"block"/.test(res.error)) return NextResponse.json({ error: NEEDS_MIGRATION_2 }, { status: 400 })
@@ -328,23 +331,19 @@ export async function POST(
         { status: 409 }
       )
     }
-    if (/23505|duplicate key|uq_beneficiaries_logger_id|uq_beneficiaries_sim_no/i.test(res.error)) {
-      return NextResponse.json(
-        {
-          error:
-            collection === 'contracts'
-              ? 'Duplicate contract identifier or Package Code already exists in the database.'
-              : 'Duplicate M2M SIM number or Data Logger ID already exists in the database. Each value must be unique.',
-        },
-        { status: 409 }
-      )
+    if (/23505|duplicate key/i.test(res.error)) return NextResponse.json({ error: duplicateMessage(res.error) }, { status: 409 })
+    if (/schema cache|column .*(does not exist|not find)/i.test(res.error)) {
+      console.error('[api/data] column missing', collection, res.error)
+      return NextResponse.json({ error: 'Not saved: the database does not have a field that this record uses. Ask the administrator to check that all database updates have been run.' }, { status: 400 })
     }
     return NextResponse.json({ error: res.error }, { status: res.status || 500 })
   }
 
+  const activity = await writeLog(user, changeEntries(collection, res.data || [], stored))
   const saved = signFileLinks(user, [...(res.data || []), ...repeated].map((row) => normalizeRowFromDb(collection, row)))
   return NextResponse.json({
     success: true,
+    ...(canReadCollection(user, 'activity') ? { activity } : {}),
     data: isBatch ? saved : saved[0] ?? rawRecords[0],
     savedCount: saved.length || rawRecords.length,
     syncedAt: new Date().toISOString(),
@@ -413,6 +412,9 @@ export async function DELETE(
     }
   }
 
+  const kept = await deleteError(collection, filterQuery)
+  if (kept) return NextResponse.json({ error: kept }, { status: 409 })
+
   const res = await dbDelete<any[]>(table, filterQuery)
   if (res.error) {
     if (/23503|foreign key constraint/i.test(res.error)) {
@@ -439,8 +441,10 @@ export async function DELETE(
     )
   }
 
+  const activity = await writeLog(user, removedEntries(collection, res.data || []))
   return NextResponse.json({
     success: true,
+    ...(canReadCollection(user, 'activity') ? { activity } : {}),
     deletedCount,
     syncedAt: new Date().toISOString(),
   })

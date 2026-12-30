@@ -6,25 +6,7 @@ import { AuthProvider } from '@/lib/auth-context'
 
 export const metadata: Metadata = {
   title: 'SuryaSetu · CSPDCL ULA Control Room',
-  description: 'Government project execution control system for CSPDCL ULA solar projects.',
-  generator: 'v0.app',
-  icons: {
-    icon: [
-      {
-        url: '/icon-light-32x32.png',
-        media: '(prefers-color-scheme: light)',
-      },
-      {
-        url: '/icon-dark-32x32.png',
-        media: '(prefers-color-scheme: dark)',
-      },
-      {
-        url: '/icon.svg',
-        type: 'image/svg+xml',
-      },
-    ],
-    apple: '/apple-icon.png',
-  },
+  description: 'Project control system of RBP Energy (India) Pvt. Ltd. for the CSPDCL ULA solar project.',
 }
 
 export const viewport: Viewport = {

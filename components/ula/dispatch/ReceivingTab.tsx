@@ -1,12 +1,14 @@
 'use client'
 
 import React, { useMemo, useState } from 'react'
-import { PackageCheck, Save } from 'lucide-react'
-import { Modal, TextField, CheckField, PhotoList, EmptyBlock, Chip, NoteBanner, usePaged, Pager, toast, useUserName, SerialBadge, RegDateCell } from '../ui'
-import { useDispatches, useLots, useBeneficiaries, useIps, useContractSerial } from '@/lib/ula/data'
-import { patchAsync, upsertManyAsync, logActivity } from '@/lib/ula/storage'
+import { PackageCheck, Plus, Save, Trash2 } from 'lucide-react'
+import { Modal, TextField, NumberField, SelectField, CheckField, PhotoList, EmptyBlock, Chip, NoteBanner, usePaged, Pager, toast, useUserName, SerialBadge, RegDateCell } from '../ui'
+import { useBomTemplates, useDispatches, useItems, useLots, useBeneficiaries, useIps, useContractSerial } from '@/lib/ula/data'
+import { patchAsync, upsertManyAsync } from '@/lib/ula/storage'
 import { fmtDateTime, hoursSince, nowIso, useSettings } from '@/lib/ula/workflow'
+import { receiptError, receiptText, type ReceiptLine } from '@/lib/ula/rules'
 import type { Beneficiary, Dispatch, FileRef } from '@/lib/ula/types'
+import { bomForSites } from '../material/stock'
 
 export function ReceivingTab() {
   const dispatches = useDispatches()
@@ -103,27 +105,34 @@ export function ReceivingTab() {
 
 interface Draft {
   ack: boolean
-  shortage: string
-  damage: string
+  lines: ReceiptLine[]
   photos: FileRef[]
 }
 
 function ReceiveModal({ dispatch, onClose }: { dispatch: Dispatch; onClose: () => void }) {
   const bens = useBeneficiaries()
   const user = useUserName()
+  const boms = useBomTemplates()
+  const items = useItems()
   const sites = useMemo(() => dispatch.beneficiaryIds.map((id) => bens.find((b) => b.id === id)).filter(Boolean) as Beneficiary[], [dispatch.beneficiaryIds, bens])
   const pending = sites.filter((b) => !b.received)
-  const [drafts, setDrafts] = useState<Record<string, Draft>>(() => Object.fromEntries(pending.map((b) => [b.id, { ack: false, shortage: '', damage: '', photos: [] }])))
+  const [drafts, setDrafts] = useState<Record<string, Draft>>(() => Object.fromEntries(pending.map((b) => [b.id, { ack: false, lines: [], photos: [] }])))
   const set = (id: string, p: Partial<Draft>) => setDrafts((d) => ({ ...d, [id]: { ...d[id], ...p } }))
 
+  const sentTo = (b: Beneficiary) => bomForSites([b], boms).lines
+  const setLine = (id: string, n: number, p: Partial<ReceiptLine>) => set(id, { lines: drafts[id].lines.map((l, i) => (i === n ? { ...l, ...p } : l)) })
   const [saving, setSaving] = useState(false)
 
   const save = async () => {
     if (saving) return
     const chosen = pending.filter((b) => drafts[b.id]?.ack)
     if (!chosen.length) return toast('Tick at least one site to acknowledge', 'error')
-    const bad = chosen.find((b) => drafts[b.id].damage.trim() && !drafts[b.id].photos.length)
-    if (bad) return toast(`${bad.appNo}: damage reported — add damage photos`, 'error')
+    for (const b of pending) {
+      const d = drafts[b.id]
+      if (!d.ack && d.lines.length) return toast(`${b.appNo}: tick "Material received" to save its shortage or damage`, 'error')
+      const bad = d.ack && receiptError(d, sentTo(b))
+      if (bad) return toast(`${b.appNo}: ${bad}`, 'error')
+    }
     const at = nowIso()
     const allDone = pending.length === chosen.length
     setSaving(true)
@@ -131,15 +140,10 @@ function ReceiveModal({ dispatch, onClose }: { dispatch: Dispatch; onClose: () =
       // The vehicle is marked received only after every site receipt is saved: the server checks them
       const records = chosen.map((b) => {
         const d = drafts[b.id]
-        return { ...b, updatedAt: at, received: { at, by: user, shortage: d.shortage.trim(), damage: d.damage.trim(), photos: d.photos } }
+        return { ...b, updatedAt: at, received: { at, by: user, shortage: receiptText(d.lines, 'Shortage'), damage: receiptText(d.lines, 'Damage'), lines: d.lines, photos: d.photos } }
       })
       if (!(await upsertManyAsync<Beneficiary>('beneficiaries', records))) return
-      for (const { id, received } of records) {
-        const issues = [received.shortage && `shortage: ${received.shortage}`, received.damage && `damage: ${received.damage}`].filter(Boolean).join('; ')
-        logActivity(user, 'Beneficiary', id, `Material received from ${dispatch.dispatchNo}${issues ? ` (${issues})` : ''}`)
-      }
       if (allDone && !(await patchAsync<Dispatch>('dispatches', dispatch.id, (x) => ({ ...x, status: 'Received', receivedAt: at })))) return
-      logActivity(user, 'Dispatch', dispatch.id, `Receipt acknowledged for ${chosen.length} site(s)${allDone ? ' — vehicle fully received' : ''}`)
       toast(allDone ? `${dispatch.dispatchNo} fully received` : `${chosen.length} site(s) acknowledged`, 'success')
       onClose()
     } finally {
@@ -208,11 +212,27 @@ function ReceiveModal({ dispatch, onClose }: { dispatch: Dispatch; onClose: () =
                 d && (
                   <div className="stack">
                     <CheckField label="Material received at site / store" checked={d.ack} onChange={(c) => set(b.id, { ack: c })} />
-                    <div className="form-grid">
-                      <TextField label="Shortage (if any)" value={d.shortage} onChange={(x) => set(b.id, { shortage: x })} placeholder="e.g. 1 DC cable roll short" />
-                      <TextField label="Damage (if any)" value={d.damage} onChange={(x) => set(b.id, { damage: x })} placeholder="e.g. module glass cracked" />
-                    </div>
-                    {(d.damage || d.shortage) && <PhotoList value={d.photos} onChange={(p) => set(b.id, { photos: p })} />}
+                    {d.lines.map((l, n) => (
+                      <div key={n} className="form-grid">
+                        <SelectField label="Problem" required value={l.kind} options={['Shortage', 'Damage']} onChange={(x) => setLine(b.id, n, { kind: (x || 'Shortage') as ReceiptLine['kind'] })} />
+                        <SelectField
+                          label="Material"
+                          required
+                          value={l.itemCode}
+                          options={(sentTo(b).length ? sentTo(b).map((x) => x.itemCode) : items.map((i) => i.code)).map((code) => ({ value: code, label: `${code} — ${items.find((i) => i.code === code)?.name || ''}` }))}
+                          onChange={(x) => setLine(b.id, n, { itemCode: x })}
+                        />
+                        <NumberField label="Quantity" required min={0} value={l.qty} onChange={(x) => setLine(b.id, n, { qty: x })} hint={l.itemCode && sentTo(b).length ? `Sent: ${sentTo(b).find((x) => x.itemCode === l.itemCode)?.qty ?? 0}` : undefined} />
+                        <TextField label="Note" value={l.note || ''} onChange={(x) => setLine(b.id, n, { note: x })} placeholder="e.g. glass cracked" />
+                        <button type="button" className="outline-btn btn-sm" style={{ justifySelf: 'start', alignSelf: 'end' }} onClick={() => set(b.id, { lines: d.lines.filter((_, i) => i !== n) })}>
+                          <Trash2 className="w-3 h-3" /> Remove
+                        </button>
+                      </div>
+                    ))}
+                    <button type="button" className="outline-btn btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => set(b.id, { ack: true, lines: [...d.lines, { kind: 'Shortage', itemCode: '', qty: 0 }] })}>
+                      <Plus className="w-3 h-3" /> Report shortage or damage
+                    </button>
+                    {d.lines.length > 0 && <PhotoList min={1} value={d.photos} onChange={(p) => set(b.id, { photos: p })} />}
                   </div>
                 )
               )}

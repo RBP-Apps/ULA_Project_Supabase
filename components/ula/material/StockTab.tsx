@@ -2,11 +2,11 @@
 
 import React, { useMemo, useState } from 'react'
 import { AlertTriangle, BellRing, Pencil, Plus, Save, Boxes, Trash2 } from 'lucide-react'
-import { Modal, NumberField, DateField, SelectField, TextArea, EmptyBlock, Chip, usePaged, Pager, reportSave, toast, useUserName } from '../ui'
+import { Modal, NumberField, DateField, SelectField, TextArea, EmptyBlock, Chip, confirmAction, usePaged, Pager, NoteBanner, toast } from '../ui'
 import { useStockMoves, useItems, useWarehouses, useStockMinLevels } from '@/lib/ula/data'
-import { upsertAsync, newId, logActivity } from '@/lib/ula/storage'
+import { upsertAsync, newId } from '@/lib/ula/storage'
 import { indiaToday, fmtDate, downloadCsv } from '@/lib/ula/workflow'
-import { stockDateError } from '@/lib/ula/rules'
+import { openingWarning, stockDateError, wholeQtyError } from '@/lib/ula/rules'
 import type { StockMove } from '@/lib/ula/types'
 import { balanceByItemWarehouse, lowStock, stockBalance } from './stock'
 import { DeleteEntryModal, EditEntryModal, MinLevelModal } from './StockRegisters'
@@ -216,10 +216,11 @@ function AdjustModal({ canAdjust, onClose }: { canAdjust: boolean; onClose: () =
   const moves = useStockMoves()
   const items = useItems()
   const whs = useWarehouses()
-  const user = useUserName()
   const [m, setM] = useState({ type: 'Opening' as 'Opening' | 'Adjustment', itemCode: '', warehouseId: whs.length === 1 ? whs[0].id : '', qty: 0, date: indiaToday(), reason: '' })
   const dateError = stockDateError(m.date)
   const [saving, setSaving] = useState(false)
+  const qtyError = wholeQtyError(m.qty, items.find((i) => i.code === m.itemCode))
+  const repeat = openingWarning({ id: '', refType: m.type, itemCode: m.itemCode, warehouseId: m.warehouseId }, moves)
   const current = m.itemCode && m.warehouseId ? stockBalance(moves, m.itemCode, m.warehouseId) : 0
 
   const save = async () => {
@@ -228,10 +229,13 @@ function AdjustModal({ canAdjust, onClose }: { canAdjust: boolean; onClose: () =
     if (!m.itemCode || !m.warehouseId) return toast('Item and warehouse are required', 'error')
     if (!m.qty) return toast('Quantity cannot be zero', 'error')
     if (m.type === 'Opening' && m.qty < 0) return toast('Opening stock must be positive', 'error')
+    if (qtyError) return toast(qtyError, 'error')
     if (!m.reason.trim()) return toast('Give a reason', 'error')
+    if (repeat && !confirmAction(`${repeat}\n\nRecord another opening entry of ${m.qty}? It is added to the stock.`)) return
     if (current + m.qty < 0) return toast(`Balance would become negative (current ${current})`, 'error')
     const safeRefType: StockMove['refType'] = m.type === 'Adjustment' ? 'Adjustment' : 'Opening'
-    const rec: StockMove = {
+    const rec: StockMove & { overrideReason?: string } = {
+      ...(repeat ? { overrideReason: m.reason.trim() } : {}),
       id: newId('SM'),
       date: m.date,
       itemCode: m.itemCode,
@@ -246,7 +250,6 @@ function AdjustModal({ canAdjust, onClose }: { canAdjust: boolean; onClose: () =
       const ok = await upsertAsync('stockMoves', rec)
       if (ok) {
         toast(`${safeRefType} of ${rec.qty} ${rec.itemCode} recorded`, 'success')
-        logActivity(user, 'Stock', rec.id, `${safeRefType} ${rec.qty} ${rec.itemCode}: ${rec.remarks}`)
         onClose()
       }
     } finally {
@@ -256,8 +259,7 @@ function AdjustModal({ canAdjust, onClose }: { canAdjust: boolean; onClose: () =
 
   return (
     <Modal
-      size="narrow"
-      title="Opening stock / adjustment"
+      title={canAdjust ? 'Opening stock / adjustment' : 'Opening stock'}
       onClose={onClose}
       onSubmit={() => void save()}
       footer={
@@ -271,12 +273,13 @@ function AdjustModal({ canAdjust, onClose }: { canAdjust: boolean; onClose: () =
         </>
       }
     >
+      {repeat && <NoteBanner>{repeat} For a correction use a stock count or an adjustment. To record it anyway, give the reason below.</NoteBanner>}
       <div className="form-grid">
         {canAdjust && <DynamicSelect category="stock_move_type" label="Type" required value={m.type} onChange={(v) => setM({ ...m, type: (v || 'Opening') as typeof m.type })} />}
         <DateField label="Date" required max={indiaToday()} error={dateError || undefined} value={m.date} onChange={(v) => setM({ ...m, date: v })} />
         <SelectField label="Item" required value={m.itemCode} onChange={(v) => setM({ ...m, itemCode: v })} options={items.map((i) => ({ value: i.code, label: `${i.code} — ${i.name}` }))} />
         <SelectField label="Warehouse" required value={m.warehouseId} onChange={(v) => setM({ ...m, warehouseId: v })} options={whs.map((w) => ({ value: w.id, label: w.name }))} />
-        <NumberField label="Quantity" required value={m.qty} onChange={(v) => setM({ ...m, qty: v })} hint={m.type === 'Adjustment' ? `Use a negative number to reduce. Current: ${current}` : `Current: ${current}`} />
+        <NumberField label="Quantity" required error={qtyError || undefined} value={m.qty} onChange={(v) => setM({ ...m, qty: v })} hint={m.type === 'Adjustment' ? `Use a negative number to reduce. Current: ${current}` : `Current: ${current}`} />
         <TextArea label="Reason" required span2 value={m.reason} onChange={(v) => setM({ ...m, reason: v })} rows={2} />
       </div>
     </Modal>

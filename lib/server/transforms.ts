@@ -83,6 +83,8 @@ export function fromDatabaseRecord<T>(record: Record<string, any>): T {
   const result: Record<string, any> = {}
   for (const [key, val] of Object.entries(withPrivateFileLinks(record))) {
     const camelKey = snakeToCamel(key)
+    // A text also has an `.at`, so a site without a receipt must not carry an empty text here
+    if (camelKey === 'received' && !val) continue
     result[camelKey] = val === null ? '' : val
   }
   return result as T

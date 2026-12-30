@@ -5,7 +5,7 @@ import { LoginForm } from '@/components/auth/LoginForm'
 
 export const metadata: Metadata = {
   title: 'Sign In · SuryaSetu CSPDCL ULA',
-  description: 'Sign in to access your CSPDCL ULA project execution workspace.',
+  description: 'Sign in to the project workspace of RBP Energy (India) Pvt. Ltd.',
 }
 
 export default function LoginPage() {

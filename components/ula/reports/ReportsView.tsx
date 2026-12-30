@@ -26,7 +26,7 @@ import {
   useDispatches,
 } from '@/lib/ula/data'
 import { useCollection } from '@/lib/ula/storage'
-import {
+import { indiaDay,
   ldLabel,
   STAGES,
   stageOf,
@@ -262,7 +262,7 @@ export function ReportsView() {
             <span className="rpt-kpi-icon"><ShieldAlert className="w-4 h-4" /></span>
           </div>
           <strong className="rpt-kpi-value">{fmtInrShort(hero.ldNet)}</strong>
-          <span className="rpt-kpi-hint">10% cap · after eligible refunds</span>
+          <span className="rpt-kpi-hint">{settings.sla.ldCapPercent}% cap · after eligible refunds</span>
         </button>
 
         <button
@@ -318,7 +318,7 @@ function StageReport() {
     return { groups: Array.from(groups.entries()).sort((a, b) => a[0].localeCompare(b[0])), totals, stageSites }
   }, [bens, lots, contracts, by])
   const totalKw = STAGES.reduce((a, s) => a + totals[s], 0)
-  const activeStages = STAGES.filter((s) => totals[s] > 0)
+  const activeStages = STAGES.filter((s) => stageSites[s] > 0)
 
   if (!bens.length) {
     return (
@@ -480,14 +480,14 @@ function LdReport() {
       />
 
       <div className="mini-stats">
-        <MiniStat label="Unfinished LD (live)" value={fmtInrShort(portfolio.applied)} tone={portfolio.applied ? 'bad' : 'good'} hint="Capped at 10% per contract" />
+        <MiniStat label="Unfinished LD (live)" value={fmtInrShort(portfolio.applied)} tone={portfolio.applied ? 'bad' : 'good'} hint={`Capped at ${settings.sla.ldCapPercent}% per contract`} />
         <MiniStat label="Total Accrued LD" value={fmtInrShort(portfolio.accrued)} tone={portfolio.accrued ? 'warn' : 'good'} hint="Incl. late finished sites" />
         <MiniStat label="Refund Eligible" value={fmtInrShort(portfolio.refundEligible)} tone="good" hint="Catch-up till 30 Apr 2027" />
         <MiniStat label="Net LD Liability" value={fmtInrShort(portfolio.net)} tone={portfolio.net ? 'bad' : 'good'} hint="Accrued − eligible refunds" />
       </div>
 
       <Section
-        title="Package-wise LD Breakdown (10% Cap Applied)"
+        title={`Package-wise LD Breakdown (${settings.sla.ldCapPercent}% Cap Applied)`}
         action={
           <CsvBtn
             disabled={!packages.length}
@@ -1111,7 +1111,7 @@ function ActivityReport() {
   const users = useMemo(() => Array.from(new Set(log.map((l) => l.by))).sort(), [log])
   const entities = useMemo(() => Array.from(new Set(log.map((l) => l.entity))).sort(), [log])
   const rows = log.filter((l) => {
-    const d = l.at.slice(0, 10)
+    const d = indiaDay(l.at)
     const t = q.toLowerCase()
     return (
       (!t || [l.action, l.entityId].some((x) => x.toLowerCase().includes(t))) &&

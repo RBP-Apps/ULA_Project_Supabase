@@ -25,6 +25,10 @@ export function indiaToday(): string {
   return new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10)
 }
 
+/** The date in India of a date or a time stamp. */
+export const indiaDay = (s?: string): string =>
+  !s ? '' : s.length <= 10 ? s : Number.isNaN(Date.parse(s)) ? s.slice(0, 10) : new Date(Date.parse(s) + 5.5 * 3_600_000).toISOString().slice(0, 10)
+
 export function toYmd(d: Date): string {
   const y = d.getFullYear()
   const m = String(d.getMonth() + 1).padStart(2, '0')
@@ -59,15 +63,15 @@ export function addWorkingDays(date: string, days: number): string {
 
 /** Whole days from a to b (b - a). */
 export function daysBetween(a: string, b: string): number {
-  const da = parseYmd(a.slice(0, 10))
-  const db = parseYmd(b.slice(0, 10))
+  const da = parseYmd(indiaDay(a))
+  const db = parseYmd(indiaDay(b))
   if (!da || !db) return 0
   return Math.round((db.getTime() - da.getTime()) / 86_400_000)
 }
 
 export function workingDaysBetween(a: string, b: string): number {
-  const da = parseYmd(a.slice(0, 10))
-  const db = parseYmd(b.slice(0, 10))
+  const da = parseYmd(indiaDay(a))
+  const db = parseYmd(indiaDay(b))
   if (!da || !db || db <= da) return 0
   let n = 0
   const d = new Date(da)
@@ -266,6 +270,12 @@ export const INSTALL_CHECKLIST = [
   'Data logger installed',
   'Danger and caution signage fixed',
 ]
+
+/** The approved design decides whether a site has a DC distribution box (point 25). Old designs do not say, so it stays needed. */
+export const dcdbNeeded = (b: Pick<Beneficiary, 'design'>) => b.design?.dcdb !== 'Not required'
+export const installChecklist = (b: Pick<Beneficiary, 'design'>) => (dcdbNeeded(b) ? INSTALL_CHECKLIST : INSTALL_CHECKLIST.filter((c) => c !== 'DCDB installed'))
+/** The stored name of a photo or check stays 'ACDB / DCDB'; only its wording changes for a site without a DCDB. */
+export const boxLabel = (name: string, b?: Pick<Beneficiary, 'design'>) => (b && !dcdbNeeded(b) ? name.replace('ACDB / DCDB', 'ACDB (no DCDB in the design)') : name)
 
 export const INSTALL_PHOTOS = [
   'Array (full view)',
@@ -498,7 +508,10 @@ export interface GateItem {
 export function surveyRequirements(b: Beneficiary): GateItem[] {
   const s = b.survey
   const photos = s.photos?.length || 0
+  // A site taken from the portal list may come without these (point 13)
+  const blank = [['Beneficiary name', b.name], ['Address', b.address], ['Sanctioned kW', b.sanctionedKw]].filter(([, v]) => !v)
   const items: GateItem[] = [
+    ...blank.map(([label]) => ({ label: String(label), done: false })),
     { label: 'Survey date', done: !!s.surveyDate && s.surveyDate.slice(0, 10) <= indiaToday() },
     { label: 'Roof type', done: !!s.roofType },
     { label: 'Usable roof area', done: Number(s.usableArea) > 0 },
@@ -572,7 +585,7 @@ export function photoLocationProblems(b: Beneficiary, settings?: Settings): stri
 export function installationGate(b: Beneficiary, settings?: Settings): string[] {
   const i = b.installation
   const m: string[] = []
-  INSTALL_CHECKLIST.forEach((c) => {
+  installChecklist(b).forEach((c) => {
     if (!i.checklist[c]) m.push(c)
   })
   const missingSerials = b.moduleSerials.filter((s) => !i.moduleSerialsScanned.includes(s))
@@ -585,9 +598,10 @@ export function installationGate(b: Beneficiary, settings?: Settings): string[] 
   if (!(i?.simNo || '').trim()) m.push('SIM number')
   if (!i.loggerLive) m.push('Data logger live confirmation')
   INSTALL_PHOTOS.forEach((p) => {
-    if (!i.photos[p]) m.push(`Photo: ${p}`)
+    if (!i.photos[p]) m.push(`Photo: ${boxLabel(p, b)}`)
   })
   if (!i.installReport) m.push('Installation report (signed)')
+  else if (sameFile(i.installReport, b.design?.simulationReport)) m.push('Installation report (signed): the simulation report was attached instead')
   if (!i.consumerSigned) m.push('Consumer signature on installation report')
   if (!(i.prReading > 0)) m.push('PR reading')
   if (!i.trainingDone) m.push('Consumer training')
@@ -596,6 +610,9 @@ export function installationGate(b: Beneficiary, settings?: Settings): string[] 
   m.push(...photoLocationProblems(b, settings))
   return m
 }
+
+const sameFile = (a?: { id: string; name: string; size: number }, b?: { id: string; name: string; size: number }) =>
+  Boolean(a && b && (a.id === b.id || (a.name === b.name && a.size === b.size)))
 
 /** With the purchase orders given, the DCR certificate must also exist in a GRN linked to the site. */
 export function portalGate(b: Beneficiary, pos?: PurchaseOrder[]): string[] {
@@ -863,8 +880,10 @@ export const isLotPastDue = (s: LotSummary) => s.overdue
 export const isLotAtRisk = (s: LotSummary) => !s.allCommissioned && (s.overdue || s.daysLeft <= LOT_RISK_DAYS)
 
 /** LD text for screens and reports. A late lot without an approved rate never shows as ₹0. */
-export function ldLabel(s: Pick<LotSummary, 'ldWeeks' | 'ldAmount' | 'unsupportedSites' | 'unsupportedKwList'>, fmt: (n: number) => string): string {
+export function ldLabel(s: Pick<LotSummary, 'ldWeeks' | 'ldAmount' | 'unsupportedSites' | 'unsupportedKwList'> & Partial<Pick<LotSummary, 'activeSites' | 'lot'>>, fmt: (n: number) => string): string {
   if (!s.ldWeeks) return '—'
+  // A late lot without sites has no value to charge LD on: that is missing data, not zero LD
+  if (s.activeSites === 0) return s.lot && !s.lot.contractId ? 'Contract and sites missing' : 'Sites missing'
   const missing = s.unsupportedSites ? `rate missing${s.unsupportedKwList.length ? ` for ${s.unsupportedKwList.join(', ')} kW` : ''}` : ''
   if (!s.ldAmount) return missing ? missing.charAt(0).toUpperCase() + missing.slice(1) : '—'
   return missing ? `${fmt(s.ldAmount)} + ${missing}` : fmt(s.ldAmount)
@@ -978,7 +997,7 @@ export function ldRefundTracker(summaries: LotSummary[], all: Beneficiary[], set
       reason = 'No later lot allotted in this package yet'
     } else if (!nextCompletedOn) {
       status = next.overdue ? 'Not eligible' : 'Awaiting next lot'
-      reason = next.overdue ? `Next lot ${next.lot.lotNo} is past its due date` : `Next lot ${next.lot.lotNo} due ${next.dueDate}`
+      reason = next.overdue ? `Next lot ${next.lot.lotNo} is past its due date` : `Next lot ${next.lot.lotNo} due ${fmtDate(next.dueDate)}`
     } else if (nextCompletedOn <= next.dueDate && nextCompletedOn <= LD_REFUND_DEADLINE) {
       status = 'Refund eligible'
       reason = `Next lot ${next.lot.lotNo} finished on time (${nextCompletedOn})`
@@ -1005,8 +1024,8 @@ export interface AnnexStep {
 
 export function annexGSteps(b: Beneficiary, sla: SlaConfig, asOf = today()): AnnexStep[] {
   const out: AnnexStep[] = []
-  const inst = b.installation.installedAt?.slice(0, 10)
-  const upload = b.portal.uploadedAt?.slice(0, 10)
+  const inst = indiaDay(b.installation.installedAt)
+  const upload = indiaDay(b.portal.uploadedAt)
   const insp = b.commissioning.inspectionDate
   const meter = b.commissioning.meterInstalledDate
   const comm = b.commissioning.commissionedDate

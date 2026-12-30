@@ -18,7 +18,7 @@ import {
   ChevronRight,
 } from 'lucide-react'
 import { useBeneficiaries, useContracts, useLots } from '@/lib/ula/data'
-import { fmtDate, jirComplete, stageOf, STAGE_ROUTE, useSettings } from '@/lib/ula/workflow'
+import { indiaDay, fmtDate, jirComplete, stageOf, STAGE_ROUTE, useSettings } from '@/lib/ula/workflow'
 import type { Beneficiary } from '@/lib/ula/types'
 import { Chip, ProgressBar } from '@/components/ula/ui'
 import { BeneficiaryDrawer } from '@/components/ula/BeneficiaryDrawer'
@@ -181,7 +181,7 @@ export function ContractBeneficiaryAnalytics() {
       const surveyStatus = getSurveyStatus(b)
       const work = getWorkMetrics(b, settings)
       const st = stageOf(b)
-      const lastUpdated = (
+      const lastUpdated = indiaDay(
         b.updatedAt ||
         b.commissioning?.commissionedDate ||
         b.portal?.uploadedAt ||
@@ -191,7 +191,7 @@ export function ContractBeneficiaryAnalytics() {
         b.survey?.surveyDate ||
         b.createdAt ||
         ''
-      ).slice(0, 10)
+      )
 
       rows.push({
         id: b.id,

@@ -2,10 +2,11 @@
 
 import React, { useMemo, useState } from 'react'
 import { Search, Save, Handshake } from 'lucide-react'
-import { EmptyBlock, Chip, FileChip, Modal, DateField, FileField, TextArea, NoteBanner, usePaged, Pager, reportSave, toast, useUserName } from '../ui'
+import { EmptyBlock, Chip, FileChip, Modal, DateField, FileField, TextArea, NoteBanner, usePaged, Pager, reportSave, toast } from '../ui'
 import { useLotMap } from '@/lib/ula/data'
-import { useCollection, upsert, logActivity } from '@/lib/ula/storage'
+import { useCollection, upsert } from '@/lib/ula/storage'
 import { fmtDate, today, daysBetween } from '@/lib/ula/workflow'
+import { handoverError } from '@/lib/ula/rules'
 import type { Beneficiary, HandoverRecord } from '@/lib/ula/types'
 import { addMonths } from './cmc-logic'
 
@@ -13,7 +14,6 @@ import { addMonths } from './cmc-logic'
 export function CmcHandover({ sites }: { sites: Beneficiary[] }) {
   const handovers = useCollection<HandoverRecord>('handovers')
   const lots = useLotMap()
-  const user = useUserName()
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState<'All' | 'Due' | 'Done' | 'Upcoming'>('All')
   const [edit, setEdit] = useState<{ b: Beneficiary; rec: HandoverRecord } | null>(null)
@@ -41,10 +41,9 @@ export function CmcHandover({ sites }: { sites: Beneficiary[] }) {
   const save = () => {
     if (!edit) return
     const { b, rec } = edit
-    if (!rec.warrantyDeedDate) return toast('Deed date is required', 'error')
-    if (!rec.deed) return toast('Upload the signed warranty transfer deed', 'error')
+    const bad = handoverError(rec, b)
+    if (bad) return toast(bad, 'error')
     if (reportSave(upsert('handovers', { ...rec, id: b.id }), `Handover recorded for ${b.name}`)) {
-      logActivity(user, 'Beneficiary', b.id, 'Warranty transfer deed recorded (CMC handover)')
       setEdit(null)
     }
   }
@@ -134,7 +133,7 @@ export function CmcHandover({ sites }: { sites: Beneficiary[] }) {
           }
         >
           {addMonths(edit.b.commissioning.commissionedDate, 60) > today() && <NoteBanner>The 5-year CMC for this site has not ended yet ({fmtDate(addMonths(edit.b.commissioning.commissionedDate, 60))}). Record early only if CSPDCL has approved it.</NoteBanner>}
-          <DateField label="Warranty transfer deed date" required value={edit.rec.warrantyDeedDate} max={today()} onChange={(v) => setEdit({ ...edit, rec: { ...edit.rec, warrantyDeedDate: v } })} />
+          <DateField label="Warranty transfer deed date" required value={edit.rec.warrantyDeedDate} min={edit.b.commissioning.commissionedDate} max={today()} onChange={(v) => setEdit({ ...edit, rec: { ...edit.rec, warrantyDeedDate: v } })} />
           <FileField label="Signed deed" required value={edit.rec.deed} onChange={(f) => setEdit({ ...edit, rec: { ...edit.rec, deed: f } })} />
           <TextArea label="Remarks" value={edit.rec.remarks} onChange={(v) => setEdit({ ...edit, rec: { ...edit.rec, remarks: v } })} />
         </Modal>

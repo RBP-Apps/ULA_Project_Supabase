@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useEffect, useState } from 'react'
-import { Save, Plus, Pencil, Trash2, Download, Upload, AlertTriangle, Database, Wand2, CloudUpload, Loader2, RefreshCw, HelpCircle } from 'lucide-react'
+import { Save, Plus, Pencil, Trash2, Download, Upload, AlertTriangle, Database, Wand2, Loader2, RefreshCw, HelpCircle } from 'lucide-react'
 import {
   PageHeader,
   Tabs,
@@ -15,14 +15,14 @@ import {
   NoteBanner,
   Chip,
   confirmAction,
-  reportSave,
   toast,
-  useUserName,
+  DateField,
+  FileField,
 } from '../ui'
 import { useIps, useWarehouses, useItems, useBomTemplates, useBeneficiaries, useWorkOrders, useDispatches, useStockMoves, usePurchaseOrders } from '@/lib/ula/data'
-import { upsert, upsertAsync, upsertMany, upsertManyAsync, remove, removeAsync, newId, logActivity, syncWithSupabase, useDbStatus } from '@/lib/ula/storage'
-import { useSettings, saveSettings, saveSettingsAsync, DEFAULT_SETTINGS, fmtInr, nowIso } from '@/lib/ula/workflow'
-import { challanCodeError, ITEM_UNITS, itemSerialWarning, itemUnitError, partnerRateError } from '@/lib/ula/rules'
+import { upsertAsync, upsertManyAsync, removeAsync, newId, syncWithSupabase, useDbStatus } from '@/lib/ula/storage'
+import { useSettings, saveSettingsAsync, DEFAULT_SETTINGS, fmtInr, nowIso } from '@/lib/ula/workflow'
+import { bomError, challanCodeError, ITEM_UNITS, itemSerialWarning, itemUnitError, nameTaken, partnerErrors, partnerRateError, settingsError, type FieldErrors } from '@/lib/ula/rules'
 import type { Settings, SlaConfig, InstallationPartner, Warehouse, ItemMaster, BomTemplate } from '@/lib/ula/types'
 import { DynamicSelect } from '../DynamicSelect'
 import { DropdownManagementTab } from './DropdownManagementTab'
@@ -105,22 +105,15 @@ const SLA_FIELDS: { key: keyof SlaConfig; label: string; hint: string }[] = [
 
 function GeneralTab() {
   const settings = useSettings()
-  const user = useUserName()
   const [s, setS] = useState<Settings>(settings)
   const [saving, setSaving] = useState(false)
   useEffect(() => setS(settings), [settings])
 
   const save = async () => {
-    if (s.rateCard.some((r) => !(r.kw > 0) || !(r.rate > 0))) {
-      toast('Every rate card row needs kW and rate greater than 0.', 'error')
-      return
-    }
+    const bad = settingsError(s)
+    if (bad) return toast(bad, 'error')
     if (new Set(s.rateCard.map((r) => r.kw)).size !== s.rateCard.length) {
       toast('Rate card has duplicate kW rows.', 'error')
-      return
-    }
-    if (Object.values(s.sla).some((v) => !(Number(v) >= 0))) {
-      toast('SLA values must be zero or more.', 'error')
       return
     }
 
@@ -129,7 +122,6 @@ function GeneralTab() {
       const ok = await saveSettingsAsync(s)
       if (ok) {
         toast('Settings saved successfully to database!', 'success')
-        logActivity(user, 'Settings', 'settings', 'General settings updated')
       } else {
         toast('Failed to save settings to database.', 'error')
       }
@@ -153,7 +145,7 @@ function GeneralTab() {
               </button>
             </div>
           ))}
-          <small className="muted">Sizes not in the card are prorated per kW from the nearest slab. Tender L1: 1 kW ₹50,370; 2 kW ₹88,670.</small>
+          <small className="muted">A size that is not in the card has no rate, so its sites are left out of the value until a rate is added. Tender L1: 1 kW ₹50,370; 2 kW ₹88,670.</small>
         </div>
       </FormSection>
 
@@ -174,7 +166,7 @@ function GeneralTab() {
       </FormSection>
 
       <div className="row" style={{ justifyContent: 'flex-end' }}>
-        <button type="button" className="secondary-btn" onClick={() => confirmAction('Reset rate card, SLAs and thresholds to tender defaults?') && setS({ ...DEFAULT_SETTINGS, sla: { ...DEFAULT_SETTINGS.sla, photoMaxDistanceM: s.sla.photoMaxDistanceM }, districts: s.districts, circles: s.circles, divisions: s.divisions })}>
+        <button type="button" className="secondary-btn" onClick={() => confirmAction('Reset rate card, SLAs and thresholds to tender defaults?') && setS({ ...DEFAULT_SETTINGS, sla: { ...DEFAULT_SETTINGS.sla, photoMaxDistanceM: s.sla.photoMaxDistanceM }, districts: s.districts, circles: s.circles, divisions: s.divisions, subDivisions: s.subDivisions, blocks: s.blocks })}>
           Reset to tender defaults
         </button>
         <button type="button" className="primary-btn" disabled={saving} onClick={save}>
@@ -235,7 +227,6 @@ function ListEditor({ title, values, onChange }: { title: string; values: string
 
 function AreasTab() {
   const settings = useSettings()
-  const user = useUserName()
   const [saving, setSaving] = useState(false)
 
   const update = async (patchS: Partial<Settings>) => {
@@ -245,7 +236,6 @@ function AreasTab() {
       const ok = await saveSettingsAsync(next)
       if (ok) {
         toast('Area masters saved to database!', 'success')
-        logActivity(user, 'Settings', 'areas', 'Area masters updated')
       } else {
         toast('Failed to save to database.', 'error')
       }
@@ -275,20 +265,25 @@ function IpTab() {
   const bens = useBeneficiaries()
   const wos = useWorkOrders()
   const settings = useSettings()
-  const user = useUserName()
   const [edit, setEdit] = useState<InstallationPartner | null>(null)
-  const [rateError, setRateError] = useState<string | null>(null)
+  const [errors, setErrors] = useState<FieldErrors>({})
+  const change = (p: Partial<InstallationPartner>) => {
+    setEdit((x) => (x ? { ...x, ...p } : x))
+    setErrors((e) => Object.fromEntries(Object.entries(e).filter(([k]) => !(k in p))))
+  }
   const [saving, setSaving] = useState(false)
 
   const blank = (): InstallationPartner => ({ id: '', name: '', contactPerson: '', mobile: '', email: '', districts: [], ratePerKw: NaN, active: true, createdAt: '' })
 
   const save = async (ip: InstallationPartner) => {
+    const e: FieldErrors = partnerErrors(ip)
     const badRate = partnerRateError(ip)
-    setRateError(badRate)
-    if (badRate) return toast(badRate, 'error')
-    if (!ip.name.trim()) return toast('IP name is required', 'error')
-    if (!/^\d{10}$/.test(ip.mobile.replace(/\D/g, '').slice(-10))) return toast('Enter a 10-digit mobile number', 'error')
-    if (ips.some((x) => x.id !== ip.id && x.name.trim().toLowerCase() === ip.name.trim().toLowerCase())) return toast('An IP with this name already exists', 'error')
+    if (badRate) e.ratePerKw = badRate
+    if (!ip.name.trim()) e.name = 'IP name is required'
+    else if (nameTaken(ip.name, ip.id, ips)) e.name = 'An IP with this name already exists'
+    if (!/^\d{10}$/.test(ip.mobile.replace(/\D/g, '').slice(-10))) e.mobile = 'Enter a 10-digit mobile number'
+    setErrors(e)
+    if (Object.keys(e).length) return toast(Object.values(e).join('\n'), 'error')
     const saved = { ...ip, id: ip.id || newId('IP'), createdAt: ip.createdAt || nowIso() }
 
     setSaving(true)
@@ -296,7 +291,6 @@ function IpTab() {
       const ok = await upsertAsync('ips', saved)
       if (ok) {
         toast(`${saved.name} saved to database!`, 'success')
-        logActivity(user, 'IP', saved.id, ip.id ? 'IP updated' : 'IP onboarded')
         setEdit(null)
       }
     } catch (e: any) {
@@ -315,9 +309,8 @@ function IpTab() {
       const ok = await removeAsync('ips', ip.id)
       if (ok) {
         toast(`${ip.name} deleted from database!`, 'success')
-        logActivity(user, 'IP', ip.id, 'IP deleted')
       } else {
-        toast(`Deleted locally, but database delete failed.`, 'error')
+        toast(`${ip.name} was not deleted. Please try again.`, 'error')
       }
     } catch (e: any) {
       toast(`Delete failed: ${e?.message || 'Unknown error'}`, 'error')
@@ -328,7 +321,7 @@ function IpTab() {
     <section className="card table-card">
       <div className="toolbar-row">
         <strong style={{ fontSize: 13 }}>Installation partners ({ips.length})</strong>
-        <button type="button" className="primary-btn" onClick={() => { setRateError(null); setEdit(blank()) }}>
+        <button type="button" className="primary-btn" onClick={() => { setErrors({}); setEdit(blank()) }}>
           <Plus className="w-4 h-4" /> Onboard IP
         </button>
       </div>
@@ -363,7 +356,7 @@ function IpTab() {
                   <td data-label="Status">{ip.active ? <Chip tone="good">Active</Chip> : <Chip>Inactive</Chip>}</td>
                   <td data-label="Actions" className="text-right sticky-action-cell">
                     <div className="row-actions">
-                      <button type="button" className="action-icon-btn" onClick={() => { setRateError(null); setEdit(ip) }} title="Edit">
+                      <button type="button" className="action-icon-btn" onClick={() => { setErrors({}); setEdit(ip) }} title="Edit">
                         <Pencil className="w-3.5 h-3.5" />
                       </button>
                       <button type="button" className="action-icon-btn danger" onClick={() => del(ip)} title="Delete">
@@ -379,7 +372,6 @@ function IpTab() {
       )}
       {edit && (
         <Modal
-          size="narrow"
           title={edit.id ? `Edit ${edit.name}` : 'Onboard installation partner'}
           onClose={() => setEdit(null)}
           onSubmit={() => save(edit)}
@@ -396,12 +388,37 @@ function IpTab() {
           }
         >
           <div className="form-grid">
-            <TextField label="IP / firm name" required span2 value={edit.name} onChange={(v) => setEdit({ ...edit, name: v })} />
+            <TextField label="IP / firm name" required span2 error={errors.name} value={edit.name} onChange={(v) => change({ name: v })} />
             <TextField label="Contact person" value={edit.contactPerson} onChange={(v) => setEdit({ ...edit, contactPerson: v })} />
-            <TextField label="Mobile" required value={edit.mobile} onChange={(v) => setEdit({ ...edit, mobile: v })} />
+            <TextField label="Mobile" required error={errors.mobile} value={edit.mobile} onChange={(v) => change({ mobile: v })} />
             <TextField label="Email" type="email" value={edit.email} onChange={(v) => setEdit({ ...edit, email: v })} />
-            <NumberField label="IP rate per kW (₹)" required min={0} error={rateError || undefined} value={edit.ratePerKw} onChange={(v) => { setRateError(partnerRateError({ ratePerKw: v })); setEdit({ ...edit, ratePerKw: v }) }} hint="Open point: confirm IP rate card" />
+            <NumberField label="IP rate per kW (₹)" required min={0} error={errors.ratePerKw} value={edit.ratePerKw} onChange={(v) => change({ ratePerKw: v })} hint="Used for a size without its own system rate" />
           </div>
+          <FormSection title="Rate per system">
+            <div className="form-grid">
+              <NumberField label="1 kW system (₹)" min={0} error={errors.rate1kw} value={edit.rate1kw || NaN} onChange={(v) => change({ rate1kw: v })} hint="Leave blank to use the rate per kW" />
+              <NumberField label="2 kW system (₹)" min={0} error={errors.rate2kw} value={edit.rate2kw || NaN} onChange={(v) => change({ rate2kw: v })} hint="Leave blank to use the rate per kW" />
+            </div>
+          </FormSection>
+          <FormSection title="Agreement and material security">
+            <div className="form-grid">
+              <TextField label="Agreement no." value={edit.agreementNo || ''} onChange={(v) => change({ agreementNo: v })} />
+              <DateField label="Agreement date" value={edit.agreementDate || ''} onChange={(v) => change({ agreementDate: v, agreementExpiry: edit.agreementExpiry })} />
+              <DateField label="Valid until" min={edit.agreementDate || undefined} error={errors.agreementExpiry} value={edit.agreementExpiry || ''} onChange={(v) => change({ agreementExpiry: v })} />
+              <FileField label="Signed agreement" value={edit.agreementFile} onChange={(f) => change({ agreementFile: f })} />
+              <TextField label="PDC details" span2 value={edit.pdcDetails || ''} onChange={(v) => change({ pdcDetails: v })} placeholder="Cheque no., bank, amount" />
+              <NumberField label="Material limit (₹)" min={0} error={errors.materialLimit} value={edit.materialLimit || NaN} onChange={(v) => change({ materialLimit: v })} hint="Shown only. Dispatch is not blocked by it" />
+              <NumberField label="Daily target (sites)" min={0} error={errors.dailyTarget} value={edit.dailyTarget || NaN} onChange={(v) => change({ dailyTarget: v })} />
+            </div>
+          </FormSection>
+          <FormSection title="GST and bank">
+            <div className="form-grid">
+              <TextField label="GST no." maxLength={15} error={errors.gstNo} value={edit.gstNo || ''} onChange={(v) => change({ gstNo: v.toUpperCase() })} placeholder="22ABCDE1234F1Z5" />
+              <TextField label="Bank and branch" value={edit.bankName || ''} onChange={(v) => change({ bankName: v })} />
+              <TextField label="Account no." error={errors.bankAccount} value={edit.bankAccount || ''} onChange={(v) => change({ bankAccount: v })} />
+              <TextField label="IFSC" maxLength={11} error={errors.ifsc} value={edit.ifsc || ''} onChange={(v) => change({ ifsc: v.toUpperCase() })} placeholder="SBIN0001234" />
+            </div>
+          </FormSection>
           <FormSection title="Districts served">
             {settings.districts.length === 0 ? (
               <span className="muted" style={{ fontSize: 11 }}>Add districts in the Areas tab first.</span>
@@ -427,12 +444,12 @@ function WarehouseTab() {
   const moves = useStockMoves()
   const dispatches = useDispatches()
   const settings = useSettings()
-  const user = useUserName()
   const [edit, setEdit] = useState<Warehouse | null>(null)
   const [saving, setSaving] = useState(false)
 
   const save = async (w: Warehouse) => {
     if (!w.name.trim()) return toast('Warehouse name is required', 'error')
+    if (nameTaken(w.name, w.id, whs) && !(w.id && whs.find((x) => x.id === w.id)?.name === w.name)) return toast(`A godown named "${w.name.trim()}" already exists`, 'error')
     if (w.kind === 'District' && !w.district.trim()) return toast('District store needs a district', 'error')
     const badCode = w.challanCode ? challanCodeError(w.challanCode) : null
     if (badCode) return toast(badCode, 'error')
@@ -443,7 +460,6 @@ function WarehouseTab() {
       const ok = await upsertAsync('warehouses', saved)
       if (ok) {
         toast(`${saved.name} saved to database!`, 'success')
-        logActivity(user, 'Warehouse', saved.id, w.id ? 'Warehouse updated' : 'Warehouse created')
         setEdit(null)
       }
     } catch (e: any) {
@@ -462,7 +478,7 @@ function WarehouseTab() {
       if (ok) {
         toast('Warehouse deleted from database!', 'success')
       } else {
-        toast('Deleted locally, but database delete failed.', 'error')
+        toast('The warehouse was not deleted. Please try again.', 'error')
       }
     } catch (e: any) {
       toast(`Delete error: ${e?.message || 'Unknown error'}`, 'error')
@@ -577,7 +593,6 @@ function ItemsTab() {
   const moves = useStockMoves()
   const pos = usePurchaseOrders()
   const settings = useSettings()
-  const user = useUserName()
   const [editItem, setEditItem] = useState<ItemRow | null>(null)
   const [editBom, setEditBom] = useState<BomTemplate | null>(null)
   const [saving, setSaving] = useState(false)
@@ -593,7 +608,6 @@ function ItemsTab() {
       const ok = await upsertManyAsync('items', newItems)
       if (ok) {
         toast(`${add.length} standard items added and saved to database!`, 'success')
-        logActivity(user, 'Settings', 'items', `Loaded ${add.length} standard items`)
       } else {
         toast('Failed to save standard items to database.', 'error')
       }
@@ -649,7 +663,6 @@ function ItemsTab() {
       const ok = await removeAsync('items', i.code || i.id)
       if (ok) {
         toast(`${i.code} deleted from database!`, 'success')
-        logActivity(user, 'Settings', i.code || i.id, `Item ${i.code} deleted`)
       }
     } catch (e: any) {
       toast(`Delete error: ${e?.message || 'Unknown error'}`, 'error')
@@ -657,22 +670,15 @@ function ItemsTab() {
   }
 
   const saveBom = async (b: BomTemplate) => {
-    if (!(b.kw > 0)) return toast('kW must be greater than 0', 'error')
-    if (boms.some((x) => x.id !== b.id && x.kw === b.kw)) return toast(`A template for ${b.kw} kW already exists`, 'error')
-    const lines = b.lines.filter((l) => l.itemCode && l.qty > 0)
-    if (!lines.length) return toast('Add at least one item line with quantity', 'error')
-    if (new Set(lines.map((l) => l.itemCode)).size !== lines.length) return toast('Each item can appear once per template', 'error')
-    const saved = { ...b, lines, id: b.id || newId('BOM') }
+    const saved = { ...b, lines: b.lines.filter((l) => l.itemCode), id: b.id || newId('BOM') }
+    const bad = bomError(saved, boms.find((x) => x.id === saved.id), boms, items)
+    if (bad) return toast(bad, 'error')
 
     setSaving(true)
     try {
       const ok = await upsertAsync('bomTemplates', saved)
       if (ok) {
         toast(`BOM template for ${b.kw} kW saved to database!`, 'success')
-        logActivity(user, 'Settings', saved.id, `BOM template ${b.kw} kW saved`)
-        setEditBom(null)
-      } else {
-        toast('Failed to save BOM template to database.', 'error')
         setEditBom(null)
       }
     } catch (e: any) {
@@ -689,7 +695,7 @@ function ItemsTab() {
       if (ok) {
         toast('BOM template deleted from database!', 'success')
       } else {
-        toast('Deleted locally, but database delete failed.', 'error')
+        toast('The BOM template was not deleted. Please try again.', 'error')
       }
     } catch (e: any) {
       toast(`Delete error: ${e?.message || 'Unknown error'}`, 'error')
@@ -848,8 +854,8 @@ function ItemsTab() {
               <button type="button" className="secondary-btn" onClick={() => setEditBom(null)}>
                 Cancel
               </button>
-              <button type="submit" className="primary-btn">
-                <Save className="w-4 h-4" /> Save template
+              <button type="submit" className="primary-btn" disabled={saving}>
+                <Save className="w-4 h-4" /> {saving ? 'Saving...' : 'Save template'}
               </button>
             </>
           }
@@ -878,7 +884,6 @@ function ItemsTab() {
 // ---------------- Data & backup ----------------
 
 function DataTab() {
-  const user = useUserName()
   const dbStatus = useDbStatus()
   const [pulling, setPulling] = useState(false)
   const [exporting, setExporting] = useState(false)
@@ -947,7 +952,6 @@ function DataTab() {
         return
       }
       await syncWithSupabase(true)
-      logActivity(user, 'Settings', 'data', `Database backup restored (${json.restored || 0} records)`)
       toast(`Backup restored to database (${json.restored || 0} records).`, json.success ? 'success' : 'info')
     } catch (e) {
       toast(`Restore failed: ${(e as Error).message}`, 'error')

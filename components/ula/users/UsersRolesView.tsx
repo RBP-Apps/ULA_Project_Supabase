@@ -33,14 +33,13 @@ import {
   MiniStat,
   usePaged,
   Pager,
-  toast,
-  useUserName,
+  toast,
   confirmAction,
   FormSection,
 } from '../ui'
 import { fetchAppUsers, saveAppUser, deleteAppUser } from '@/lib/supabase/repository'
 import { useIps, useIpMap, useWarehouses } from '@/lib/ula/data'
-import { useCollection, logActivity, subscribe, syncWithSupabase } from '@/lib/ula/storage'
+import { useCollection, subscribe, syncWithSupabase } from '@/lib/ula/storage'
 import type { RoleAssignment, UlaRole } from '@/lib/ula/types'
 import { ULA_ROLES } from './roles'
 import { navItems, navGroups } from '@/lib/nav-config'
@@ -101,7 +100,6 @@ export function UsersRolesView() {
     if (isAdminRole(r?.role || '') || isAdminTitle(u.appRole)) return ALL_PAGES
     return effectivePages(r?.role, r?.allowedPages?.length ? r.allowedPages : u.allowedPages)
   }
-  const me = useUserName()
   const { user: currentUser } = useAuth()
 
   const [dbUsers, setDbUsers] = useState<UserRow[]>([])
@@ -227,7 +225,6 @@ export function UsersRolesView() {
     try {
       const res = await deleteAppUser(u.email)
       if (res.ok) {
-        logActivity(me, 'User', u.email, `Deleted user account "${u.name}"`)
         toast(`User ${u.name} deleted successfully`, 'info')
         await syncWithSupabase(true)
         await loadUsers()
@@ -303,14 +300,7 @@ export function UsersRolesView() {
       await syncWithSupabase(true)
 
       // Log activity
-      logActivity(
-        me,
-        'User',
-        email,
-        modalUser.isNew
-          ? `Created user ${name} (${modalUser.ulaRole}) with ${finalAllowedPages.length} allowed pages`
-          : `Updated user ${name} (${modalUser.ulaRole}) profile and page permissions (${finalAllowedPages.length} pages)`
-      )
+      
 
       toast(
         modalUser.isNew
@@ -628,7 +618,7 @@ export function UsersRolesView() {
                 disabled={!modalUser.isNew}
                 value={modalUser.email}
                 onChange={(v) => setModalUser({ ...modalUser, email: v })}
-                placeholder="e.g. ramesh@suryasetu.gov.in"
+                placeholder="e.g. ramesh@company.com"
                 hint={!modalUser.isNew ? 'Email cannot be changed once created' : 'Unique login email address'}
               />
               <TextField

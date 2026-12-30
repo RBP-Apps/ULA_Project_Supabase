@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server'
 import { STOCK_ACTION_ROLES, STOCK_ENTRY_ROLES, isManualEntry } from '@/lib/permissions'
 import { getAuthenticatedUser, type AuthenticatedUser } from '@/lib/server/auth'
-import { dbDelete, dbInsert, dbRpc, dbSelect, dbUpsert } from '@/lib/server/supabase'
+import { writeLog } from '@/lib/server/activity'
+import { dbDelete, dbRpc, dbSelect, dbUpsert } from '@/lib/server/supabase'
 import { fromDatabaseRecord } from '@/lib/server/transforms'
-import { normalVehicleNo, ownRecordError, stockDateError, vehicleNoError } from '@/lib/ula/rules'
+import { normalVehicleNo, ownRecordError, stockDateError, vehicleNoError, wholeQtyError } from '@/lib/ula/rules'
 import { NEEDS_MIGRATION_3 } from '@/lib/server/rules'
 
 // Stock actions (test report point 6). Each one runs as a single database transaction, and the
@@ -67,6 +68,19 @@ function describe(action: string, p: Row, row: Row): { entity: string; action: s
   return { entity: 'Stock', action: Number(p.minQty) > 0 ? `Minimum stock level of ${p.itemCode} set to ${p.minQty}` : `Minimum stock level of ${p.itemCode} removed` }
 }
 
+/** Pieces are counted in whole numbers (N-22). */
+async function quantityError(lines: { itemCode: string; qty: unknown }[]): Promise<string | null> {
+  const codes = [...new Set(lines.map((l) => text(l.itemCode)).filter(Boolean))]
+  if (!codes.length) return null
+  const items = await dbSelect<Row[]>('item_masters', { query: `code=in.(${encodeURIComponent(codes.map((c) => `"${c.replace(/["\\]/g, '\\$&')}"`).join(','))})` })
+  if (items.error) return plain(items.error)
+  for (const l of lines) {
+    const bad = wholeQtyError(Number(l.qty), items.data?.find((i) => i.code === text(l.itemCode)) as any)
+    if (bad) return `${bad}.`
+  }
+  return null
+}
+
 const mayAct = (user: AuthenticatedUser, roles: string[]) => user.isAdmin || roles.includes(user.ulaRole || '')
 
 /** Edit or delete one stock entry. The database recalculates the stock, updates the linked record and writes the log. */
@@ -95,6 +109,8 @@ async function changeEntry(user: AuthenticatedUser, action: string, p: Row) {
     if (p.qty !== undefined) {
       const qty = typeof p.qty === 'number' || text(p.qty) ? Number(p.qty) : NaN
       if (!Number.isFinite(qty) || qty === 0) return fail('Enter a quantity other than zero.', 422)
+      const badQty = qty !== Number(entry.qty) ? await quantityError([{ itemCode: p.itemCode ?? entry.item_code, qty }]) : null
+      if (badQty) return fail(badQty, 422)
       change.qty = qty
     }
     if (p.remarks !== undefined) change.remarks = text(p.remarks)
@@ -137,6 +153,9 @@ export async function POST(req: Request) {
     if (action !== 'count_decide' && !/^\d{4}-\d\d-\d\d$/.test(text(payload.date))) return fail('Enter the date.', 400)
     const badDate = action !== 'count_decide' ? stockDateError(text(payload.date)) : null
     if (badDate) return fail(badDate, 422)
+    const lines: Row[] = Array.isArray(payload.lines) ? payload.lines : []
+    const badQty = await quantityError(lines.flatMap((l) => ['qty', 'received', 'good', 'damaged', 'physical'].filter((k) => l[k] !== undefined && l[k] !== '').map((k) => ({ itemCode: l.itemCode, qty: l[k] }))))
+    if (badQty) return fail(badQty, 422)
     if (action === 'transfer_send' && text(payload.vehicleNo)) {
       const badVehicle = vehicleNoError(text(payload.vehicleNo))
       if (badVehicle) return fail(badVehicle, 422)
@@ -159,6 +178,8 @@ export async function POST(req: Request) {
     const warehouseId = text(payload.warehouseId)
     const minQty = Number(payload.minQty)
     if (!itemCode || !warehouseId || !Number.isFinite(minQty) || minQty < 0) return fail('Select the material and godown, and enter a quantity of zero or more.', 422)
+    const badQty = await quantityError([{ itemCode, qty: minQty }])
+    if (badQty) return fail(badQty, 422)
     const id = `MIN-${warehouseId}-${itemCode}`
     const res = minQty === 0
       ? await dbDelete<Row[]>('stock_min_levels', `id=eq.${encodeURIComponent(id)}`)
@@ -168,14 +189,6 @@ export async function POST(req: Request) {
   }
 
   const log = describe(action, payload, row)
-  const logged = await dbInsert('activity_logs', {
-    id: `ACT-${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
-    at: new Date().toISOString(),
-    by_user: user.name,
-    entity: log.entity,
-    entity_id: text(row.id),
-    action: log.action,
-  })
-  if (logged.error) console.error('Activity log write failed:', logged.error)
-  return NextResponse.json({ data: fromDatabaseRecord(row), collection: def.collection })
+  await writeLog(user, [{ entity: log.entity, entityId: text(row.id), action: log.action }])
+  return NextResponse.json({ data: fromDatabaseRecord(row), collection: def.collection, linked: ['activity'] })
 }

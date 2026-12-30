@@ -22,7 +22,8 @@ import type {
 } from './types'
 import { lowStock } from '@/components/ula/material/stock'
 import type { Contract } from '../types'
-import {
+import { indiaDay, toYmd,
+  fmtDate,
   addDays,
   addWorkingDays,
   daysBetween,
@@ -152,7 +153,7 @@ function addMonths(date: string, n: number) {
   const d = new Date(`${date.slice(0, 10)}T00:00:00`)
   if (isNaN(d.getTime())) return ''
   d.setMonth(d.getMonth() + n)
-  return d.toISOString().slice(0, 10)
+  return toYmd(d)
 }
 
 export function buildWorkItems(x: WorkItemInputs, asOf = today()): WorkItem[] {
@@ -190,7 +191,7 @@ export function buildWorkItems(x: WorkItemInputs, asOf = today()): WorkItem[] {
         break
       case 'In Transit':
         arrived = b.dispatchedAt || D0
-        due = b.dispatchedAt ? addDays(b.dispatchedAt.slice(0, 10), Math.ceil(sla.vehicleReceiveHours / 24)) : ''
+        due = b.dispatchedAt ? addDays(indiaDay(b.dispatchedAt), Math.ceil(sla.vehicleReceiveHours / 24)) : ''
         break
       case 'Installation':
         arrived = b.received?.at || D0
@@ -198,17 +199,17 @@ export function buildWorkItems(x: WorkItemInputs, asOf = today()): WorkItem[] {
         break
       case 'QC':
         arrived = b.installation.submittedAt || D0
-        due = b.installation.submittedAt ? addDays(b.installation.submittedAt.slice(0, 10), Math.ceil(sla.qcHours / 24)) : ''
+        due = b.installation.submittedAt ? addDays(indiaDay(b.installation.submittedAt), Math.ceil(sla.qcHours / 24)) : ''
         break
       case 'Portal Update': {
         const pass = [...b.qc.history].reverse().find((h) => h.result === 'Passed')
         arrived = pass?.at || D0
-        due = pass ? addWorkingDays(pass.at.slice(0, 10), sla.portalUploadWorkingDays) : ''
+        due = pass ? addWorkingDays(indiaDay(pass.at), sla.portalUploadWorkingDays) : ''
         break
       }
       case 'Inspection':
         arrived = b.portal.uploadedAt || D0
-        due = b.portal.uploadedAt ? addWorkingDays(b.portal.uploadedAt.slice(0, 10), sla.cspdclInspectDays) : ''
+        due = b.portal.uploadedAt ? addWorkingDays(indiaDay(b.portal.uploadedAt), sla.cspdclInspectDays) : ''
         break
       case 'Commissioning':
         arrived = b.commissioning.inspectionDate || D0
@@ -260,7 +261,7 @@ export function buildWorkItems(x: WorkItemInputs, asOf = today()): WorkItem[] {
   // ---- work orders not accepted ----
   for (const w of x.wos) {
     if (w.status !== 'Issued') continue
-    const due = addDays(w.issuedAt.slice(0, 10), Math.ceil(sla.workOrderAcceptHours / 24))
+    const due = addDays(indiaDay(w.issuedAt), Math.ceil(sla.workOrderAcceptHours / 24))
     out.push({ id: `wo-${w.id}`, role: 'IP (Installation Partner)', module: 'Work Orders', title: `Accept work order ${w.woNo}`, detail: `${w.beneficiaryIds.length} sites`, href: '/work-orders', arrivedAt: w.issuedAt, dueDate: due, severity: 'medium', lotId: w.lotId })
   }
 
@@ -298,7 +299,7 @@ export function buildWorkItems(x: WorkItemInputs, asOf = today()): WorkItem[] {
   // ---- IP bills pending approval ----
   for (const bill of x.ipBills) {
     if (bill.status !== 'Submitted') continue
-    const at = (bill.submittedAt || bill.billDate).slice(0, 10)
+    const at = indiaDay(bill.submittedAt || bill.billDate)
     out.push({ id: `ipb-${bill.id}`, role: 'Billing / Accounts', module: 'IP Payment', title: `Approve IP bill ${bill.billNo}`, detail: `₹${Math.round(bill.gross).toLocaleString('en-IN')}`, href: '/ip-payment', arrivedAt: at, dueDate: addDays(at, 7), severity: 'low' })
   }
 
@@ -320,18 +321,18 @@ export function buildWorkItems(x: WorkItemInputs, asOf = today()): WorkItem[] {
   }
   for (const t of x.tickets) {
     if (t.status === 'Closed') continue
-    out.push({ id: `tkt-${t.id}`, role: 'O&M team', module: 'Complaint', title: `Close ticket ${t.ticketNo}`, detail: t.description.slice(0, 80), href: '/cmc', arrivedAt: t.openedAt, dueDate: addDays(t.openedAt.slice(0, 10), Math.ceil(sla.ticketCloseHours / 24)), severity: 'medium' })
+    out.push({ id: `tkt-${t.id}`, role: 'O&M team', module: 'Complaint', title: `Close ticket ${t.ticketNo}`, detail: t.description.slice(0, 80), href: '/cmc', arrivedAt: t.openedAt, dueDate: addDays(indiaDay(t.openedAt), Math.ceil(sla.ticketCloseHours / 24)), severity: 'medium' })
   }
   // installed loggers that never sent data for 24 h (no monitoring record or no last-data time)
   const monById = new Map(x.monitoring.map((m) => [m.id, m]))
   for (const b of x.bens) {
     if (!b.installation.loggerId || !b.installation.installedAt || monById.get(b.id)?.lastDataAt) continue
     if (hoursSince(b.installation.installedAt) > 24)
-      out.push({ id: `mon-${b.id}`, role: 'O&M team', module: 'Monitoring', title: 'Site not reporting', detail: `${b.name} · no data since installation`, href: '/system-info', arrivedAt: b.installation.installedAt, dueDate: b.installation.installedAt.slice(0, 10), severity: 'medium', alertOnly: true })
+      out.push({ id: `mon-${b.id}`, role: 'O&M team', module: 'Monitoring', title: 'Site not reporting', detail: `${b.name} · no data since installation`, href: '/system-info', arrivedAt: b.installation.installedAt, dueDate: indiaDay(b.installation.installedAt), severity: 'medium', alertOnly: true })
   }
   for (const m of x.monitoring) {
     if (m.lastDataAt && hoursSince(m.lastDataAt) > 24)
-      out.push({ id: `mon-${m.id}`, role: 'O&M team', module: 'Monitoring', title: 'Site not reporting', detail: `${x.bens.find((b) => b.id === m.id)?.name || m.id} · last data ${m.lastDataAt.slice(0, 16).replace('T', ' ')}`, href: '/system-info', arrivedAt: m.lastDataAt, dueDate: m.lastDataAt.slice(0, 10), severity: 'medium', alertOnly: true })
+      out.push({ id: `mon-${m.id}`, role: 'O&M team', module: 'Monitoring', title: 'Site not reporting', detail: `${x.bens.find((b) => b.id === m.id)?.name || m.id} · last data ${m.lastDataAt.slice(0, 16).replace('T', ' ')}`, href: '/system-info', arrivedAt: m.lastDataAt, dueDate: indiaDay(m.lastDataAt), severity: 'medium', alertOnly: true })
     if (m.simExpiry && daysBetween(asOf, m.simExpiry) <= 15)
       out.push({ id: `sim-${m.id}`, role: 'O&M team', module: 'Monitoring', title: 'SIM recharge due', detail: `Expires ${m.simExpiry}`, href: '/system-info', arrivedAt: addDays(m.simExpiry, -15), dueDate: m.simExpiry, severity: 'low', alertOnly: true })
   }
@@ -416,7 +417,7 @@ export function buildWorkItems(x: WorkItemInputs, asOf = today()): WorkItem[] {
           role: 'Project Head',
           module: 'Contract',
           title: `LOA acceptance due (3 days): ${refLabel}`,
-          detail: `LOA date ${c.loaDate} · status ${c.loaAcceptanceStatus || 'Pending'}`,
+          detail: `LOA date ${fmtDate(c.loaDate)} · status ${c.loaAcceptanceStatus || 'Pending'}`,
           href: `/contract-compliance/${c.id}`,
           arrivedAt: c.loaDate,
           dueDate: due,

@@ -26,6 +26,7 @@ import {
   confirmAction,
   useUserName,
   useUserId,
+  useReason,
   SerialBadge,
   RegDateCell,
 } from '../ui'
@@ -34,7 +35,7 @@ import { DynamicSelect } from '../DynamicSelect'
 import { QueueFilters, applyQueueFilter, EMPTY_FILTER } from '../survey/QueueFilters'
 import { useBeneficiaries, useLots, useIps, useIpMap, useLotMap, useContractSerial, updateBeneficiary, updateBeneficiaries } from '@/lib/ula/data'
 import { designGate, stageOf, STRUCTURE_TYPES, useSettings, addDays, daysBetween, today, fmtDate, fmtDateTime, nowIso } from '@/lib/ula/workflow'
-import { ownRecordError } from '@/lib/ula/rules'
+import { designErrors, ownRecordError } from '@/lib/ula/rules'
 import type { Beneficiary, DesignData } from '@/lib/ula/types'
 
 const TABS = ['To design', 'Awaiting approval', 'Approved'] as const
@@ -115,7 +116,7 @@ export function DesignView() {
     if (ready.length < complete.length) toast(`${complete.length - ready.length} design(s) made by you are left out. They need another login.`, 'error')
     if (!confirmAction(`Approve ${ready.length} simulation report(s) as Engineer-in-Charge (${user})? Approved sites become eligible for dispatch.`)) return
     const at = nowIso()
-    if (reportSave(updateBeneficiaries(ready.map((b) => b.id), (b) => ({ ...b, design: { ...b.design, status: 'Approved', approvedBy: user, approvedAt: at } }), user, 'Design and simulation approved'), `${ready.length} design(s) approved`))
+    if (reportSave(updateBeneficiaries(ready.map((b) => b.id), (b) => ({ ...b, design: { ...b.design, status: 'Approved', approvedBy: user, approvedAt: at } })), `${ready.length} design(s) approved`))
       setSelected(new Set())
   }
 
@@ -272,6 +273,7 @@ function DesignFormModal({ id, onClose }: { id: string; onClose: () => void }) {
   const lotMap = useLotMap()
   const user = useUserName()
   const userId = useUserId()
+  const [askReason, reasonWindow] = useReason()
   const b = all.find((x) => x.id === id)
   const [d, setD] = useState<DesignData | null>(b ? { ...b.design, structureType: b.design.structureType || b.survey.structureType } : null)
 
@@ -285,13 +287,13 @@ function DesignFormModal({ id, onClose }: { id: string; onClose: () => void }) {
   const editable = d.status === 'Pending' || d.status === 'Rejected'
   const reviewing = b.design.status === 'Submitted'
   const own = reviewing ? ownRecordError(b.design.byIds, userId, 'design') : null
-  const missing = designGate({ ...b, design: d })
+  const missing = [...designGate({ ...b, design: d }), ...Object.values(designErrors({ ...d, status: 'Submitted' }, { ...b.design, status: 'Pending' }))]
   const set = <K extends keyof DesignData>(k: K, v: DesignData[K]) => setD((x) => (x ? { ...x, [k]: v } : x))
   const canReopen = b.design.status === 'Approved' && !b.dispatchId
   const shared = d.simulationReport ? all.filter((x) => x.id !== b.id && x.design.simulationReport?.id === d.simulationReport!.id).length : 0
 
-  const persist = (next: DesignData, msg: string, action: string) => {
-    if (reportSave(updateBeneficiary(b.id, (x) => ({ ...x, design: next }), user, action), msg)) {
+  const persist = (next: DesignData, msg: string) => {
+    if (reportSave(updateBeneficiary(b.id, (x) => ({ ...x, design: next })), msg)) {
       setD(next)
       return true
     }
@@ -300,28 +302,29 @@ function DesignFormModal({ id, onClose }: { id: string; onClose: () => void }) {
   const setReport = (f: DesignData['simulationReport']) => {
     const next = { ...d, simulationReport: f }
     setD(next)
-    updateBeneficiary(b.id, (x) => ({ ...x, design: { ...x.design, simulationReport: f } }), user)
+    updateBeneficiary(b.id, (x) => ({ ...x, design: { ...x.design, simulationReport: f } }))
   }
 
   const submit = () => {
     if (missing.length) return toast(`Cannot submit — ${missing.length} item(s) missing`, 'error')
-    if (persist({ ...d, status: 'Submitted', submittedAt: nowIso() }, 'Design submitted to Engineer-in-Charge', 'Design submitted for approval')) onClose()
+    if (persist({ ...d, status: 'Submitted', submittedAt: nowIso() }, 'Design submitted to Engineer-in-Charge')) onClose()
   }
   const approve = () => {
     if (designGate(b).length) return toast('Stored design is incomplete', 'error')
-    if (persist({ ...b.design, status: 'Approved', approvedBy: user, approvedAt: nowIso() }, 'Design approved — site cleared for dispatch', 'Design and simulation approved')) onClose()
+    if (persist({ ...b.design, status: 'Approved', approvedBy: user, approvedAt: nowIso() }, 'Design approved — site cleared for dispatch')) onClose()
   }
-  const reject = () => {
-    const reason = window.prompt('Reason for rejecting this design / simulation:')
-    if (!reason?.trim()) return
-    if (persist({ ...b.design, status: 'Rejected', remarks: reason.trim(), approvedBy: '', approvedAt: undefined }, 'Design rejected — back to engineering', `Design rejected: ${reason.trim()}`)) onClose()
+  const reject = async () => {
+    const reason = await askReason('Reject design', 'Reason for rejecting')
+    if (!reason) return
+    if (persist({ ...b.design, status: 'Rejected', remarks: reason, approvedBy: '', approvedAt: undefined }, 'Design rejected — back to engineering')) onClose()
   }
   const reopen = () => {
     if (!confirmAction('Withdraw the approval and reopen this design? The site will no longer be cleared for dispatch.')) return
-    persist({ ...b.design, status: 'Pending', approvedBy: '', approvedAt: undefined }, 'Design reopened', 'Design approval withdrawn')
+    persist({ ...b.design, status: 'Pending', approvedBy: '', approvedAt: undefined }, 'Design reopened')
   }
 
   return (
+    <>
     <Modal
       eyebrow={`${lotMap.get(b.lotId)?.lotNo || ''} · Application ${b.appNo}`}
       title={`Design — ${b.name}`}
@@ -337,7 +340,7 @@ function DesignFormModal({ id, onClose }: { id: string; onClose: () => void }) {
           </button>
           {editable && (
             <>
-              <button type="button" className="outline-btn" onClick={() => persist(d, 'Design draft saved', 'Design draft saved')}>
+              <button type="button" className="outline-btn" onClick={() => (d.expectedYield < 0 ? toast('Expected yield must be above 0', 'error') : persist(d, 'Design draft saved'))}>
                 <Save className="w-4 h-4" /> Save draft
               </button>
               <button type="button" className="primary-btn" onClick={submit} disabled={missing.length > 0}>
@@ -347,7 +350,7 @@ function DesignFormModal({ id, onClose }: { id: string; onClose: () => void }) {
           )}
           {reviewing && (
             <>
-              <button type="button" className="danger-btn" onClick={reject}>
+              <button type="button" className="danger-btn" onClick={() => void reject()}>
                 <XCircle className="w-4 h-4" /> Reject
               </button>
               <button type="button" className="primary-btn" onClick={approve} disabled={Boolean(own)} title={own || ''}>
@@ -381,13 +384,14 @@ function DesignFormModal({ id, onClose }: { id: string; onClose: () => void }) {
         <div className="form-grid">
           <TextField label="Design type" value={d.designType} placeholder="Site-specific, or a standard type name e.g. STD-1KW-RCC" onChange={(v) => set('designType', v)} disabled={!editable} />
           <DynamicSelect category="structure_type" label="Structure type" required value={d.structureType} onChange={(v) => set('structureType', v)} disabled={!editable} />
+          <SelectField label="DC distribution box (DCDB)" value={d.dcdb || 'Required'} options={['Required', 'Not required']} onChange={(v) => set('dcdb', (v || 'Required') as DesignData['dcdb'])} disabled={!editable} hint="Not required: the DCDB check is left out at installation" />
           <TextArea label="Layout description" required span2 value={d.layout} placeholder="Module rows, tilt, azimuth, inverter and ACDB/DCDB location, cable route" onChange={(v) => set('layout', v)} disabled={!editable} />
         </div>
       </FormSection>
       <FormSection title="Shading and yield simulation" icon={BarChart3}>
         <div className="form-grid">
           <DynamicSelect category="simulation_tool" label="Simulation tool" required value={d.tool} onChange={(v) => set('tool', v as DesignData['tool'])} disabled={!editable} />
-          <NumberField label="Expected yield (kWh / year)" min={0} value={d.expectedYield} onChange={(v) => set('expectedYield', v)} disabled={!editable} hint={d.expectedYield && b.sanctionedKw ? `${Math.round(d.expectedYield / b.sanctionedKw)} kWh/kWp · CUF ${((d.expectedYield / (b.sanctionedKw * 8760)) * 100).toFixed(1)}%` : undefined} />
+          <NumberField label="Expected yield (kWh / year)" required min={0} value={d.expectedYield} onChange={(v) => set('expectedYield', v)} disabled={!editable} hint={d.expectedYield && b.sanctionedKw ? `${Math.round(d.expectedYield / b.sanctionedKw)} kWh/kWp · CUF ${((d.expectedYield / (b.sanctionedKw * 8760)) * 100).toFixed(1)}%` : undefined} />
           {editable && shared ? (
             <div className="field span-2">
               <span>Simulation report *</span>
@@ -410,26 +414,26 @@ function DesignFormModal({ id, onClose }: { id: string; onClose: () => void }) {
         </div>
       </FormSection>
     </Modal>
+    {reasonWindow}
+    </>
   )
 }
 
 // ---------------- standard design type applied to many sites ----------------
 
 function BulkDesignModal({ bens, onClose }: { bens: Beneficiary[]; onClose: (done: boolean) => void }) {
-  const user = useUserName()
   const kw = bens[0]?.sanctionedKw || 0
-  const [d, setD] = useState({ designType: '', layout: '', structureType: '', tool: '' as DesignData['tool'], expectedYield: 0, simulationReport: undefined as DesignData['simulationReport'] })
+  const [d, setD] = useState({ designType: '', layout: '', structureType: '', tool: '' as DesignData['tool'], dcdb: 'Required' as DesignData['dcdb'], expectedYield: 0, simulationReport: undefined as DesignData['simulationReport'] })
   const editable = bens.filter((b) => b.design.status === 'Pending' || b.design.status === 'Rejected')
   const submit = () => {
     if (!d.designType.trim()) return toast('Name the standard design type', 'error')
     if (!d.layout.trim() || !d.structureType || !d.tool || !d.simulationReport) return toast('Layout, structure, tool and simulation report are required', 'error')
+    if (!(d.expectedYield > 0)) return toast('Expected yield must be above 0', 'error')
     if (!editable.length) return toast('None of the selected designs is editable', 'error')
     const at = nowIso()
     const ok = updateBeneficiaries(
       editable.map((b) => b.id),
-      (b) => ({ ...b, design: { ...b.design, designType: d.designType.trim(), layout: d.layout.trim(), structureType: d.structureType, tool: d.tool, expectedYield: d.expectedYield, simulationReport: d.simulationReport, status: 'Submitted', submittedAt: at, remarks: '' } }),
-      user,
-      `Standard design ${d.designType.trim()} applied and submitted`
+      (b) => ({ ...b, design: { ...b.design, designType: d.designType.trim(), layout: d.layout.trim(), structureType: d.structureType, tool: d.tool, dcdb: d.dcdb, expectedYield: d.expectedYield, simulationReport: d.simulationReport, status: 'Submitted', submittedAt: at, remarks: '' } })
     )
     if (reportSave(ok, `${d.designType.trim()} applied to ${editable.length} site(s) and submitted for approval`)) onClose(true)
   }
@@ -457,7 +461,8 @@ function BulkDesignModal({ bens, onClose }: { bens: Beneficiary[]; onClose: (don
         <DynamicSelect category="structure_type" label="Structure type" required value={d.structureType} onChange={(v) => setD({ ...d, structureType: v })} />
         <TextArea label="Layout description" required span2 value={d.layout} onChange={(v) => setD({ ...d, layout: v })} />
         <DynamicSelect category="simulation_tool" label="Simulation tool" required value={d.tool} onChange={(v) => setD({ ...d, tool: v as DesignData['tool'] })} />
-        <NumberField label="Expected yield (kWh / year per site)" min={0} value={d.expectedYield} onChange={(v) => setD({ ...d, expectedYield: v })} />
+        <SelectField label="DC distribution box (DCDB)" value={d.dcdb || 'Required'} options={['Required', 'Not required']} onChange={(v) => setD({ ...d, dcdb: (v || 'Required') as DesignData['dcdb'] })} />
+        <NumberField label="Expected yield (kWh / year per site)" required min={0} value={d.expectedYield} onChange={(v) => setD({ ...d, expectedYield: v })} />
         <FileField label="Simulation report for this design type" required span2 value={d.simulationReport} accept={['.pdf', 'image/']} onChange={(f) => setD({ ...d, simulationReport: f })} />
       </div>
     </Modal>

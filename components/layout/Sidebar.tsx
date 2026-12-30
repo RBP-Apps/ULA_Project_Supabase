@@ -29,6 +29,17 @@ export function Sidebar({ collapsed, mobileOpen, onCloseMobile }: SidebarProps) 
 
   const allowed = useAllowedPages()
 
+  // Pages low in the menu: keep the open one in view
+  React.useEffect(() => {
+    const nav = navRef.current
+    const item = nav?.querySelector<HTMLElement>('.nav-item.active')
+    if (!nav || !item) return
+    const n = nav.getBoundingClientRect()
+    const i = item.getBoundingClientRect()
+    if (i.bottom > n.bottom) nav.scrollTop += i.bottom - n.bottom + 12
+    else if (i.top < n.top) nav.scrollTop -= n.top - i.top + 12
+  }, [pathname, allowed, mobileOpen])
+
   const isAllowed = (path: string) => isPagePermitted(path, allowed, user?.isAdmin)
 
   const handleSidebarWheel = (e: React.WheelEvent<HTMLElement>) => {
@@ -134,11 +145,11 @@ export function Sidebar({ collapsed, mobileOpen, onCloseMobile }: SidebarProps) 
           </button>
 
           <div className="user-mini">
-            <span className="avatar">{user?.avatar || 'AS'}</span>
+            <span className="avatar">{user?.avatar || ''}</span>
             {!collapsed && (
               <div className="user-info-text">
-                <strong>{user?.name || 'Ankit Sharma'}</strong>
-                <small>{user?.role || 'Project Administrator'}</small>
+                <strong>{user?.name || ''}</strong>
+                <small>{user?.role || ''}</small>
               </div>
             )}
           </div>

@@ -1,5 +1,6 @@
 'use client'
 
+import { indiaDay } from '@/lib/ula/workflow-core'
 import React, { useState } from 'react'
 import Link from 'next/link'
 import {
@@ -48,8 +49,7 @@ function fmtInr(n: number | undefined): string {
 }
 
 function isoDateOnly(val?: string): string {
-  if (!val) return ''
-  return val.slice(0, 10)
+  return indiaDay(val)
 }
 
 function fmtRegDate(val?: string): string {

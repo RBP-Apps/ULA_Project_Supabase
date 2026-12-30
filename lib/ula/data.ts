@@ -21,7 +21,7 @@ import type {
   StockMinLevel,
   Dispatch,
 } from './types'
-import { useCollection, patch, patchMany, patchManyAsync, logActivity, getById, getAll } from './storage'
+import { useCollection, patch, patchMany, patchManyAsync, getById, getAll } from './storage'
 import { computeContractStatus } from '../contracts-store'
 import { withLiveStatuses } from './rules'
 import { indiaToday, nowIso, summarizeLot, useSettings, type LotSummary } from './workflow'
@@ -209,33 +209,21 @@ export function matchesBeneficiaryGlobalSearch(b: Beneficiary, query: string): b
 
 // ---- writes ----
 
-/** Update one beneficiary (sets updatedAt, persists to DB, writes an activity entry). */
-export function updateBeneficiary(id: string, fn: (b: Beneficiary) => Beneficiary, by: string, action?: string): boolean {
-  const ok = patch<Beneficiary>('beneficiaries', id, (b) => ({ ...fn(b), updatedAt: nowIso() }))
-  if (ok && action) logActivity(by, 'Beneficiary', id, action)
-  return ok
+/** Update one beneficiary (sets updatedAt, persists to DB). The server writes the activity entry. */
+export function updateBeneficiary(id: string, fn: (b: Beneficiary) => Beneficiary): boolean {
+  return patch<Beneficiary>('beneficiaries', id, (b) => ({ ...fn(b), updatedAt: nowIso() }))
 }
 
 /** Update several beneficiaries in one batch DB write. */
-export function updateBeneficiaries(ids: string[], fn: (b: Beneficiary) => Beneficiary, by: string, action?: string): boolean {
+export function updateBeneficiaries(ids: string[], fn: (b: Beneficiary) => Beneficiary): boolean {
   const now = nowIso()
-  const ok = patchMany<Beneficiary>('beneficiaries', ids, (b) => ({ ...fn(b), updatedAt: now }))
-  if (ok && action) ids.forEach((id) => logActivity(by, 'Beneficiary', id, action))
-  return ok
+  return patchMany<Beneficiary>('beneficiaries', ids, (b) => ({ ...fn(b), updatedAt: now }))
 }
 
 /** Update several beneficiaries in one batch DB write and await database confirmation. */
-export async function updateBeneficiariesAsync(
-  ids: string[],
-  fn: (b: Beneficiary) => Beneficiary,
-  by: string,
-  action?: string
-): Promise<boolean> {
-  if (!ids.length) return true
+export async function updateBeneficiariesAsync(ids: string[], fn: (b: Beneficiary) => Beneficiary): Promise<boolean> {
   const now = nowIso()
-  const ok = await patchManyAsync<Beneficiary>('beneficiaries', ids, (b) => ({ ...fn(b), updatedAt: now }))
-  if (ok && action) ids.forEach((id) => logActivity(by, 'Beneficiary', id, action))
-  return ok
+  return patchManyAsync<Beneficiary>('beneficiaries', ids, (b) => ({ ...fn(b), updatedAt: now }))
 }
 
 export function getBeneficiary(id: string) {

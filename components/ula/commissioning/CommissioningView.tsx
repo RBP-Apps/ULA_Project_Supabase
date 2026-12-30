@@ -21,8 +21,7 @@ import {
   NoteBanner,
   usePaged,
   Pager,
-  reportSave,
-  useUserName,
+  reportSave,
 } from '../ui'
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
 import { useBeneficiaries, useLots, useLotMap, useContractSerial, updateBeneficiary } from '@/lib/ula/data'
@@ -279,7 +278,6 @@ export function CommissioningView() {
 function CommissionModal({ id, onClose }: { id: string; onClose: () => void }) {
   const bens = useBeneficiaries()
   const settings = useSettings()
-  const user = useUserName()
   const b = bens.find((x) => x.id === id)
   const [c, setC] = useState<CommissioningData | null>(b ? { ...b.commissioning } : null)
   const [err, setErr] = useState('')
@@ -307,7 +305,7 @@ function CommissionModal({ id, onClose }: { id: string; onClose: () => void }) {
     const next = already ? c : { ...c, commissionedDate: '' }
     if (already && own) return setErr(own)
     if (already && missing.length) return setErr('A commissioned record cannot be saved with missing items.')
-    if (reportSave(updateBeneficiary(id, (x) => ({ ...x, commissioning: next }), user, already ? 'Commissioning record edited' : 'Commissioning details saved (pending)'), 'Saved')) onClose()
+    if (reportSave(updateBeneficiary(id, (x) => ({ ...x, commissioning: next })), 'Saved')) onClose()
   }
 
   const markCommissioned = () => {
@@ -315,7 +313,7 @@ function CommissionModal({ id, onClose }: { id: string; onClose: () => void }) {
     const e = validDates()
     setErr(e)
     if (e || missing.length) return
-    const ok = updateBeneficiary(id, (x) => ({ ...x, commissioning: c }), user, `Commissioned on ${c.commissionedDate} — PR ${c.prAtCommissioning}%`)
+    const ok = updateBeneficiary(id, (x) => ({ ...x, commissioning: c }))
     if (reportSave(ok, `${b.name} commissioned`)) onClose()
   }
 

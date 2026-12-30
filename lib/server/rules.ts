@@ -5,6 +5,9 @@ import { dbRpc, dbSelect, dbSelectAll } from './supabase'
 import { fromDatabaseRecord } from './transforms'
 import { same } from './access'
 import { lotBilling } from '@/components/ula/billing/docket-logic'
+import { CMC_BILL_STEPS, cmcBillBlockers, lotCmcValue, quarterBillAmount, visitErrors } from '@/components/ula/cmc/cmc-logic'
+import { bomForSites, materialReadiness, materialReadyProblems } from '@/components/ula/material/stock'
+import { paymentError } from '@/components/ula/payments/payment-logic'
 import { dcrSource, designGate, emptyAreaLists, fmtDate, installationGate, mergeSettings, photoDistanceError, photoLocationProblems, portalGate, sameDistrict } from '@/lib/ula/workflow-core'
 import {
   CORRECTION_FIELDS,
@@ -38,9 +41,29 @@ import {
   surveyErrors,
   withLiveStatuses,
   workOrderDueWarning,
+  bomError,
+  designErrors,
+  ewayBillError,
+  handoverError,
+  installationErrors,
+  invoiceRepeatError,
+  linesError,
+  monitoringError,
+  nameTaken,
+  openingWarning,
+  partnerErrors,
+  planDateError,
+  receiptError,
+  receiptText,
+  reviewDateError,
+  surveyPhotoError,
+  ticketError,
+  wholeQtyError,
+  workOrderAcceptError,
+  workOrderErrors,
 } from '@/lib/ula/rules'
 
-import type { Beneficiary, Dispatch, InstallationPartner, IpBill, Lot, PurchaseOrder, Settings } from '@/lib/ula/types'
+import type { Beneficiary, BomTemplate, CmcBill, CmcVisit, ComplaintTicket, Dispatch, HandoverRecord, InstallationPartner, IpBill, ItemMaster, Lot, MonitoringRecord, PaymentFollowUp, PurchaseOrder, Settings, StockMove, WorkOrder } from '@/lib/ula/types'
 import type { Contract } from '@/lib/types'
 
 type Row = Record<string, any>
@@ -51,6 +74,7 @@ export interface Actor {
   name: string
 }
 
+export const NEEDS_MIGRATION_4 = 'The database is not ready for this yet. Run supabase/migrations/20261230_4_partner_details.sql in the Supabase SQL Editor, then try again.'
 export const NEEDS_MIGRATION_3 = 'The database is not ready for this yet. Run supabase/migrations/20261230_3_approvals.sql in the Supabase SQL Editor, then try again.'
 export const NEEDS_MIGRATION_2 = 'The database is not ready for this yet. Run supabase/migrations/20261230_2_areas_and_docket.sql in the Supabase SQL Editor, then try again.'
 export const NEEDS_MIGRATION = 'The database is not ready for this yet. Run supabase/migrations/20261230_1_priority1.sql in the Supabase SQL Editor, then try again.'
@@ -79,6 +103,25 @@ const byIds = (table: string, ids: unknown[]): Promise<Row[]> => {
   const quoted = list.map((k) => `"${k.replace(/["\\]/g, '\\$&')}"`).join(',')
   return read(dbSelect<Row[]>(table, { query: `id=in.(${encodeURIComponent(quoted)})` }))
 }
+const all = async <T>(table: string, orderBy?: string): Promise<T[]> => (await read(dbSelectAll(table, orderBy))).map((x) => rec<T>(x)!)
+const loadItems = (once: Once) => once('items', () => all<ItemMaster>('item_masters', 'code'))
+const loadBoms = (once: Once) => once('boms', () => all<BomTemplate>('bom_templates'))
+
+/** Numbers proposed by the browser can meet when two people save together: the second one gets the next free number. */
+async function freeNumber(r: Row, before: Row | undefined, table: string, column: string, prefix: string, once: Once): Promise<string | null> {
+  const value = String(r[column] || '').trim()
+  if (before && value === String(before[column] || '').trim()) return null
+  const rows = await once(`numbers:${table}`, () => read(dbSelectAll(table)))
+  const used = new Set(rows.filter((x) => x.id !== r.id).map((x) => String(x[column] || '').trim().toLowerCase()))
+  if (before && value && used.has(value.toLowerCase())) return `Number ${value} is already used.`
+  if (!value || used.has(value.toLowerCase())) {
+    const max = rows.reduce((a, x) => Math.max(a, Number(String(x[column] || '').match(/(\d+)$/)?.[1]) || 0), 0)
+    r[column] = `${prefix}-${String(max + 1).padStart(4, '0')}`
+  }
+  rows.push(r)
+  return null
+}
+
 const loadSettings = async () => mergeSettings(rec<any>((await read(dbSelect<Row[]>('app_settings', { query: 'id=eq.default', limit: 1 })))[0]) ?? null)
 
 /** The reason is kept in the remarks, saved together with the record it explains. */
@@ -151,7 +194,7 @@ async function checkSteps(r: Row, before: Row | undefined, actor: Actor, once: O
   // Site photos: only from the app camera, with a location
   const old = new Set([...(before?.survey?.photos || []), ...Object.values(before?.installation?.photos || {})].map((p: any) => p?.id))
   for (const p of r.survey?.photos || []) {
-    const bad = old.has(p?.id) ? null : fieldPhotoError(p || {})
+    const bad = old.has(p?.id) ? null : fieldPhotoError(p || {}) || surveyPhotoError(r.survey.photos, p, await settings())
     if (bad) return `Survey photo ${bad}.`
   }
   for (const [slot, p] of Object.entries<any>(r.installation?.photos || {})) {
@@ -160,11 +203,33 @@ async function checkSteps(r: Row, before: Row | undefined, actor: Actor, once: O
     if (bad) return `Photo "${slot}" ${bad}.`
   }
 
+  // Survey: the partner accepts the work order first, and CSPDCL decides after the survey
+  if (r.survey?.status === 'Submitted' && before?.survey?.status !== 'Submitted') {
+    const [wo] = await once(`wo:${r.work_order_id}`, () => byIds('work_orders', [r.work_order_id]))
+    const bad = workOrderAcceptError(rec<WorkOrder>(wo))
+    if (bad) return `${bad}.`
+  }
+  const review = (x: Row | undefined) => [x?.survey?.cspdclReview || '', x?.survey?.cspdclReviewDate || '']
+  if (['Approved', 'Rejected'].includes(r.survey?.cspdclReview) && !same(review(r), review(before))) {
+    const bad = reviewDateError(r.survey.cspdclReviewDate || '', r.survey)
+    if (bad) return `${bad}.`
+  }
+
+  // Receipt: a shortage or damage names the material and quantity, with a photo
+  if (typeof site().received?.at === 'string' && !same(r.received, before?.received)) {
+    const sent = bomForSites([site()], await loadBoms(once)).lines
+    const bad = receiptError(site().received!, sent)
+    if (bad) return `${bad}.`
+    if (r.received.lines?.length) r.received = { ...r.received, shortage: receiptText(r.received.lines, 'Shortage'), damage: receiptText(r.received.lines, 'Damage') }
+  }
+
   // Design: whoever prepares it cannot approve it, and an approval changes nothing else
   if (r.design) {
     const was = before?.design || {}
     const content = ({ status: _s, byIds: _b, approvedBy: _y, approvedAt: _a, approvedById: _i, submittedAt: _t, remarks: _r, ...rest }: Row) => rest
     const edited = !same(content(r.design), content(was))
+    const wrong = firstError(designErrors(r.design, before?.design))
+    if (wrong) return `${wrong}.`
     if (r.design.status === 'Approved' && was.status !== 'Approved') {
       if (was.status !== 'Submitted') return 'Only a submitted design can be approved.'
       if (edited) return 'The design was changed during approval. Refresh the page and review it again.'
@@ -182,6 +247,8 @@ async function checkSteps(r: Row, before: Row | undefined, actor: Actor, once: O
 
   // Installation: every login that changes it is remembered. QC sending it back does not count as work on it.
   if (r.installation) {
+    const wrong = firstError(installationErrors(r.installation, before?.installation, r.received?.at))
+    if (wrong) return `${wrong}.`
     const { status: s1, byIds: _a, ...now } = r.installation
     const { status: s2, byIds: wasIds, ...was } = before?.installation || {}
     const sentBack = s1 === 'In Progress' && s2 === 'Submitted'
@@ -341,7 +408,7 @@ async function checkIpBill(r: Row, before: Row | undefined, actor: Actor): Promi
   const partner = rec<InstallationPartner>(ip)
   const stored = sites.map((s) => rec<Beneficiary>(s)!)
   // The amount comes from the rate card, whatever the browser sent. It is fixed once the bill is submitted.
-  if (to !== 'Approved') r.gross = ipBillGross(stored, partner?.ratePerKw || 0)
+  if (to !== 'Approved') r.gross = ipBillGross(stored, partner)
   const bad = firstError(ipBillErrors(rec<IpBill>(r)!, partner, stored, bills.map((b) => rec<IpBill>(b)!)))
   if (bad) return `Bill ${r.bill_no || ''}: ${bad}`.replace('Bill : ', '')
   if (to === 'Approved') Object.assign(r, { approved_by: actor.name, approved_at: now })
@@ -408,6 +475,113 @@ export async function lockedListError(rows: Row[], stored: Map<string, Row>): Pr
   }
 }
 
+/** Work that has already started keeps its record. Returns why it cannot be deleted, or null. */
+export async function deleteError(collection: string, query: string): Promise<string | null> {
+  const TABLES: Record<string, string> = { dispatches: 'dispatches', workOrders: 'work_orders', purchaseOrders: 'purchase_orders', payments: 'payment_follow_ups', cmcBills: 'cmc_bills', cmcVisits: 'cmc_visits' }
+  if (!TABLES[collection]) return null
+  try {
+    for (const r of await readPages(TABLES[collection], query)) {
+      if (collection === 'dispatches' && !['Planned', 'Approved'].includes(r.status)) return `Dispatch ${r.dispatch_no} is ${r.status} and can no longer be deleted.`
+      if (collection === 'purchaseOrders' && r.status !== 'Requested') return `${r.po_no} is ${r.status}. Only a purchase request can be deleted; cancel the order instead.`
+      if (collection === 'payments' && (r.receipts?.length || r.write_off)) return 'This payment file holds receipts or a write-off and cannot be deleted.'
+      if (collection === 'cmcBills' && r.status !== 'Draft') return `CMC bill Q${r.quarter} is ${r.status}. Only a draft bill can be deleted.`
+      if (collection === 'workOrders') {
+        const busy = (await readPages('beneficiaries', `work_order_id=eq.${encodeURIComponent(String(r.id))}`)).find((b) => !['Pending', '', undefined].includes(b.survey?.status) || b.dispatch_id)
+        if (busy) return `Work order ${r.wo_no} cannot be deleted: work has started on ${busy.name || busy.app_no}.`
+      }
+      if (collection === 'cmcVisits') {
+        const [site] = await byIds('beneficiaries', [r.beneficiary_id])
+        const bills = site ? await readPages('cmc_bills', `lot_id=eq.${encodeURIComponent(String(site.lot_id))}&quarter=eq.${Number(r.quarter)}`) : []
+        if (bills.length) return `This visit is part of CMC bill Q${r.quarter} and cannot be deleted.`
+      }
+    }
+    return null
+  } catch (e) {
+    if (e instanceof Refused) return e.message
+    throw e
+  }
+}
+
+const PARTNER_TEXT = ['agreement_no', 'pdc_details', 'gst_no', 'bank_name', 'bank_account', 'ifsc']
+const PARTNER_VALUES = ['rate_1kw', 'rate_2kw', 'agreement_date', 'agreement_expiry', 'agreement_file', 'material_limit', 'daily_target']
+
+async function checkPartner(r: Row, once: Once): Promise<string | null> {
+  const bad = partnerRateError({ ratePerKw: Number(r.rate_per_kw) }) || firstError(partnerErrors(rec<InstallationPartner>(r)!))
+  if (bad) return bad
+  for (const k of ['gst_no', 'ifsc']) if (r[k]) r[k] = String(r[k]).trim().toUpperCase()
+  for (const k of PARTNER_VALUES) if (k in r && (r[k] === '' || Number(r[k]) === 0)) r[k] = null
+  const ready = await once('partnerColumns', async () => !(await dbSelect<Row[]>('installation_partners', { select: 'gst_no', limit: 1 })).error)
+  if (ready) return null
+  for (const k of [...PARTNER_TEXT, ...PARTNER_VALUES]) {
+    if (r[k]) return NEEDS_MIGRATION_4
+    delete r[k]
+  }
+  return null
+}
+
+/** Visits, complaints, CMC bills, monitoring and handover of commissioned sites. */
+async function checkService(collection: string, r: Row, before: Row | undefined, actor: Actor, once: Once): Promise<string | null> {
+  const siteId = collection === 'cmcVisits' || collection === 'tickets' ? r.beneficiary_id : r.id
+  const site = collection === 'cmcBills' ? undefined : rec<Beneficiary>((await once(`site:${siteId}`, () => byIds('beneficiaries', [siteId])))[0])
+  const label = site ? `${site.name} (${site.appNo}): ` : ''
+  const said = (bad: string | null | undefined) => (bad ? `${label}${bad}.` : null)
+
+  if (collection === 'monitoring') return said(site?.installation?.loggerId ? monitoringError(rec<MonitoringRecord>(r)!) : 'Monitoring needs a site with a data logger')
+  if (collection === 'handovers') return said(handoverError(rec<HandoverRecord>(r)!, site))
+
+  if (collection === 'tickets') {
+    const bad = said(ticketError(rec<ComplaintTicket>(r)!, rec<ComplaintTicket>(before)) || (!before && !site?.commissioning?.commissionedDate ? 'Complaints are taken for commissioned sites' : null))
+    if (bad) return bad
+    const now = new Date().toISOString()
+    r.opened_at = before?.opened_at || now
+    r.closed_at = r.status === 'Closed' ? now : null
+    return freeNumber(r, before, 'complaint_tickets', 'ticket_no', 'TKT', once)
+  }
+
+  if (collection === 'cmcVisits') {
+    const visits = (await readPages('cmc_visits', `beneficiary_id=eq.${encodeURIComponent(String(r.beneficiary_id))}`)).map((v) => rec<CmcVisit>(v)!)
+    const bad = said(visitErrors(rec<CmcVisit>(r)!, site, visits)[0])
+    if (bad) return bad
+    const old = new Set((before?.photos || []).map((p: Row) => p.id))
+    for (const p of r.photos || []) {
+      const wrong = old.has(p.id) ? null : fieldPhotoError(p) || photoDistanceError(site!, p, (await once('settings', loadSettings)) as Settings)
+      if (wrong) return said(`Visit photo ${wrong}`)
+    }
+    r.by_user = before?.by_user || actor.name
+    return null
+  }
+
+  // CMC bill: the amount comes from the contract, and it moves one step at a time
+  const [lotRow] = await byIds('lots', [r.lot_id])
+  if (!lotRow) return 'The lot of this bill was not found.'
+  const name = `CMC bill Q${r.quarter} of lot ${lotRow.lot_no}`
+  if (!before) {
+    const query = `lot_id=eq.${encodeURIComponent(String(r.lot_id))}`
+    if (r.status !== 'Draft') return 'A new CMC bill starts as Draft.'
+    const dateBad = stockDateError(r.bill_date, 'Bill date')
+    if (dateBad) return `${dateBad}.`
+    const [bills, siteRows, settings, [contract]] = await Promise.all([readPages('cmc_bills', query), readPages('beneficiaries', query), once('settings', loadSettings) as Promise<Settings>, byIds('contracts', [lotRow.contract_id])])
+    if (bills.some((b) => Number(b.quarter) === Number(r.quarter) && b.id !== r.id)) return `${name} already exists.`
+    const sites = siteRows.map((s) => rec<Beneficiary>(s)!)
+    const visits = (await all<CmcVisit>('cmc_visits')).filter((v) => sites.some((s) => s.id === v.beneficiaryId))
+    const lot = rec<Lot>(lotRow)!
+    const blockers = cmcBillBlockers(lot, Number(r.quarter), sites, visits, settings)
+    if (blockers.length) return `${name} cannot be raised: ${blockers.slice(0, 5).join('; ')}${blockers.length > 5 ? ` and ${blockers.length - 5} more` : ''}.`
+    r.amount = quarterBillAmount(lotCmcValue(lot, sites, settings, rec<Contract>(contract)), settings)
+    return null
+  }
+  const [from, to] = [before.status, r.status] as CmcBill['status'][]
+  const verified = r.ae_verified
+  const remarks = r.remarks
+  keepStored(r, before)
+  if (from === 'Draft') Object.assign(r, { ae_verified: verified, remarks })
+  if (to === from) return null
+  if (!CMC_BILL_STEPS[from]?.includes(to)) return `${name} is ${from}. It cannot be changed to ${to}.`
+  if (to === 'Submitted' && !r.ae_verified) return 'The AE must verify this CMC bill before submission.'
+  r.status = to
+  return null
+}
+
 async function checkRow(collection: string, r: Row, before: Row | undefined, reason: string, actor: Actor, once: Once): Promise<string | null> {
   if (collection === 'dockets') return checkDocket(r, before, once)
   if (collection === 'ipBills') return checkIpBill(r, before, actor)
@@ -434,6 +608,7 @@ async function checkRow(collection: string, r: Row, before: Row | undefined, rea
     put('insurance_status', live.insuranceStatus)
     put('insurance_policies', live.insurancePolicies)
     put('bank_guarantees', live.bankGuarantees)
+    put('pbg_status', live.pbgStatus)
     return null
   }
 
@@ -444,6 +619,7 @@ async function checkRow(collection: string, r: Row, before: Row | undefined, rea
     }
     const request = await checkCorrections(r, before, actor)
     if (request) return request
+    if ((!before || r.lot_no !== before.lot_no) && nameTaken(r.lot_no, r.id, (await all<Lot>('lots')).map((l) => ({ id: l.id, name: l.lotNo })))) return `Lot number ${String(r.lot_no).trim()} already exists.`
     const newDistrict = !before || r.district !== before.district
     const datesChanged = !before || r.allotment_date !== before.allotment_date || r.contract_id !== before.contract_id
     const locking = Boolean(r.list_locked) && !before?.list_locked
@@ -454,6 +630,13 @@ async function checkRow(collection: string, r: Row, before: Row | undefined, rea
     if (newDistrict) r.district = masterDistrict(r.district, districts)
     const area = await checkAreas(r, before, [['circle', 'Circle', 'circles'], ['division', 'Division', 'divisions']], once)
     if (area) return area
+    // Material Ready, new or raised from part-lot to full lot: the server counts the stock itself
+    if (r.material_ready_at && (!same(r.material_ready_at, before?.material_ready_at) || Boolean(r.material_ready_partial) !== Boolean(before?.material_ready_partial))) {
+      const [lots, bens, moves] = await Promise.all([all<Lot>('lots'), all<Beneficiary>('beneficiaries'), all<StockMove>('stock_moves')])
+      const lot = rec<Lot>(r)!
+      const problems = materialReadyProblems(lot, Boolean(r.material_ready_partial), materialReadiness(lot, lots, bens, await loadBoms(once), moves))
+      if (problems.length) return `Material Ready cannot be sent for lot ${r.lot_no}: ${problems.join('; ')}.`
+    }
     if (locking) {
       const [lots, bens] = await Promise.all([
         r.contract_id ? read(dbSelect<Row[]>('lots', { query: `contract_id=eq.${encodeURIComponent(String(r.contract_id))}` })) : Promise.resolve([]),
@@ -469,6 +652,10 @@ async function checkRow(collection: string, r: Row, before: Row | undefined, rea
   }
 
   if (collection === 'warehouses') {
+    if (!before || String(r.name || '').trim() !== String(before.name || '').trim()) {
+      if (!String(r.name || '').trim()) return 'Godown name is required.'
+      if (nameTaken(r.name, r.id, await all<{ id: string; name: string }>('warehouses'))) return `A godown named "${String(r.name).trim()}" already exists.`
+    }
     if (r.challan_code && r.challan_code !== before?.challan_code) {
       const bad = challanCodeError(r.challan_code)
       if (bad) return bad
@@ -513,6 +700,23 @@ async function checkRow(collection: string, r: Row, before: Row | undefined, rea
       if (bad) return bad
       r.vehicle_no = normalVehicleNo(r.vehicle_no)
     }
+    if (!before || r.planned_date !== before.planned_date) {
+      const bad = planDateError(r.planned_date, before?.planned_date)
+      if (bad) return `${bad}.`
+    }
+    const number = await freeNumber(r, before, 'dispatches', 'dispatch_no', 'DSP', once)
+    if (number) return number
+    const going = r.status === 'Dispatched' && before?.status !== 'Dispatched'
+    if (r.eway_bill_no && (going || r.eway_bill_no !== before?.eway_bill_no)) {
+      const bad = ewayBillError(r.eway_bill_no)
+      if (bad) return `${bad}.`
+      r.eway_bill_no = String(r.eway_bill_no).replace(/[\s-]/g, '')
+    }
+    if (r.invoice_no && (going || r.invoice_no !== before?.invoice_no)) {
+      const bad = invoiceRepeatError(rec<Dispatch>(r)!, await all<Dispatch>('dispatches'))
+      if (bad) return `${bad}.`
+    }
+    if (going && !(String(r.invoice_no || '').trim() && r.eway_bill_no)) return 'Enter the tax invoice number and the e-way bill number before dispatch.'
     // The database issues the challan number; one typed in the browser is ignored
     r.challan_no = before?.challan_no || ''
     if (r.status === 'Received' && before?.status !== 'Received') {
@@ -562,6 +766,10 @@ async function checkRow(collection: string, r: Row, before: Row | undefined, rea
   }
 
   if (collection === 'workOrders') {
+    const wrong = firstError(workOrderErrors(rec<WorkOrder>(r)!, rec<WorkOrder>(before)))
+    if (wrong) return `${wrong}.`
+    const number = await freeNumber(r, before, 'work_orders', 'wo_no', 'WO', once)
+    if (number) return number
     const [lot, settings] = await Promise.all([byIds('lots', [r.lot_id]), loadSettings()])
     const warning = workOrderDueWarning(rec<any>(r)!, rec<any>(before), rec<any>(lot[0]), settings)
     if (warning) {
@@ -572,7 +780,9 @@ async function checkRow(collection: string, r: Row, before: Row | undefined, rea
   }
 
   if (collection === 'purchaseOrders') {
-    const bad = firstError(purchaseErrors(rec<any>(r)!, rec<any>(before)))
+    const lines = (r.lines || []) as { itemCode: string; qty: number }[]
+    if (r.status !== 'Cancelled' && !lines.length) return 'Add at least one material line.'
+    const bad = firstError(purchaseErrors(rec<any>(r)!, rec<any>(before))) || (same(r.lines, before?.lines) ? null : linesError(lines, before?.lines, await loadItems(once)))
     if (bad) return bad
     if (r.inspection?.date) {
       // The called date is kept beside the actual one and changes only with a new call
@@ -599,6 +809,17 @@ async function checkRow(collection: string, r: Row, before: Row | undefined, rea
     if (!before) {
       const bad = stockDateError(r.date, r.ref_type === 'GRN' ? 'GRN date' : 'Date')
       if (bad) return bad
+      if (['Opening', 'Adjustment', 'GRN'].includes(r.ref_type)) {
+        const whole = wholeQtyError(Number(r.qty), (await loadItems(once)).find((i) => i.code === r.item_code))
+        if (whole) return `${whole}.`
+      }
+      if (r.ref_type === 'Opening') {
+        const warning = openingWarning(rec<StockMove>(r)!, await once('openings', async () => (await readPages('stock_moves', 'ref_type=eq.Opening')).map((m) => rec<StockMove>(m)!)))
+        if (warning) {
+          if (!reason) return `${warning} Confirm and give a reason to enter it again.`
+          addReason(r, `Second opening entry. Reason: ${reason}`)
+        }
+      }
     }
     if (r.ref_type === 'Dispatch' && !before) return dispatchReady(r.ref_id, once)
     // The GRN form posts stock before the purchase order, so the inspection is checked here as well
@@ -609,7 +830,10 @@ async function checkRow(collection: string, r: Row, before: Row | undefined, rea
     return null
   }
 
-  if (collection === 'ips') return partnerRateError({ ratePerKw: Number(r.rate_per_kw) })
+  if (collection === 'ips') return checkPartner(r, once)
+  if (collection === 'bomTemplates') return bomError(rec<BomTemplate>(r)!, rec<BomTemplate>(before), await loadBoms(once), await loadItems(once))
+  if (collection === 'payments') return paymentError(rec<PaymentFollowUp>(r)!, rec<PaymentFollowUp>(before))
+  if (['cmcVisits', 'tickets', 'cmcBills', 'monitoring', 'handovers'].includes(collection)) return checkService(collection, r, before, actor, once)
 
   if (collection === 'items') {
     const bad = itemUnitError(r.unit)

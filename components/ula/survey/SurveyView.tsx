@@ -18,8 +18,7 @@ import {
   usePaged,
   Pager,
   reportSave,
-  toast,
-  useUserName,
+  toast,
   SerialBadge,
   RegDateCell,
 } from '../ui'
@@ -28,9 +27,9 @@ import { SurveyFormModal } from './SurveyFormModal'
 import { ProcessActionButton } from '../ProcessAction'
 import { QueueFilters, applyQueueFilter, EMPTY_FILTER } from './QueueFilters'
 import { useBeneficiaries, useLots, useIps, useIpMap, useLotMap, useWorkOrders, useContractSerial, updateBeneficiary } from '@/lib/ula/data'
-import { patch, logActivity } from '@/lib/ula/storage'
+import { patch } from '@/lib/ula/storage'
 import { stageOf, useSettings, addDays, daysBetween, today, fmtDate, fmtDateTime, siteDueDate, downloadCsv, monthDueDate, summarizeLot } from '@/lib/ula/workflow'
-import { feasibilityDateError } from '@/lib/ula/rules'
+import { feasibilityDateError, reviewDateError } from '@/lib/ula/rules'
 import type { Beneficiary, Lot } from '@/lib/ula/types'
 
 const TABS = ['To survey', 'Awaiting review', 'CSPDCL review', 'Approved', 'Dropped', 'Lot feasibility reports'] as const
@@ -111,7 +110,7 @@ export function SurveyView() {
   const paged = usePaged(rows, 25)
 
   return (
-    <div className="page-wrap">
+    <div className="page-wrap work-first">
       <PageHeader
         eyebrow="Execution · Stage 2"
         title="Survey & Feasibility"
@@ -311,21 +310,19 @@ export function SurveyView() {
 // ---------------- CSPDCL review of non-feasible sites ----------------
 
 function CspdclReviewModal({ b, onClose }: { b: Beneficiary; onClose: () => void }) {
-  const user = useUserName()
   const lot = useLotMap().get(b.lotId)
   const settings = useSettings()
   const [decision, setDecision] = useState<'' | 'Approved' | 'Rejected'>('')
   const [date, setDate] = useState(today())
   const [remarks, setRemarks] = useState('')
+  const dateError = reviewDateError(date, b.survey)
   const submit = () => {
     if (!decision) return toast('Select CSPDCL decision', 'error')
-    if (!date) return toast('Decision date is required', 'error')
+    if (dateError) return toast(dateError, 'error')
     if (decision === 'Rejected' && !remarks.trim()) return toast('Record CSPDCL remarks for a rejection', 'error')
     const ok = updateBeneficiary(
       b.id,
-      (x) => ({ ...x, survey: { ...x.survey, cspdclReview: decision, cspdclReviewDate: date, cspdclReviewRemarks: remarks.trim() } }),
-      user,
-      `CSPDCL review: ${decision}${remarks.trim() ? ` — ${remarks.trim()}` : ''}`
+      (x) => ({ ...x, survey: { ...x.survey, cspdclReview: decision, cspdclReviewDate: date, cspdclReviewRemarks: remarks.trim() } })
     )
     if (reportSave(ok, decision === 'Approved' ? `${b.name} approved by CSPDCL — moves to Design` : `${b.name} rejected by CSPDCL — site dropped`)) onClose()
   }
@@ -351,7 +348,7 @@ function CspdclReviewModal({ b, onClose }: { b: Beneficiary; onClose: () => void
     >
       <div className="form-grid">
         <SelectField label="CSPDCL decision" required value={decision} options={['Approved', 'Rejected']} onChange={(v) => setDecision(v as typeof decision)} />
-        <DateField label="Decision date" required value={date} max={today()} onChange={setDate} />
+        <DateField label="Decision date" required value={date} max={today()} error={dateError || undefined} onChange={setDate} />
         <TextArea label="CSPDCL remarks" span2 value={remarks} onChange={setRemarks} />
       </div>
       {decision === 'Approved' && dueIfApproved && <NoteBanner>Approved site gets its own due date: {fmtDate(dueIfApproved)} (decision date + {settings.sla.commissionDaysAfterReport} days).</NoteBanner>}
@@ -484,7 +481,6 @@ function LotReports({ lots, onMark }: { lots: Lot[]; onMark: (l: Lot) => void })
 }
 
 function MarkReportModal({ lot, onClose }: { lot: Lot; onClose: () => void }) {
-  const user = useUserName()
   const settings = useSettings()
   const [date, setDate] = useState(lot.feasibilityReportDate || today())
   const [ref, setRef] = useState(lot.feasibilityReportRef || '')
@@ -493,10 +489,7 @@ function MarkReportModal({ lot, onClose }: { lot: Lot; onClose: () => void }) {
     const bad = feasibilityDateError(date, lot.allotmentDate)
     if (bad) return toast(bad, 'error')
     if (reportSave(patch<Lot>('lots', lot.id, (l) => ({ ...l, feasibilityReportDate: date, feasibilityReportRef: ref.trim() })), `Feasibility report of ${lot.lotNo} recorded — commissioning due ${fmtDate(addDays(date, settings.sla.commissionDaysAfterReport))}`))
-    {
-      logActivity(user, 'Lot', lot.id, `Feasibility report sent to CSPDCL on ${date}${ref.trim() ? ` (${ref.trim()})` : ''}`)
       onClose()
-    }
   }
   return (
     <Modal

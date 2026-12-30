@@ -5,8 +5,8 @@ import Link from 'next/link'
 import { Save, BriefcaseBusiness } from 'lucide-react'
 import { Modal, TextField, DateField, NumberField, SearchableSelectField, TextArea, FileField, FormSection, NoteBanner, toast, useUserName } from '../ui'
 import { useContracts, useLots } from '@/lib/ula/data'
-import { upsertAsync, newId, logActivity } from '@/lib/ula/storage'
-import { nowIso, indiaToday, useSettings, addDays } from '@/lib/ula/workflow'
+import { upsertAsync, newId } from '@/lib/ula/storage'
+import { fmtDate, nowIso, indiaToday, useSettings, addDays } from '@/lib/ula/workflow'
 import { areaError, areaOptions, districtError, lotErrors } from '@/lib/ula/rules'
 import type { Lot } from '@/lib/ula/types'
 
@@ -34,9 +34,14 @@ export function LotFormModal({ initial, onClose, onSaved }: { initial?: Lot; onC
     }
   )
   const [errors, setErrors] = useState<Record<string, string>>({})
-  const setConsent = (p: Partial<NonNullable<Lot['collectorConsent']>>) =>
+  const setConsent = (p: Partial<NonNullable<Lot['collectorConsent']>>) => {
     setForm((f) => ({ ...f, collectorConsent: { ...(f.collectorConsent || { letterNo: '', date: '' }), ...p } }))
-  const set = <K extends keyof Lot>(k: K, v: Lot[K]) => setForm((f) => ({ ...f, [k]: v }))
+    setErrors(({ consent: _fixed, ...rest }) => rest)
+  }
+  const set = <K extends keyof Lot>(k: K, v: Lot[K]) => {
+    setForm((f) => ({ ...f, [k]: v }))
+    setErrors(({ [k]: _fixed, ...rest }) => rest) // the message goes as soon as the field is changed (N-35)
+  }
   const setMix = (kw: string, count: number) =>
     setForm((f) => ({
       ...f,
@@ -89,11 +94,10 @@ export function LotFormModal({ initial, onClose, onSaved }: { initial?: Lot; onC
       if (ok) {
         toast(
           isNew
-            ? `Lot ${saved.lotNo} created — clock started from ${saved.allotmentDate}`
+            ? `Lot ${saved.lotNo} created — clock started from ${fmtDate(saved.allotmentDate)}`
             : `Lot ${saved.lotNo} updated`,
           'success'
         )
-        logActivity(user, 'Lot', saved.id, isNew ? 'Lot created' : 'Lot details edited')
         if (isNew) {
           // Trigger automatic team-head notifications (in-app + optional Email/WhatsApp/SMS)
           void fetch('/api/notifications', {
@@ -159,10 +163,11 @@ export function LotFormModal({ initial, onClose, onSaved }: { initial?: Lot; onC
           <DateField
             label="Allotment date (D0)"
             required
+            max={indiaToday()}
             value={form.allotmentDate}
             onChange={(v) => set('allotmentDate', v)}
             error={dateError || errors.allotmentDate}
-            hint={form.allotmentDate ? `Feasibility report due ${addDays(form.allotmentDate, settings.sla.surveyDays)}` : undefined}
+            hint={form.allotmentDate ? `Feasibility report due ${fmtDate(addDays(form.allotmentDate, settings.sla.surveyDays))}` : undefined}
             disabled={!!initial?.listLocked}
           />
           <SearchableSelectField

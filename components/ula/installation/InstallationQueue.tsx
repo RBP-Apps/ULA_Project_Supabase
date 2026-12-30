@@ -7,7 +7,7 @@ import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
 import { InstallationForm } from './InstallationForm'
 import { QueueFilters, useQueueFilter, lastQcEvent } from './QueueFilters'
 import { useBeneficiaries, useLotMap, useIpMap, useContractSerial } from '@/lib/ula/data'
-import { stageOf, useSettings, addDays, today, fmtDate, installationGate, photoLimitMissing } from '@/lib/ula/workflow'
+import { indiaDay, stageOf, useSettings, addDays, today, fmtDate, installationGate, photoLimitMissing } from '@/lib/ula/workflow'
 import type { Beneficiary, Lot } from '@/lib/ula/types'
 
 const TABS = ['To start', 'In progress', 'Rejected by QC', 'Submitted'] as const
@@ -22,7 +22,7 @@ function tabOf(b: Beneficiary): Tab | null {
 
 /** Installed (date set) on an earlier day but still not submitted to QC. */
 function lateSubmission(b: Beneficiary) {
-  const at = b.installation.installedAt?.slice(0, 10)
+  const at = indiaDay(b.installation.installedAt)
   return !!at && at < today() && b.installation.status !== 'Submitted'
 }
 
@@ -68,7 +68,7 @@ export function InstallationQueue() {
   const openB = open ? all.find((b) => b.id === open) : undefined
 
   return (
-    <div className="page-wrap">
+    <div className="page-wrap work-first">
       <PageHeader
         eyebrow="Execution · Stage 8"
         title="Installation"

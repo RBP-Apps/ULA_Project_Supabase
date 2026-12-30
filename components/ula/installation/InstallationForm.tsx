@@ -18,17 +18,16 @@ import {
   reportSave,
   confirmAction,
   toast,
-  useUserName,
 } from '../ui'
 import { updateBeneficiary, useBeneficiaries, useLotMap, useIpMap } from '@/lib/ula/data'
-import { INSTALL_CHECKLIST, INSTALL_PHOTOS, installationGate, photoDistanceError, nowIso, today, useSettings, fmtDate } from '@/lib/ula/workflow'
+import { INSTALL_PHOTOS, boxLabel, installChecklist, installationGate, photoDistanceError, nowIso, today, useSettings, fmtDate } from '@/lib/ula/workflow'
+import { indiaDay, installationErrors } from '@/lib/ula/rules'
 import type { Beneficiary, InstallationData } from '@/lib/ula/types'
 import { lastQcEvent } from './QueueFilters'
 import { SerialScannerModal } from './SerialScannerModal'
 
 /** Mobile-first installation checklist for one site. Read-only once submitted to QC. */
 export function InstallationForm({ b, onClose }: { b: Beneficiary; onClose: () => void }) {
-  const user = useUserName()
   const settings = useSettings()
   const allBens = useBeneficiaries()
   const lots = useLotMap()
@@ -78,35 +77,35 @@ export function InstallationForm({ b, onClose }: { b: Beneficiary; onClose: () =
   )
   const draft: InstallationData = { ...d, moduleSerialsScanned: scanned }
   const merged: Beneficiary = { ...b, installation: draft }
-  const missing = [...installationGate(merged, settings), ...duplicateErrors]
+  const checklist = installChecklist(b)
+  const wrong = installationErrors(draft, b.installation, b.received?.at)
+  const missing = [...new Set([...installationGate(merged, settings), ...duplicateErrors, ...Object.values(installationErrors({ ...draft, status: 'Submitted' }, b.installation, b.received?.at))])]
   const matched = b.moduleSerials.filter((s) => scanned.includes(s))
   const unexpected = scanned.filter((s) => !b.moduleSerials.includes(s))
   const rejection = b.qc.status === 'Rejected' ? lastQcEvent(b, 'Rejected') : undefined
 
-  const persist = (inst: InstallationData, action: string, msg: string, extra?: (x: Beneficiary) => Beneficiary) =>
+  const persist = (inst: InstallationData, msg: string, extra?: (x: Beneficiary) => Beneficiary) =>
     reportSave(
-      updateBeneficiary(b.id, (x) => (extra ? extra({ ...x, installation: inst }) : { ...x, installation: inst }), user, action),
+      updateBeneficiary(b.id, (x) => (extra ? extra({ ...x, installation: inst }) : { ...x, installation: inst })),
       msg
     )
 
   // Photos and the signed report are field evidence already written to IndexedDB: persist them at once.
-  const persistEvidence = (patchInst: Partial<InstallationData>, action: string) => {
+  const persistEvidence = (patchInst: Partial<InstallationData>) => {
     setD((x) => ({ ...x, ...patchInst }))
-    updateBeneficiary(b.id, (x) => ({ ...x, installation: { ...x.installation, ...patchInst } }), user, action)
+    updateBeneficiary(b.id, (x) => ({ ...x, installation: { ...x.installation, ...patchInst } }))
   }
 
   const start = () => {
     const inst: InstallationData = { ...draft, status: 'In Progress', startedAt: d.startedAt || nowIso() }
-    if (persist(inst, 'Installation started', `Installation started for ${b.name}`)) setD(inst)
+    if (persist(inst, `Installation started for ${b.name}`)) setD(inst)
   }
 
   const saveDraft = () => {
-    if (duplicateErrors.length > 0) {
-      toast(duplicateErrors.join('\n'), 'error')
-      return
-    }
+    const bad = [...duplicateErrors, ...Object.values(wrong)]
+    if (bad.length) return toast(bad.join('\n'), 'error')
     const inst: InstallationData = { ...draft, status: d.status === 'Not Started' ? 'In Progress' : d.status, startedAt: d.startedAt || nowIso() }
-    if (persist(inst, 'Installation checklist saved (draft)', 'Draft saved')) setD(inst)
+    if (persist(inst, 'Draft saved')) setD(inst)
   }
 
   const submit = () => {
@@ -120,9 +119,8 @@ export function InstallationForm({ b, onClose }: { b: Beneficiary; onClose: () =
     }
     if (!confirmAction(`Submit installation of ${b.name} to QC? The checklist becomes read-only until QC reviews it.`)) return
     const inst: InstallationData = { ...draft, status: 'Submitted', submittedAt: nowIso(), startedAt: d.startedAt || nowIso() }
-    const resubmit = b.qc.status === 'Rejected'
     if (
-      persist(inst, resubmit ? 'Re-submitted to QC after rejection' : 'Submitted to QC', `${b.name} submitted to QC`, (x) => ({
+      persist(inst, `${b.name} submitted to QC`, (x) => ({
         ...x,
         qc: { ...x.qc, status: 'Pending' },
       }))
@@ -182,9 +180,9 @@ export function InstallationForm({ b, onClose }: { b: Beneficiary; onClose: () =
       {d.status === 'Not Started' && !readOnly && <NoteBanner>Material for this site is acknowledged. Start the installation to unlock the checklist.</NoteBanner>}
 
       <fieldset disabled={readOnly || d.status === 'Not Started'} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }} className="stack">
-        <FormSection title="Work checklist" icon={HardHat} aside={<Chip tone={INSTALL_CHECKLIST.every((c) => d.checklist[c]) ? 'good' : 'warn'}>{INSTALL_CHECKLIST.filter((c) => d.checklist[c]).length}/{INSTALL_CHECKLIST.length}</Chip>}>
+        <FormSection title="Work checklist" icon={HardHat} aside={<Chip tone={checklist.every((c) => d.checklist[c]) ? 'good' : 'warn'}>{checklist.filter((c) => d.checklist[c]).length}/{checklist.length}</Chip>}>
           <div className="check-grid">
-            {INSTALL_CHECKLIST.map((c) => (
+            {checklist.map((c) => (
               <CheckField key={c} label={c} checked={!!d.checklist[c]} onChange={(v) => set('checklist', { ...d.checklist, [c]: v })} />
             ))}
           </div>
@@ -221,7 +219,7 @@ export function InstallationForm({ b, onClose }: { b: Beneficiary; onClose: () =
               error={d.inverterSerialScanned && d.inverterSerialScanned !== b.inverterSerial ? `Does not match dispatched serial ${b.inverterSerial || '(none)'}` : undefined}
               hint={b.inverterSerial ? `Dispatched: ${b.inverterSerial}` : 'No inverter serial dispatched'}
             />
-            <DateField label="Installation date" required value={d.installedAt?.slice(0, 10) || ''} max={today()} onChange={(v) => set('installedAt', v)} />
+            <DateField label="Installation date" required value={indiaDay(d.installedAt)} min={indiaDay(b.received?.at)} max={today()} error={wrong.installedAt} onChange={(v) => set('installedAt', v)} />
             <TextField
               label="Data logger ID"
               required
@@ -251,13 +249,13 @@ export function InstallationForm({ b, onClose }: { b: Beneficiary; onClose: () =
         </FormSection>
 
         <FormSection title="Post-installation geotagged photos" icon={Camera} aside={<Chip tone={INSTALL_PHOTOS.every((p) => d.photos[p]) ? 'good' : 'warn'}>{INSTALL_PHOTOS.filter((p) => d.photos[p]).length}/{INSTALL_PHOTOS.length}</Chip>}>
-          <PhotoSlots slots={INSTALL_PHOTOS} value={d.photos} check={(at) => photoDistanceError(b, at, settings)} disabled={readOnly || d.status === 'Not Started'} onChange={(p) => persistEvidence({ photos: p }, 'Installation photos updated')} />
+          <PhotoSlots slots={INSTALL_PHOTOS} labelOf={(slot) => boxLabel(slot, b)} value={d.photos} check={(at) => photoDistanceError(b, at, settings)} disabled={readOnly || d.status === 'Not Started'} onChange={(p) => persistEvidence({ photos: p })} />
         </FormSection>
 
         <FormSection title="Report, handover and performance" icon={FileSignature}>
           <div className="form-grid">
-            <FileField label="Installation report (signed by consumer and RBP)" required value={d.installReport} onChange={(f) => persistEvidence({ installReport: f }, f ? 'Installation report uploaded' : 'Installation report removed')} disabled={readOnly || d.status === 'Not Started'} />
-            <NumberField label="PR reading (%)" required min={0} max={100} value={d.prReading} onChange={(v) => set('prReading', v)} hint={`Commissioning needs ≥ ${settings.minPrCommissioning}%`} error={d.prReading > 0 && d.prReading < settings.minPrCommissioning ? `Below ${settings.minPrCommissioning}% — check before submitting` : undefined} />
+            <FileField label="Installation report (signed by consumer and RBP)" required value={d.installReport} onChange={(f) => persistEvidence({ installReport: f })} disabled={readOnly || d.status === 'Not Started'} />
+            <NumberField label="PR reading (%)" required min={0} max={100} value={d.prReading} onChange={(v) => set('prReading', v)} hint={`Commissioning needs ≥ ${settings.minPrCommissioning}%`} error={wrong.prReading ? wrong.prReading : d.prReading > 0 && d.prReading < settings.minPrCommissioning ? `Below ${settings.minPrCommissioning}% — check before submitting` : undefined} />
             <CheckField label="Consumer signed the installation report" checked={d.consumerSigned} onChange={(v) => set('consumerSigned', v)} />
             <CheckField label="Consumer trained on operation and safety" checked={d.trainingDone} onChange={(v) => set('trainingDone', v)} />
             <CheckField label="O&M manual and warranty card handed over (English and Hindi)" checked={d.omManualHanded} onChange={(v) => set('omManualHanded', v)} />

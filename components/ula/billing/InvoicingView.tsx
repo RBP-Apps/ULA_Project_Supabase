@@ -5,7 +5,7 @@ import { WalletCards, FolderOpen, Search, Download } from 'lucide-react'
 import { PageHeader, MiniStat, EmptyBlock, Chip, ProgressBar, usePaged, Pager, Tabs, SerialBadge, RegDateCell, RegDateRangeFilter, matchesRegDate } from '../ui'
 import { useLots, useBeneficiaries, usePurchaseOrders, useDispatches, useContracts } from '@/lib/ula/data'
 import { useCollection } from '@/lib/ula/storage'
-import { useSettings, fmtDate, fmtInrShort, downloadCsv } from '@/lib/ula/workflow'
+import { indiaDay, useSettings, fmtDate, fmtInrShort, downloadCsv } from '@/lib/ula/workflow'
 import type { Docket } from '@/lib/ula/types'
 import { lotBilling } from './docket-logic'
 import { DocketModal } from './DocketModal'
@@ -69,7 +69,7 @@ export function InvoicingView() {
         r.docket?.invoiceAmount,
         r.docket?.gstPercent,
         r.docket?.inwardNo,
-        r.docket?.submittedAt?.slice(0, 10),
+        indiaDay(r.docket?.submittedAt),
         r.docket?.office,
       ]),
     ])

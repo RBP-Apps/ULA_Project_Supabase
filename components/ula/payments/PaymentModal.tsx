@@ -2,12 +2,12 @@
 
 import React, { useState } from 'react'
 import { Plus, Trash2, Save, Lock, Unlock, Reply } from 'lucide-react'
-import { Modal, FormSection, TextField, DateField, NumberField, SelectField, TextArea, Chip, NoteBanner, toast, reportSave, confirmAction, useUserName } from '../ui'
+import { Modal, FormSection, TextField, DateField, NumberField, TextArea, Chip, NoteBanner, toast, reportSave, confirmAction } from '../ui'
 import { useLots } from '@/lib/ula/data'
-import { useCollection, patch, newId, logActivity } from '@/lib/ula/storage'
+import { useCollection, patch, newId } from '@/lib/ula/storage'
 import { useSettings, fmtInr, fmtDate, fmtDateTime, nowIso, today } from '@/lib/ula/workflow'
 import type { PaymentFollowUp, PaymentSource, Docket } from '@/lib/ula/types'
-import { paymentStats, SOURCES, DESKS } from './payment-logic'
+import { paymentError, paymentStats, SOURCES } from './payment-logic'
 import { DynamicSelect } from '../DynamicSelect'
 
 type Receipt = PaymentFollowUp['receipts'][number]
@@ -17,7 +17,6 @@ export function PaymentModal({ id, onClose }: { id: string; onClose: () => void 
   const dockets = useCollection<Docket>('dockets')
   const lots = useLots()
   const settings = useSettings()
-  const user = useUserName()
   const p = payments.find((x) => x.id === id)
   const [expected, setExpected] = useState(p?.expected || [])
   const [mv, setMv] = useState({ desk: '', date: today(), remarks: '' })
@@ -33,72 +32,66 @@ export function PaymentModal({ id, onClose }: { id: string; onClose: () => void 
   const s = paymentStats(p, docket, settings.sla.paymentIdleDays)
   const locked = p.closed
 
-  const write = (fn: (x: PaymentFollowUp) => PaymentFollowUp, msg: string, action: string) => {
-    if (reportSave(patch<PaymentFollowUp>('payments', p.id, fn), msg)) {
-      logActivity(user, 'Payment', p.id, `${lot?.lotNo || ''}: ${action}`)
-      return true
+  const write = (fn: (x: PaymentFollowUp) => PaymentFollowUp, msg: string) => {
+    const bad = paymentError(fn(p), p)
+    if (bad) {
+      toast(bad, 'error')
+      return false
     }
-    return false
+    return reportSave(patch<PaymentFollowUp>('payments', p.id, fn), msg)
   }
 
   const saveExpected = () => {
-    if (expected.some((e) => !(e.amount >= 0))) return toast('Amounts must be zero or more', 'error')
-    write((x) => ({ ...x, expected }), 'Expected amounts updated', `Expected amounts set to ${expected.map((e) => `${e.source} ${fmtInr(e.amount)}`).join(', ')}`)
+    write((x) => ({ ...x, expected }), 'Expected amounts updated')
   }
 
   const addMovement = () => {
-    if (!mv.desk) return toast('Select the desk', 'error')
-    if (!mv.date || mv.date > today()) return toast('Date must be today or earlier', 'error')
-    if (write((x) => ({ ...x, movements: [...x.movements, { id: newId('MOV'), desk: mv.desk, date: mv.date, remarks: mv.remarks.trim() }] }), 'File movement logged', `File moved to ${mv.desk} on ${mv.date}`))
+    if (write((x) => ({ ...x, movements: [...x.movements, { id: newId('MOV'), desk: mv.desk, date: mv.date, remarks: mv.remarks.trim() }] }), 'File movement logged'))
       setMv({ desk: '', date: today(), remarks: '' })
   }
 
   const addQuery = () => {
     if (!qText.trim()) return toast('Enter the query text', 'error')
-    if (write((x) => ({ ...x, queries: [...x.queries, { id: newId('QRY'), raisedAt: nowIso(), query: qText.trim(), reply: '' }] }), 'Query logged', 'Query raised by CSPDCL / MNRE')) setQText('')
+    if (write((x) => ({ ...x, queries: [...x.queries, { id: newId('QRY'), raisedAt: nowIso(), query: qText.trim(), reply: '' }] }), 'Query logged')) setQText('')
   }
 
   const replyQuery = (qid: string) => {
     const r = (replies[qid] || '').trim()
     if (!r) return toast('Enter the reply', 'error')
-    if (write((x) => ({ ...x, queries: x.queries.map((q) => (q.id === qid ? { ...q, reply: r, repliedAt: nowIso() } : q)) }), 'Reply recorded', 'Query replied'))
+    if (write((x) => ({ ...x, queries: x.queries.map((q) => (q.id === qid ? { ...q, reply: r, repliedAt: nowIso() } : q)) }), 'Reply recorded'))
       setReplies({ ...replies, [qid]: '' })
   }
 
   const net = rc.gross - rc.tds - rc.ld - rc.otherDeduction
   const addReceipt = () => {
     if (!rc.source) return toast('Select the paying source', 'error')
-    if (!rc.date || rc.date > today()) return toast('Receipt date must be today or earlier', 'error')
-    if (!(rc.gross > 0)) return toast('Gross amount must be greater than 0', 'error')
-    if ([rc.tds, rc.ld, rc.otherDeduction].some((v) => v < 0)) return toast('Deductions cannot be negative', 'error')
-    if (net < 0) return toast('Deductions exceed the gross amount', 'error')
-    if (!rc.utr.trim()) return toast('UTR / bank reference is required for reconciliation', 'error')
-    if (p.receipts.some((r) => r.utr.trim().toLowerCase() === rc.utr.trim().toLowerCase())) return toast('A receipt with this UTR already exists', 'error')
+    const r: Receipt = { id: newId('RCT'), date: rc.date, source: rc.source, gross: rc.gross, tds: rc.tds, ld: rc.ld, otherDeduction: rc.otherDeduction, net, utr: rc.utr.trim() }
+    const bad = paymentError({ ...p, receipts: [...p.receipts, r] }, p)
+    if (bad) return toast(bad, 'error')
     const srcOut = s.bySource[rc.source].outstanding
     if (rc.gross > srcOut + 1 && !confirmAction(`Gross ${fmtInr(rc.gross)} exceeds the outstanding ${fmtInr(srcOut)} from ${rc.source}. Record anyway?`)) return
-    const r: Receipt = { id: newId('RCT'), date: rc.date, source: rc.source, gross: rc.gross, tds: rc.tds, ld: rc.ld, otherDeduction: rc.otherDeduction, net, utr: rc.utr.trim() }
-    if (write((x) => ({ ...x, receipts: [...x.receipts, r] }), 'Receipt recorded', `Receipt ${fmtInr(r.gross)} from ${r.source} (net ${fmtInr(r.net)}, UTR ${r.utr})`)) setRc(blankReceipt)
+    if (write((x) => ({ ...x, receipts: [...x.receipts, r] }), 'Receipt recorded')) setRc(blankReceipt)
   }
 
   const deleteReceipt = (r: Receipt) => {
     if (!confirmAction(`Delete receipt ${r.utr} of ${fmtInr(r.gross)}?`)) return
-    write((x) => ({ ...x, receipts: x.receipts.filter((y) => y.id !== r.id) }), 'Receipt deleted', `Receipt ${r.utr} deleted`)
+    write((x) => ({ ...x, receipts: x.receipts.filter((y) => y.id !== r.id) }), 'Receipt deleted')
   }
 
   const writeOff = () => {
     if (!(wo.amount > 0) || wo.amount > s.outstanding + 1) return toast(`Write-off must be between 1 and the outstanding ${fmtInr(s.outstanding)}`, 'error')
     if (!wo.approvedBy.trim() || !wo.reason.trim()) return toast('Approver (Director) and reason are required', 'error')
     if (!confirmAction(`Write off ${fmtInr(wo.amount)} for ${lot?.lotNo}, approved by ${wo.approvedBy}?`)) return
-    write((x) => ({ ...x, writeOff: { amount: wo.amount, approvedBy: wo.approvedBy.trim(), reason: wo.reason.trim(), date: today() } }), 'Write-off recorded', `Write-off ${fmtInr(wo.amount)} approved by ${wo.approvedBy}`)
+    write((x) => ({ ...x, writeOff: { amount: wo.amount, approvedBy: wo.approvedBy.trim(), reason: wo.reason.trim(), date: today() } }), 'Write-off recorded')
   }
 
   const close = () => {
     if (s.outstanding > 1) return toast(`Cannot close: ${fmtInr(s.outstanding)} still outstanding. Record receipts or an approved write-off.`, 'error')
     if (!confirmAction(`Close the payment file for ${lot?.lotNo}?`)) return
-    write((x) => ({ ...x, closed: true, movements: [...x.movements, { id: newId('MOV'), desk: 'Paid', date: today(), remarks: 'File closed — receivable settled' }] }), 'Payment file closed', 'Payment file closed')
+    write((x) => ({ ...x, closed: true, movements: [...x.movements, { id: newId('MOV'), desk: 'Paid', date: today(), remarks: 'File closed — receivable settled' }] }), 'Payment file closed')
   }
 
-  const reopen = () => confirmAction('Reopen this payment file?') && write((x) => ({ ...x, closed: false }), 'File reopened', 'Payment file reopened')
+  const reopen = () => confirmAction('Reopen this payment file?') && write((x) => ({ ...x, closed: false }), 'File reopened')
 
   return (
     <Modal
@@ -280,7 +273,7 @@ export function PaymentModal({ id, onClose }: { id: string; onClose: () => void 
                 type="button"
                 className="outline-btn btn-sm"
                 style={{ marginLeft: 8 }}
-                onClick={() => confirmAction('Remove this write-off?') && write((x) => ({ ...x, writeOff: undefined }), 'Write-off removed', 'Write-off removed')}
+                onClick={() => confirmAction('Remove this write-off?') && write((x) => ({ ...x, writeOff: undefined }), 'Write-off removed')}
               >
                 Remove
               </button>

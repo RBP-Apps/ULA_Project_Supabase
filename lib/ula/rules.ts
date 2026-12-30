@@ -2,9 +2,9 @@
 // Pure functions over stored records (camelCase). `before` is the record already in the database:
 // an old value that breaks a rule can stay while other details are edited; a new or changed one must be right.
 
-import type { Beneficiary, InstallationPartner, IpBill, ItemMaster, Lot, PurchaseOrder, Settings, SurveyData, WorkOrder } from './types'
+import type { Beneficiary, BomTemplate, ComplaintTicket, DesignData, Dispatch, InstallationData, HandoverRecord, InstallationPartner, IpBill, ItemMaster, Lot, MonitoringRecord, PurchaseOrder, Settings, StockMove, SurveyData, WorkOrder } from './types'
 import type { BankGuaranteeRecord, Contract, InsurancePolicyRecord, Status } from '../types'
-import { addDays, daysBetween, fmtDate, indiaToday, lotDueDate, stageOf } from './workflow-core'
+import { addDays, daysBetween, distanceMeters, fmtDate, fmtInr, indiaDay, indiaToday, lotDueDate, stageOf } from './workflow-core'
 
 /** Field name -> message. Empty = valid. */
 export type FieldErrors = Record<string, string>
@@ -12,6 +12,10 @@ export type FieldErrors = Record<string, string>
 export const firstError = (e: FieldErrors): string | null => Object.values(e)[0] ?? null
 
 const day = (s?: string) => (s || '').slice(0, 10)
+
+/** True when one of these values is new or different from the stored record. */
+const differs = <T extends object>(after: T, before: T | undefined, keys: (keyof T)[]) =>
+  !before || keys.some((k) => String(after[k] ?? '').slice(0, 10) !== String(before[k] ?? '').slice(0, 10))
 
 // ---------------- contracts ----------------
 
@@ -33,12 +37,51 @@ export function contractErrors(after: Contract, before?: Contract, form = false)
   if (changed && after.loaDate && after.loaAcceptanceDate && day(after.loaAcceptanceDate) < day(after.loaDate)) {
     e.loaAcceptanceDate = 'Acceptance date cannot be before the issue date'
   }
+  // Amounts (N-13)
+  const amount = (key: 'contractValue' | 'kwp' | 'rate1kw' | 'rate2kw', label: string) => {
+    if ((!before || Number(after[key]) !== Number(before[key])) && !(Number(after[key]) > 0)) e[key] = `${label} must be greater than 0`
+  }
+  amount('contractValue', 'Contract value')
+  amount('kwp', 'Total capacity (kWp)')
+  if (after.rate1kw !== undefined) amount('rate1kw', 'The 1 kW rate')
+  if (after.rate2kw !== undefined) amount('rate2kw', 'The 2 kW rate')
+  // Dates in their natural order (N-12)
+  const order = (key: string, first: string | undefined, second: string | undefined, touched: boolean, message: string, strict = false) => {
+    if (touched && first && second && (day(second) < day(first) || (strict && day(second) === day(first)))) e[key] = message
+  }
+  order('signedDate', after.agreementDate, after.signedDate, differs(after, before, ['agreementDate', 'signedDate']), 'Agreement signed date cannot be before the agreement date')
+  order('gtpApprovedDate', after.gtpSubmittedDate, after.gtpApprovedDate, differs(after, before, ['gtpSubmittedDate', 'gtpApprovedDate']), 'GTP approved date cannot be before its submitted date')
+  order('drawingApprovedDate', after.drawingSubmittedDate, after.drawingApprovedDate, differs(after, before, ['drawingSubmittedDate', 'drawingApprovedDate']), 'Drawings approved date cannot be before their submitted date')
+  for (const [i, p] of (after.insurancePolicies || []).entries()) {
+    const was = (before?.insurancePolicies || []).find((x) => x.id === p.id)
+    order(`policy:${p.id}`, p.startDate, p.expiryDate, differs(p, was, ['startDate', 'expiryDate']), `Policy #${i + 1}: expiry date must be after the start date`, true)
+  }
+  for (const [i, g] of (after.bankGuarantees || []).entries()) {
+    const was = (before?.bankGuarantees || []).find((x) => x.id === g.id)
+    const touched = differs(g, was, ['issueDate', 'submittedDate', 'expiryDate', 'claimExpiryDate'])
+    order(`bgDate:${g.id}`, g.issueDate, g.submittedDate, touched, `Bank guarantee #${i + 1}: submitted date cannot be before the issue date`)
+    order(`bgDate:${g.id}`, g.issueDate, g.expiryDate, touched, `Bank guarantee #${i + 1}: expiry date must be after the issue date`, true)
+    order(`bgDate:${g.id}`, g.expiryDate, g.claimExpiryDate, touched, `Bank guarantee #${i + 1}: claim expiry date cannot be before the expiry date`)
+    if (Number(g.amount) < 0 && Number(g.amount) !== Number(was?.amount)) e[`bgDate:${g.id}`] = `Bank guarantee #${i + 1}: amount cannot be negative`
+  }
   // An approval just given needs its evidence. One that lost it is taken back instead (withLiveStatuses).
   for (const [key, a] of Object.entries(contractApprovals(after))) {
     const was = before && contractApprovals(before)[key]?.status
     if (a.done.includes(a.status) && a.missing.length && (form || was !== a.status)) e[key] = `${a.label} cannot be ${a.status} without: ${a.missing.join(', ')}`
   }
   return e
+}
+
+export const PBG_PERCENT = 10 // of the contract value (Sec-3 cl. 3.10)
+
+/** Performance guarantees recorded for less than 10% of the contract value. A warning: the amount is not decided here (N-10). */
+export function pbgAmountWarning(c: Pick<Contract, 'contractValue' | 'bankGuarantees' | 'pbgAmount' | 'pbgNumber'>): string | null {
+  const needed = Math.round((Number(c.contractValue) || 0) * (PBG_PERCENT / 100))
+  if (!(needed > 0)) return null
+  const list = (c.bankGuarantees || []).filter((g) => g.bgType === 'PBG')
+  if (!list.length && !c.pbgNumber) return null
+  const total = list.length ? list.reduce((a, g) => a + (Number(g.amount) || 0), 0) : Number(c.pbgAmount) || 0
+  return total < needed ? `PBG amount ${fmtInr(total)} is below ${PBG_PERCENT}% of the contract value (${fmtInr(needed)})` : null
 }
 
 export interface Approval {
@@ -83,8 +126,11 @@ export function approvalStatus(status: Status, submittedDate: string | undefined
   return status
 }
 
-export function bgStatus(g: Pick<BankGuaranteeRecord, 'status' | 'submittedDate' | 'bgNumber' | 'issueDate' | 'document'>): Status {
-  const status = (g.status === 'Approved' || g.status === 'Active') && bgMissing(g).length ? 'Pending' : g.status
+/** Expired follows the expiry date both ways, so a corrected date opens the guarantee again (N-11). */
+export function bgStatus(g: Pick<BankGuaranteeRecord, 'status' | 'submittedDate' | 'bgNumber' | 'issueDate' | 'document' | 'expiryDate'>, asOf = indiaToday()): Status {
+  if (g.expiryDate && day(g.expiryDate) < asOf) return 'Expired'
+  const lost = g.status === 'Expired' || ((g.status === 'Approved' || g.status === 'Active') && bgMissing(g).length > 0)
+  const status = lost ? 'Pending' : g.status
   return g.submittedDate && (!status || status === 'Pending') ? 'Submitted' : status
 }
 
@@ -133,6 +179,13 @@ export function withDatedStatuses(c: Contract, asOf = indiaToday()): Contract {
 /** Every status that depends on dates or evidence. An approval without its number, date or document does not count. */
 export function withLiveStatuses(c: Contract, asOf = indiaToday()): Contract {
   const a = contractApprovals(c)
+  // Rows built from the old single-guarantee columns carry an assumed date, so only their expiry is followed
+  const guarantees = (Array.isArray(c.bankGuarantees) ? c.bankGuarantees : []).map((g) => {
+    if (!String(g.id).startsWith('BG-PRIMARY-')) return { ...g, status: bgStatus(g, asOf) }
+    const expired = Boolean(g.expiryDate && day(g.expiryDate) < asOf)
+    return expired ? { ...g, status: 'Expired' as Status } : g.status === 'Expired' ? { ...g, status: bgStatus(g, asOf) } : g
+  })
+  const primary = guarantees.find((g) => g.bgType === 'PBG') || guarantees[0]
   const reversed = Boolean(c.loaDate && c.loaAcceptanceDate && day(c.loaAcceptanceDate) < day(c.loaDate))
   return {
     ...withDatedStatuses(c, asOf),
@@ -140,8 +193,8 @@ export function withLiveStatuses(c: Contract, asOf = indiaToday()): Contract {
     agreementStatus: signedStatus(c.agreementStatus, 'Signed', a.agreementStatus.missing),
     gtpStatus: approvalStatus(c.gtpStatus, c.gtpSubmittedDate, a.gtpStatus.missing),
     drawingStatus: approvalStatus(c.drawingStatus, c.drawingSubmittedDate, a.drawingStatus.missing),
-    // Rows built from the old single-guarantee columns carry an assumed date, so they are left alone
-    bankGuarantees: (Array.isArray(c.bankGuarantees) ? c.bankGuarantees : []).map((g) => (String(g.id).startsWith('BG-PRIMARY-') ? g : { ...g, status: bgStatus(g) })),
+    bankGuarantees: guarantees,
+    pbgStatus: primary ? primary.status : c.pbgExpiryDate && day(c.pbgExpiryDate) < asOf ? 'Expired' : c.pbgStatus === 'Expired' && c.pbgExpiryDate ? 'Submitted' : c.pbgStatus,
   }
 }
 
@@ -176,6 +229,9 @@ export function lotErrors(after: Lot, before: Lot | undefined, contract: Pick<Co
   if (datesChanged && contract?.loaDate && after.allotmentDate && day(after.allotmentDate) < day(contract.loaDate)) {
     e.allotmentDate = `Allotment date (D0) cannot be before the contract's LOA issue date (${fmtDate(day(contract.loaDate))})`
   }
+  if (after.allotmentDate && day(after.allotmentDate) > indiaToday() && (!before || day(after.allotmentDate) !== day(before.allotmentDate))) {
+    e.allotmentDate = 'Allotment date (D0) cannot be in the future'
+  }
   if (!before || after.district !== before.district) {
     const bad = districtError(after.district, districts)
     if (bad) e.district = bad
@@ -201,8 +257,20 @@ export const CORRECTION_FIELDS = [...Object.keys(LOCKED_FIELDS), 'division', 'su
 
 export function lockedFieldChanges(before: Beneficiary, after: Beneficiary): string[] {
   const text = (v: unknown) => String(v ?? '').trim()
-  return Object.entries(LOCKED_FIELDS).filter(([k]) => text(before[k as keyof Beneficiary]) !== text(after[k as keyof Beneficiary])).map(([, label]) => label)
+  // A detail the portal list did not give may still be filled once (point 13)
+  return Object.entries(LOCKED_FIELDS)
+    .filter(([k]) => {
+      const [was, now] = [text(before[k as keyof Beneficiary]), text(after[k as keyof Beneficiary])]
+      return was !== now && !((PORTAL_BLANKS as readonly string[]).includes(k) && (!was || was === '0') && now)
+    })
+    .map(([, label]) => label)
 }
+
+/** The PM Surya Ghar portal list does not carry these. They stay blank until the survey fills them. */
+export const PORTAL_BLANKS = ['name', 'address', 'sanctionedKw'] as const
+const BLANK_LABEL = { name: 'Beneficiary name', address: 'Address', sanctionedKw: 'Sanctioned kW' }
+export const pendingDetails = (b: Pick<Beneficiary, 'name' | 'address' | 'sanctionedKw'>): string[] =>
+  PORTAL_BLANKS.filter((k) => !String(b[k] || '').trim()).map((k) => BLANK_LABEL[k])
 
 /** A site enters a list without any work on it, so that no stage, QC or approval can be brought in from outside. */
 export function newSiteError(b: Beneficiary): string | null {
@@ -266,7 +334,7 @@ export function contractDispatchGate(contract: Contract | undefined, today: stri
   if (!primaryPbg) {
     out.push('PBG (10%) not recorded yet')
   } else if (primaryPbg.expiryDate && primaryPbg.expiryDate < today) {
-    out.push(`PBG expired on ${primaryPbg.expiryDate}`)
+    out.push(`PBG expired on ${fmtDate(primaryPbg.expiryDate)}`)
   } else if (!['Submitted', 'Approved', 'Active'].includes(String(primaryPbg.status || ''))) {
     out.push(`PBG not submitted/approved (status: ${primaryPbg.status || 'Pending'})`)
   }
@@ -370,8 +438,8 @@ export function ownRecordError(makerIds: unknown, userId: string | undefined, wh
 /** One step at a time. A rejected bill releases its sites; a corrected bill is raised as a new one. */
 export const IP_BILL_STEPS: Record<IpBill['status'], IpBill['status'][]> = { Draft: ['Submitted'], Submitted: ['Approved', 'Rejected'], Approved: ['Paid'], Paid: [], Rejected: [] }
 
-export const ipBillGross = (sites: Pick<Beneficiary, 'sanctionedKw'>[], ratePerKw: number) =>
-  Math.round(sites.reduce((a, x) => a + (Number(x.sanctionedKw) || 0), 0) * (Number(ratePerKw) || 0))
+export const ipBillGross = (sites: Pick<Beneficiary, 'sanctionedKw'>[], ip: Pick<InstallationPartner, 'ratePerKw' | 'rate1kw' | 'rate2kw'> | undefined) =>
+  ip ? Math.round(sites.reduce((a, x) => a + partnerSiteRate(Number(x.sanctionedKw) || 0, ip), 0)) : 0
 
 /** `sites`: the stored records of the bill's sites. `others`: every other IP bill. */
 export function ipBillErrors(bill: IpBill, ip: InstallationPartner | undefined, sites: Beneficiary[], others: IpBill[], asOf = indiaToday()): FieldErrors {
@@ -411,6 +479,20 @@ export function ipPaymentError(ref: string, date: string, asOf = indiaToday()): 
 
 // ---------------- work orders ----------------
 
+/** New and changed due dates only: an old work order may already be overdue (N-16). */
+export function workOrderErrors(after: Pick<WorkOrder, 'dueDate'>, before: Pick<WorkOrder, 'dueDate'> | undefined, asOf = indiaToday()): FieldErrors {
+  const e: FieldErrors = {}
+  if (!after.dueDate) e.dueDate = 'Due date is required'
+  else if (day(after.dueDate) < asOf && day(after.dueDate) !== day(before?.dueDate)) e.dueDate = 'Due date cannot be in the past'
+  return e
+}
+
+/** The partner accepts the work order before the survey of its sites is submitted (N-17). */
+export function workOrderAcceptError(wo: Pick<WorkOrder, 'status' | 'woNo'> | undefined): string | null {
+  if (!wo) return 'This site has no work order yet. Issue one in Work Orders first'
+  return wo.status === 'Accepted' || wo.status === 'Closed' ? null : `Work order ${wo.woNo} is ${wo.status}. The installation partner must accept it before the survey is submitted`
+}
+
 /** Needs confirmation and a reason; null when the due date is within the lot due date. */
 export function workOrderDueWarning(after: WorkOrder, before: WorkOrder | undefined, lot: Lot | undefined, settings: Settings): string | null {
   if (!lot || !after.dueDate) return null
@@ -428,6 +510,87 @@ export function surveyErrors(after: SurveyData | undefined, before?: SurveyData,
   if (Number(after.usableArea) < 0 && after.usableArea !== before?.usableArea) e.usableArea = 'Usable roof area cannot be negative'
   return e
 }
+
+/** CSPDCL decides after the survey, and the decision has already been made when it is recorded (N-18). */
+export function reviewDateError(date: string, survey: Pick<SurveyData, 'surveyDate'>, asOf = indiaToday()): string | null {
+  if (!date) return 'Decision date is required'
+  if (day(date) > asOf) return 'Decision date cannot be in the future'
+  return survey.surveyDate && day(date) < day(survey.surveyDate) ? `Decision date cannot be before the survey date (${fmtDate(day(survey.surveyDate))})` : null
+}
+
+type Place = { lat?: number; lng?: number }
+/** Survey photos show one site, so they must lie together. `at` is compared with the first photo that has GPS (N-09). */
+export function surveyPhotoError(photos: Place[], at: Place, settings?: Settings): string | null {
+  const limit = Number(settings?.sla?.photoMaxDistanceM) || 0
+  const first = photos.find((p) => p !== at && typeof p.lat === 'number' && typeof p.lng === 'number')
+  if (!limit || !first || typeof at.lat !== 'number' || typeof at.lng !== 'number') return null
+  const m = distanceMeters({ lat: first.lat!, lng: first.lng! }, { lat: at.lat, lng: at.lng })
+  return m > limit ? `was taken ${metres(m)} from the other survey photos (limit ${limit} m)` : null
+}
+export const metres = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${m} m`)
+
+// ---------------- design and installation ----------------
+
+/** The yield is needed on every new submission and is never negative (N-19). */
+export function designErrors(after: Pick<DesignData, 'expectedYield' | 'status'>, before?: Pick<DesignData, 'expectedYield' | 'status'>): FieldErrors {
+  const e: FieldErrors = {}
+  const value = Number(after.expectedYield) || 0
+  if (value < 0 && value !== Number(before?.expectedYield)) e.expectedYield = 'Expected yield must be above 0'
+  else if (after.status === 'Submitted' && before?.status !== 'Submitted' && !(value > 0)) e.expectedYield = 'Expected yield must be above 0'
+  return e
+}
+
+/** N-08: installed after the material came, up to today; PR is a percentage. */
+export function installationErrors(after: Partial<InstallationData> | undefined, before: Partial<InstallationData> | undefined, receivedAt: string | undefined, asOf = indiaToday()): FieldErrors {
+  const e: FieldErrors = {}
+  if (!after) return e
+  const submitting = after.status === 'Submitted' && before?.status !== 'Submitted'
+  const at = indiaDay(after.installedAt)
+  if (at && (submitting || at !== indiaDay(before?.installedAt))) {
+    const received = indiaDay(receivedAt)
+    if (at > asOf) e.installedAt = 'Installation date cannot be in the future'
+    else if (received && at < received) e.installedAt = `Installation date cannot be before the material was received (${fmtDate(received)})`
+  }
+  const pr = Number(after.prReading) || 0
+  if ((submitting || pr !== Number(before?.prReading)) && (pr < 0 || pr > 100)) e.prReading = 'PR reading must be between 0 and 100%'
+  return e
+}
+export { indiaDay }
+
+// ---------------- dispatch documents and receipt ----------------
+
+export function ewayBillError(value: string): string | null {
+  return /^\d{12}$/.test((value || '').replace(/[\s-]/g, '')) ? null : 'E-way bill number must have 12 digits'
+}
+
+/** A tax invoice travels with one vehicle only (N-23). `others`: every dispatch. */
+export function invoiceRepeatError(d: Pick<Dispatch, 'id' | 'invoiceNo'>, others: Pick<Dispatch, 'id' | 'invoiceNo' | 'dispatchNo'>[]): string | null {
+  const norm = (s?: string) => (s || '').replace(/\s+/g, '').toLowerCase()
+  const same = norm(d.invoiceNo) ? others.find((o) => o.id !== d.id && norm(o.invoiceNo) === norm(d.invoiceNo)) : undefined
+  return same ? `Tax invoice ${d.invoiceNo} is already used on ${same.dispatchNo}` : null
+}
+
+export function planDateError(date: string, before?: string, asOf = indiaToday()): string | null {
+  if (!date) return 'Planned date is required'
+  return day(date) < asOf && day(date) !== day(before) ? 'Planned date cannot be in the past' : null
+}
+
+export type ReceiptLine = NonNullable<NonNullable<Beneficiary['received']>['lines']>[number]
+/** Every shortage or damage names the material, a quantity and a photo (N-25). `sent`: what went to this site. */
+export function receiptError(received: Partial<Pick<NonNullable<Beneficiary['received']>, 'shortage' | 'damage' | 'photos' | 'lines'>>, sent: { itemCode: string; qty: number }[]): string | null {
+  const lines = received.lines || []
+  if (!lines.length) return received.shortage || received.damage ? 'Select the material and quantity of the shortage or damage' : null
+  for (const l of lines) {
+    if (!l.itemCode || !['Shortage', 'Damage'].includes(l.kind)) return 'Select the material and whether it is short or damaged'
+    if (!(Number(l.qty) > 0)) return `Enter the quantity of ${l.itemCode}`
+    const total = lines.filter((x) => x.itemCode === l.itemCode).reduce((a, x) => a + Number(x.qty), 0)
+    const had = sent.find((s) => s.itemCode === l.itemCode)?.qty
+    if (sent.length && (!had || total > had)) return had ? `${l.itemCode}: ${total} reported, but ${had} went to this site` : `${l.itemCode} was not sent to this site`
+  }
+  return received.photos?.length ? null : 'Add at least one photo of the shortage or damage'
+}
+export const receiptText = (lines: ReceiptLine[] | undefined, kind: ReceiptLine['kind']): string =>
+  (lines || []).filter((l) => l.kind === kind).map((l) => `${l.itemCode} × ${l.qty}${l.note?.trim() ? ` (${l.note.trim()})` : ''}`).join(', ')
 
 // ---------------- purchase orders ----------------
 
@@ -493,10 +656,116 @@ export function purchaseErrors(after: PurchaseOrder, before?: PurchaseOrder, asO
   return e
 }
 
+// ---------------- stock quantities ----------------
+
+/** Units that are counted in whole pieces (N-22). */
+export const WHOLE_UNITS = ['Nos', 'Set', 'Pair']
+
+export function wholeQtyError(qty: number, item: Pick<ItemMaster, 'code' | 'unit'> | undefined): string | null {
+  const unit = (item?.unit || '').trim()
+  return item && WHOLE_UNITS.includes(unit) && !Number.isInteger(Number(qty)) ? `${item.code} is counted in ${unit}, so the quantity must be a whole number` : null
+}
+
+/** Opening stock is entered once per material and godown. A second one needs a reason. */
+export function openingWarning(m: Pick<StockMove, 'id' | 'refType' | 'itemCode' | 'warehouseId'>, moves: StockMove[]): string | null {
+  if (m.refType !== 'Opening') return null
+  const old = moves.find((x) => x.refType === 'Opening' && x.id !== m.id && x.itemCode === m.itemCode && x.warehouseId === m.warehouseId)
+  return old ? `Opening stock of ${m.itemCode} is already entered for this godown (${old.qty} on ${fmtDate(day(old.date))}).` : null
+}
+
+// ---------------- service after commissioning ----------------
+
+export function monitoringError(m: MonitoringRecord, now = Date.now()): string | null {
+  const today = indiaToday()
+  if (m.firstDataAt && day(m.firstDataAt) > today) return 'First data date cannot be in the future'
+  if (m.lastDataAt && Date.parse(m.lastDataAt) > now + 60_000) return 'Last data time cannot be in the future'
+  if (m.firstDataAt && m.lastDataAt && indiaDay(m.lastDataAt) < day(m.firstDataAt)) return 'Last data cannot be before first data'
+  if (Number(m.todayKwh) < 0) return "Today's generation cannot be negative"
+  const months = (m.generation || []).map((g) => g.month)
+  if ((m.generation || []).some((g) => !/^\d{4}-(0[1-9]|1[0-2])$/.test(g.month) || !(Number(g.kwh) >= 0))) return 'Each generation row needs a month and non-negative kWh'
+  if (months.some((x) => x > today.slice(0, 7))) return 'Generation cannot be entered for a future month'
+  return new Set(months).size !== months.length ? 'Duplicate month in generation entries' : null
+}
+
+export function handoverError(h: HandoverRecord, site: Pick<Beneficiary, 'commissioning'> | undefined, asOf = indiaToday()): string | null {
+  if (!site?.commissioning?.commissionedDate) return 'Handover is recorded only for a commissioned site'
+  if (!h.warrantyDeedDate) return 'Deed date is required'
+  if (day(h.warrantyDeedDate) > asOf) return 'Deed date cannot be in the future'
+  if (day(h.warrantyDeedDate) < day(site.commissioning.commissionedDate)) return 'Deed date cannot be before commissioning'
+  return h.deed ? null : 'Upload the signed warranty transfer deed'
+}
+
+export function ticketError(t: ComplaintTicket, before?: ComplaintTicket): string | null {
+  if (!t.beneficiaryId) return 'Select the site'
+  if (!(t.description || '').trim()) return 'Describe the complaint'
+  if (!before && t.status !== 'Open') return 'A new complaint starts as Open'
+  if (before?.status === 'Closed') return 'This complaint is closed and can no longer be changed'
+  if (before?.status === 'In Progress' && t.status === 'Open') return 'Work on this complaint has already started'
+  return t.status === 'Closed' && !(t.resolution || '').trim() ? 'Resolution is required to close a ticket' : null
+}
+
 // ---------------- masters ----------------
+
+/** `items`: the item master. Old lines stay as they are until they are changed. */
+export function bomError(b: BomTemplate, before: BomTemplate | undefined, others: BomTemplate[], items: ItemMaster[]): string | null {
+  if (!(Number(b.kw) > 0)) return 'kW must be greater than 0'
+  if (others.some((x) => x.id !== b.id && Number(x.kw) === Number(b.kw))) return `A template for ${b.kw} kW already exists`
+  if (!b.lines?.length) return 'Add at least one item line with quantity'
+  if (new Set(b.lines.map((l) => l.itemCode)).size !== b.lines.length) return 'Each item can appear once per template'
+  return linesError(b.lines, before?.lines, items)
+}
+
+/** New and changed material lines: a known item, above zero, and whole pieces where the item is counted. */
+export function linesError(lines: { itemCode: string; qty: number }[], before: { itemCode: string; qty: number }[] | undefined, items: ItemMaster[]): string | null {
+  for (const l of lines) {
+    if (before?.some((x) => x.itemCode === l.itemCode && Number(x.qty) === Number(l.qty))) continue
+    const item = items.find((i) => i.code === l.itemCode)
+    if (!item) return `Item "${l.itemCode || 'blank'}" is not in the item master`
+    if (!(Number(l.qty) > 0)) return `Enter a quantity above 0 for ${l.itemCode}`
+    const bad = wholeQtyError(l.qty, item)
+    if (bad) return bad
+  }
+  return null
+}
+
+const inRange = (v: unknown, min: number, max: number) => v !== '' && v !== null && Number.isFinite(Number(v)) && Number(v) >= min && Number(v) <= max
+/** The figures of the General settings. Used by the form and by the server. */
+export function settingsError(s: Pick<Settings, 'rateCard' | 'sla' | 'cmcSharePercent' | 'minPrCommissioning' | 'minCufCmc'>): string | null {
+  if (!inRange(s.minPrCommissioning, 1, 100)) return 'Minimum PR must be between 1 and 100%'
+  if (!inRange(s.minCufCmc, 1, 100)) return 'Minimum CUF must be between 1 and 100%'
+  if (!inRange(s.cmcSharePercent, 1, 100)) return 'CMC share must be between 1 and 100%'
+  if ((s.rateCard || []).some((r) => !(Number(r.kw) > 0) || !(Number(r.rate) > 0))) return 'Each rate needs a system size and a rate above 0'
+  const bad = Object.entries(s.sla || {}).find(([k, v]) => !k.startsWith('__') && typeof v !== 'object' && !inRange(v, 0, 1_000_000))
+  return bad ? `"${bad[0].replace(/([A-Z])/g, ' $1').toLowerCase()}" must be zero or more` : null
+}
+
+export const nameTaken = (name: string, id: string, others: { id: string; name: string }[]) => {
+  const norm = (s?: string) => (s || '').trim().replace(/\s+/g, ' ').toLowerCase()
+  return others.some((o) => o.id !== id && norm(o.name) === norm(name))
+}
 
 export function partnerRateError(ip: Pick<InstallationPartner, 'ratePerKw'>): string | null {
   return Number(ip.ratePerKw) > 0 ? null : 'Enter a rate per kW greater than 0'
+}
+
+/** Checks of the partner master (point 19). Everything here may stay blank. */
+export function partnerErrors(ip: InstallationPartner): FieldErrors {
+  const e: FieldErrors = {}
+  const text = (v?: string) => (v || '').trim().toUpperCase()
+  if (text(ip.gstNo) && !/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(text(ip.gstNo))) e.gstNo = 'GST number must have 15 characters, for example 22ABCDE1234F1Z5'
+  if (text(ip.ifsc) && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(text(ip.ifsc))) e.ifsc = 'IFSC must have 11 characters, for example SBIN0001234'
+  if (text(ip.bankAccount) && !/^\d{9,18}$/.test(text(ip.bankAccount))) e.bankAccount = 'Account number must have 9 to 18 digits'
+  if (ip.agreementDate && ip.agreementExpiry && day(ip.agreementExpiry) <= day(ip.agreementDate)) e.agreementExpiry = 'Agreement end date must be after its start date'
+  for (const [k, label] of [['materialLimit', 'Material limit'], ['dailyTarget', 'Daily target'], ['rate1kw', 'Rate per 1 kW system'], ['rate2kw', 'Rate per 2 kW system']] as const) {
+    if (Number(ip[k]) < 0) e[k] = `${label} cannot be negative`
+  }
+  return e
+}
+
+/** What the partner earns for one site: the system rate when it is filled, otherwise kW × rate per kW. */
+export function partnerSiteRate(kw: number, ip: Pick<InstallationPartner, 'ratePerKw' | 'rate1kw' | 'rate2kw'>): number {
+  const system = kw === 1 ? Number(ip.rate1kw) : kw === 2 ? Number(ip.rate2kw) : 0
+  return system > 0 ? system : (Number(kw) || 0) * (Number(ip.ratePerKw) || 0)
 }
 
 export const ITEM_UNITS = ['Nos', 'Set', 'Pair', 'm', 'Roll', 'Box', 'kg', 'Litre']

@@ -51,7 +51,7 @@ import {
   useDispatches,
   useWorkOrders,
 } from '@/lib/ula/data'
-import { decideCorrection, patchAsync, removeAsync, logActivity } from '@/lib/ula/storage'
+import { decideCorrection, patchAsync, removeAsync } from '@/lib/ula/storage'
 import { useAuth } from '@/lib/auth-context'
 import {
   ldLabel,
@@ -194,7 +194,6 @@ export function LotDetail({ lot }: { lot: Lot }) {
     if (ok) {
       setLockWarnings(null)
       toast(`Beneficiary list of ${lot.lotNo} locked`, 'success')
-      logActivity(user, 'Lot', lot.id, `Beneficiary list locked (${list.length} records)${reason ? `. Limits exceeded, reason: ${reason}` : ''}`)
     }
   }
 
@@ -207,7 +206,6 @@ export function LotDetail({ lot }: { lot: Lot }) {
     const ok = await removeAsync('beneficiaries', b.id)
     if (ok) {
       toast(`${b.name} removed`, 'success')
-      logActivity(user, 'Lot', lot.id, `Removed beneficiary ${b.appNo}`)
     }
   }
 

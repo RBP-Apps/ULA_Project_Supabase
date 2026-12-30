@@ -2,11 +2,11 @@
 
 import React, { useMemo, useState } from 'react'
 import { Printer, Save, Send, AlertTriangle, CheckCircle2, Eye } from 'lucide-react'
-import { Modal, FormSection, TextField, DateField, NumberField, TextArea, NoteBanner, Chip, ProgressBar, toast, useUserName, confirmAction, SettingsLink } from '../ui'
+import { Modal, FormSection, TextField, DateField, NumberField, TextArea, NoteBanner, Chip, ProgressBar, toast, confirmAction, SettingsLink } from '../ui'
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
 import { useLots, useBeneficiaries, usePurchaseOrders, useDispatches, useContracts } from '@/lib/ula/data'
-import { useCollection, upsertAsync, newId, logActivity, getAll, getById } from '@/lib/ula/storage'
-import { emptyAreaLists, useSettings, fmtInr, fmtDate, today } from '@/lib/ula/workflow'
+import { useCollection, upsertAsync, newId, getAll, getById } from '@/lib/ula/storage'
+import { indiaDay, emptyAreaLists, useSettings, fmtInr, fmtDate, today } from '@/lib/ula/workflow'
 import type { Docket, PaymentFollowUp, PaymentSource } from '@/lib/ula/types'
 import { lotBilling, docketHtml } from './docket-logic'
 
@@ -20,7 +20,6 @@ export function DocketModal({ lotId, onClose }: { lotId: string; onClose: () => 
   const contracts = useContracts()
   const dockets = useCollection<Docket>('dockets')
   const settings = useSettings()
-  const user = useUserName()
   const lot = lots.find((l) => l.id === lotId)
   const existing = dockets.find((d) => d.lotId === lotId)
   const contract = contracts.find((c) => c.id === lot?.contractId)
@@ -44,7 +43,7 @@ export function DocketModal({ lotId, onClose }: { lotId: string; onClose: () => 
     }
   )
   const [gstText, setGstText] = useState(existing && isFinite(existing.gstPercent) ? String(existing.gstPercent) : '')
-  const [sub, setSub] = useState({ inwardNo: existing?.inwardNo || '', date: existing?.submittedAt?.slice(0, 10) || today(), office: existing?.office || DEFAULT_OFFICE, cfa: 0, sfa: 0 })
+  const [sub, setSub] = useState({ inwardNo: existing?.inwardNo || '', date: indiaDay(existing?.submittedAt) || today(), office: existing?.office || DEFAULT_OFFICE, cfa: 0, sfa: 0 })
 
   if (!lot || !billing) return null
   const submitted = existing?.status === 'Submitted'
@@ -78,7 +77,6 @@ export function DocketModal({ lotId, onClose }: { lotId: string; onClose: () => 
     // The server works out the invoice value again, so its record is the one to print
     const saved = getById<Docket>('dockets', draft.id) || draft
     toast(status === 'Printed' ? 'Docket saved and sent to print' : 'Docket draft saved', 'success')
-    logActivity(user, 'Docket', saved.id, `Docket ${status.toLowerCase()} for ${lot.lotNo} — invoice ${saved.invoiceNo}`)
     setD(saved)
     return saved
   }
@@ -128,12 +126,10 @@ export function DocketModal({ lotId, onClose }: { lotId: string; onClose: () => 
         closed: false,
       }
       ok = await upsertAsync('payments', pf)
-      if (ok) logActivity(user, 'Payment', pf.id, `Payment follow-up opened for ${lot.lotNo}`)
     }
     const saved = getById<Docket>('dockets', final.id)
     if (saved?.status === 'Submitted') {
       setD(saved)
-      logActivity(user, 'Docket', final.id, `Submitted to ${final.office}, inward ${final.inwardNo}`)
     }
     if (ok) toast(`Docket for ${lot.lotNo} recorded as submitted`, 'success')
   }

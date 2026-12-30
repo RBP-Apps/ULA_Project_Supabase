@@ -2,10 +2,10 @@
 
 import React, { useMemo, useState } from 'react'
 import { Plus, Search, Pencil, Trash2, CalendarClock, Download } from 'lucide-react'
-import { PageHeader, Tabs, MiniStat, EmptyBlock, Chip, FileChip, usePaged, Pager, confirmAction, reportSave, useUserName } from '../ui'
+import { PageHeader, Tabs, MiniStat, EmptyBlock, Chip, FileChip, usePaged, Pager, confirmAction, reportSave } from '../ui'
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
 import { useBeneficiaries, useLotMap } from '@/lib/ula/data'
-import { useCollection, remove, logActivity } from '@/lib/ula/storage'
+import { useCollection, remove } from '@/lib/ula/storage'
 import { deleteFile } from '@/lib/ula/files'
 import { fmtDate, useSettings, downloadCsv } from '@/lib/ula/workflow'
 import type { CmcVisit, ComplaintTicket } from '@/lib/ula/types'
@@ -152,7 +152,6 @@ function ScheduleTab({ schedules, visits, sites }: { schedules: ReturnType<typeo
 function VisitLogTab({ visits, sites }: { visits: CmcVisit[]; sites: ReturnType<typeof commissionedSites> }) {
   const bens = useBeneficiaries()
   const settings = useSettings()
-  const user = useUserName()
   const [q, setQ] = useState('')
   const [onlyLow, setOnlyLow] = useState(false)
   const [edit, setEdit] = useState<CmcVisit | 'new' | null>(null)
@@ -172,7 +171,6 @@ function VisitLogTab({ visits, sites }: { visits: CmcVisit[]; sites: ReturnType<
     if (!confirmAction('Delete this visit record and its photos?')) return
     if (reportSave(remove('cmcVisits', v.id), 'Visit deleted')) {
       v.photos.forEach((p) => deleteFile(p.id))
-      logActivity(user, 'Beneficiary', v.beneficiaryId, `CMC Q${v.quarter} visit deleted`)
     }
   }
 

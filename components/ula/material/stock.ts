@@ -1,6 +1,5 @@
 // Pure rules shared with the server-side AI assistant (no 'use client').
 import type { Beneficiary, BomTemplate, Dispatch, ItemMaster, Lot, PurchaseOrder, StockMinLevel, StockMove, StockReturn } from '@/lib/ula/types'
-import type { Contract } from '@/lib/types'
 import { stageOf } from '@/lib/ula/workflow-core'
 
 export function stockBalance(moves: StockMove[], itemCode?: string, warehouseId?: string): number {
@@ -80,10 +79,13 @@ export function isOpenPo(po: PurchaseOrder) {
   return po.status !== 'Received' && po.status !== 'Cancelled'
 }
 
+/** A purchase request is only a wish: goods are on order once the PO is raised (N-21). */
+export const isOnOrder = (po: PurchaseOrder) => isOpenPo(po) && po.status !== 'Requested'
+
 export function openPoQty(pos: PurchaseOrder[], itemCode: string, lotId?: string): number {
   let n = 0
   for (const p of pos) {
-    if (!isOpenPo(p)) continue
+    if (!isOnOrder(p)) continue
     if (lotId !== undefined && p.lotId && p.lotId !== lotId) continue
     for (const l of p.lines) if (l.itemCode === itemCode) n += Number(l.qty) || 0
   }
@@ -95,22 +97,25 @@ export interface BomRow {
   required: number
   dispatched: number
   remaining: number
+  /** Everything in the godown(s) */
   stock: number
+  /** The part of the stock kept for this lot */
+  reserved: number
   onOrder: number
   shortfall: number
 }
 
-/** Lot BOM vs stock: uses imported beneficiaries, or falls back to D0 allotted capacityMix when no beneficiaries are imported yet. */
-export function lotBomRows(
-  lotId: string,
-  bens: Beneficiary[],
-  boms: BomTemplate[],
-  moves: StockMove[],
-  dispatches: Dispatch[],
-  pos: PurchaseOrder[],
-  warehouseId?: string,
-  lot?: Lot
-): { rows: BomRow[]; missingKw: number[]; sites: number; fromCapacityMix: boolean } {
+export interface LotNeed {
+  lot: Lot
+  lines: { itemCode: string; required: number; dispatched: number; remaining: number }[]
+  missingKw: number[]
+  sites: number
+  fromCapacityMix: boolean
+}
+
+/** What one lot still needs: imported beneficiaries, or the D0 allotted capacityMix while none are imported. */
+export function lotNeed(lot: Lot, bens: Beneficiary[], boms: BomTemplate[], moves: StockMove[], dispatches: Dispatch[]): LotNeed {
+  const lotId = lot.id
   const sites = activeSites(bens, lotId)
   let bom: { lines: { itemCode: string; qty: number }[]; missingKw: number[] }
   let siteCount = sites.length
@@ -118,7 +123,7 @@ export function lotBomRows(
 
   if (sites.length > 0) {
     bom = bomForSites(sites, boms)
-  } else if (lot?.capacityMix && Object.values(lot.capacityMix).some((n) => Number(n) > 0)) {
+  } else if (lot.capacityMix && Object.values(lot.capacityMix).some((n) => Number(n) > 0)) {
     const qty = new Map<string, number>()
     const missing = new Set<number>()
     let mixSites = 0
@@ -145,14 +150,97 @@ export function lotBomRows(
   }
 
   const sent = dispatchedQtyForLot(moves, dispatches, lotId)
-  const rows = bom.lines.map((l) => {
+  const lines = bom.lines.map((l) => {
     const dispatched = sent.get(l.itemCode) || 0
-    const remaining = Math.max(0, l.qty - dispatched)
-    const stock = Math.max(0, stockBalance(moves, l.itemCode, warehouseId || undefined))
-    const onOrder = openPoQty(pos, l.itemCode, lotId)
-    return { itemCode: l.itemCode, required: l.qty, dispatched, remaining, stock, onOrder, shortfall: Math.max(0, remaining - stock - onOrder) }
+    return { itemCode: l.itemCode, required: l.qty, dispatched, remaining: Math.max(0, l.qty - dispatched) }
   })
-  return { rows, missingKw: bom.missingKw, sites: siteCount, fromCapacityMix }
+  return { lot, lines, missingKw: bom.missingKw, sites: siteCount, fromCapacityMix }
+}
+
+export interface LotPlan extends Omit<LotNeed, 'lines'> {
+  rows: BomRow[]
+}
+
+/**
+ * All lots against the same stock (N-20). Every piece is given to one lot only: first to lots whose
+ * Material Ready is already sent, then by allotment date. Orders of a lot serve that lot; general
+ * orders are shared in the same sequence.
+ */
+export function planLots(lots: Lot[], bens: Beneficiary[], boms: BomTemplate[], moves: StockMove[], dispatches: Dispatch[], pos: PurchaseOrder[], warehouseId?: string): Map<string, LotPlan> {
+  const free = new Map<string, number>()
+  for (const m of moves) if (!warehouseId || m.warehouseId === warehouseId) free.set(m.itemCode, (free.get(m.itemCode) || 0) + (Number(m.qty) || 0))
+  const total = new Map(free)
+  const general = new Map<string, number>()
+  const own = new Map<string, number>()
+  for (const p of pos) {
+    if (!isOnOrder(p)) continue
+    for (const l of p.lines) {
+      const [map, key] = p.lotId ? [own, `${p.lotId}|${l.itemCode}`] : [general, l.itemCode]
+      map.set(key, (map.get(key) || 0) + (Number(l.qty) || 0))
+    }
+  }
+  const take = (map: Map<string, number>, key: string, want: number) => {
+    const got = Math.min(Math.max(0, map.get(key) || 0), Math.max(0, want))
+    if (got) map.set(key, (map.get(key) || 0) - got)
+    return got
+  }
+  const order = [...lots].sort((a, b) => Number(!a.materialReadyAt) - Number(!b.materialReadyAt) || (a.allotmentDate || '9999').localeCompare(b.allotmentDate || '9999') || a.id.localeCompare(b.id))
+  const out = new Map<string, LotPlan>()
+  for (const lot of order) {
+    const { lines, ...need } = lotNeed(lot, bens, boms, moves, dispatches)
+    const rows = lines.map((l) => {
+      const reserved = take(free, l.itemCode, l.remaining)
+      const ordered = own.get(`${lot.id}|${l.itemCode}`) || 0
+      const onOrder = ordered + take(general, l.itemCode, l.remaining - reserved - ordered)
+      return { ...l, stock: Math.max(0, total.get(l.itemCode) || 0), reserved, onOrder, shortfall: Math.max(0, l.remaining - reserved - onOrder) }
+    })
+    out.set(lot.id, { ...need, rows })
+  }
+  return out
+}
+
+/** The plan of one lot among all others. */
+export const lotBomRows = (lot: Lot, lots: Lot[], bens: Beneficiary[], boms: BomTemplate[], moves: StockMove[], dispatches: Dispatch[], pos: PurchaseOrder[], warehouseId?: string): LotPlan =>
+  planLots(lots.some((l) => l.id === lot.id) ? lots : [...lots, lot], bens, boms, moves, dispatches, pos, warehouseId).get(lot.id)!
+
+/** Not ready: something is short, or a size has no BOM so its need is unknown (N-21). */
+export const isLotShort = (p: Pick<LotPlan, 'rows' | 'missingKw'>) => p.missingKw.length > 0 || p.rows.some((r) => r.shortfall > 0)
+
+/** Sizes without a BOM; 0 stands for sites whose kW is not known yet. */
+export const missingKwText = (kw: number[]) =>
+  [kw.some(Boolean) && `No BOM template for ${kw.filter(Boolean).join(', ')} kW`, kw.some((k) => !k) && 'Some sites have no sanctioned kW yet'].filter(Boolean).join('; ')
+
+export interface ReadyScope {
+  sites: number
+  short: { itemCode: string; qty: number; stock: number }[]
+  missingKw: number[]
+}
+
+/** Stock for the undispatched sites of a lot, without what is already promised to other lots by their Material Ready. */
+export function materialReadiness(lot: Lot, lots: Lot[], bens: Beneficiary[], boms: BomTemplate[], moves: StockMove[]): { full: ReadyScope; part: ReadyScope } {
+  const waiting = (l: Lot, approvedOnly?: boolean) => activeSites(bens, l.id).filter((b) => !b.dispatchedAt && (!approvedOnly || stageOf(b) === 'Awaiting Dispatch'))
+  const promised = new Map<string, number>()
+  for (const l of lots) {
+    if (l.id === lot.id || !l.materialReadyAt) continue
+    for (const x of bomForSites(waiting(l, l.materialReadyPartial), boms).lines) promised.set(x.itemCode, (promised.get(x.itemCode) || 0) + x.qty)
+  }
+  const check = (sites: Beneficiary[]): ReadyScope => {
+    const bom = bomForSites(sites, boms)
+    const short = bom.lines.map((l) => ({ ...l, stock: Math.max(0, stockBalance(moves, l.itemCode) - (promised.get(l.itemCode) || 0)) })).filter((l) => l.stock < l.qty)
+    return { sites: sites.length, short, missingKw: bom.missingKw }
+  }
+  return { full: check(waiting(lot)), part: check(waiting(lot, true)) }
+}
+
+/** Why Material Ready cannot be sent (N-15). The page and the server use the same list. */
+export function materialReadyProblems(lot: Lot, partial: boolean, r: { full: ReadyScope; part: ReadyScope }): string[] {
+  const scope = partial ? r.part : r.full
+  return [
+    ...(lot.listLocked ? [] : ['The beneficiary list of this lot is not locked yet']),
+    ...(scope.sites === 0 ? [partial ? 'No design-approved undispatched sites yet' : 'No undispatched sites in this lot'] : []),
+    ...(scope.missingKw.length ? [missingKwText(scope.missingKw)] : []),
+    ...scope.short.map((s) => `${s.itemCode}: need ${s.qty}, free in stock ${s.stock}`),
+  ]
 }
 
 export function moduleQtyPerSite(kw: number, boms: BomTemplate[], items: ItemMaster[]): number {

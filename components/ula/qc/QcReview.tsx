@@ -4,7 +4,7 @@ import React, { useState } from 'react'
 import { CheckCircle2, XCircle, CheckSquare, Square, Camera } from 'lucide-react'
 import { Modal, FormSection, PhotoSlots, Thumb, FileChip, CheckField, TextArea, Chip, toast, reportSave, confirmAction, useUserName } from '../ui'
 import { updateBeneficiary, useLotMap, useIpMap } from '@/lib/ula/data'
-import { INSTALL_CHECKLIST, INSTALL_PHOTOS, distanceMeters, photoLocationProblems, nowIso, fmtDate, fmtDateTime, useSettings, hoursSince } from '@/lib/ula/workflow'
+import { INSTALL_PHOTOS, boxLabel, installChecklist, distanceMeters, photoLocationProblems, nowIso, fmtDate, fmtDateTime, useSettings, hoursSince } from '@/lib/ula/workflow'
 import { sameLoginError } from '@/lib/ula/rules'
 import { useAuth } from '@/lib/auth-context'
 import type { Beneficiary, QcEvent } from '@/lib/ula/types'
@@ -46,9 +46,7 @@ export function QcReview({ b, onClose }: { b: Beneficiary; onClose: () => void }
         qc: { status: result, history: [...x.qc.history, ev] },
         // a rejection sends the site back to the IP's installation queue
         installation: result === 'Rejected' ? { ...x.installation, status: 'In Progress' } : x.installation,
-      }),
-      user,
-      result === 'Passed' ? `QC passed${visit ? ' (physical visit)' : ''}` : `QC rejected: ${reason.trim()}`
+      })
     )
   }
 
@@ -109,7 +107,7 @@ export function QcReview({ b, onClose }: { b: Beneficiary; onClose: () => void }
       <div className="ula-grid-2">
         <div className="stack">
           <FormSection title="Post-installation photos" icon={Camera}>
-            <PhotoSlots slots={INSTALL_PHOTOS} value={i.photos} onChange={() => undefined} disabled />
+            <PhotoSlots slots={INSTALL_PHOTOS} labelOf={(slot) => boxLabel(slot, b)} value={i.photos} onChange={() => undefined} disabled />
           </FormSection>
           <FormSection title={`Pre-installation survey photos (${b.survey.photos.length})`} icon={Camera}>
             {b.survey.photos.length ? (
@@ -133,7 +131,7 @@ export function QcReview({ b, onClose }: { b: Beneficiary; onClose: () => void }
         <div className="stack">
           <FormSection title="Checklist as filled by IP">
             <div className="stack" style={{ gap: 4 }}>
-              {INSTALL_CHECKLIST.map((c) => (
+              {installChecklist(b).map((c) => (
                 <div key={c} className="row" style={{ fontSize: 11, flexWrap: 'nowrap' }}>
                   <Tick ok={!!i.checklist[c]} /> {c}
                 </div>

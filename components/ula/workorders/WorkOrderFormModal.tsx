@@ -2,11 +2,11 @@
 
 import React, { useMemo, useState } from 'react'
 import { Save, ClipboardList } from 'lucide-react'
-import { Modal, TextField, DateField, SelectField, SearchableSelectField, TextArea, FormSection, NoteBanner, Chip, confirmAction, reportSave, toast, useUserName } from '../ui'
+import { Modal, TextField, DateField, SelectField, SearchableSelectField, TextArea, FormSection, NoteBanner, Chip, confirmAction, reportSave, toast } from '../ui'
 import { useLots, useBeneficiaries, useIps, useWorkOrders, updateBeneficiariesAsync } from '@/lib/ula/data'
-import { upsertAsync, newId, nextNumber, logActivity } from '@/lib/ula/storage'
+import { getById, upsertAsync, newId, nextNumber } from '@/lib/ula/storage'
 import { summarizeLot, useSettings, stageOf, nowIso, fmtDate } from '@/lib/ula/workflow'
-import { workOrderDueWarning } from '@/lib/ula/rules'
+import { workOrderDueWarning, workOrderErrors } from '@/lib/ula/rules'
 import type { WorkOrder, Beneficiary } from '@/lib/ula/types'
 
 /** Create a work order (split a locked lot to an IP) or edit its sites while they are not dispatched. */
@@ -16,7 +16,6 @@ export function WorkOrderFormModal({ initial, onClose }: { initial?: WorkOrder; 
   const ips = useIps()
   const wos = useWorkOrders()
   const settings = useSettings()
-  const user = useUserName()
   const lockedLots = useMemo(
     () =>
       lots
@@ -50,6 +49,7 @@ export function WorkOrderFormModal({ initial, onClose }: { initial?: WorkOrder; 
   const isEdit = !!initial
   const [dueReason, setDueReason] = useState('')
   const dueWarning = workOrderDueWarning(wo, initial, lot, settings)
+  const dueError = workOrderErrors(wo, initial).dueDate
 
   // Candidate sites: in this lot, not dropped, and either unassigned or already in this WO.
   const candidates = useMemo(
@@ -88,11 +88,12 @@ export function WorkOrderFormModal({ initial, onClose }: { initial?: WorkOrder; 
     if (!wo.lotId) e.lotId = 'Select a locked lot'
     if (!wo.ipId) e.ipId = 'Select an installation partner'
     if (!wo.dueDate) e.dueDate = 'Due date is required'
+    else if (dueError) e.dueDate = dueError
     if (dueWarning && !dueReason.trim()) e.dueReason = 'Give a reason for the later due date'
     if (!wo.beneficiaryIds.length) e.sites = 'Select at least one site'
     setErrors(e)
     if (Object.keys(e).length) {
-      if (e.sites) toast(e.sites, 'error')
+      toast(Object.values(e).join('\n'), 'error')
       return
     }
     if (dueWarning && !confirmAction(`${dueWarning}\n\nSave this work order anyway?`)) return
@@ -104,9 +105,7 @@ export function WorkOrderFormModal({ initial, onClose }: { initial?: WorkOrder; 
       issuedAt: wo.issuedAt || nowIso(),
       cluster: wo.cluster.trim(),
     }
-    const before = new Set(initial?.beneficiaryIds || [])
     const removed = (initial?.beneficiaryIds || []).filter((id) => !selected.has(id))
-    const added = saved.beneficiaryIds.filter((id) => !before.has(id))
 
     setSaving(true)
     try {
@@ -123,8 +122,7 @@ export function WorkOrderFormModal({ initial, onClose }: { initial?: WorkOrder; 
       if (toLink.length) {
         const linkOk = await updateBeneficiariesAsync(
           toLink,
-          (b) => ({ ...b, workOrderId: saved.id, ipId: saved.ipId }),
-          user
+          (b) => ({ ...b, workOrderId: saved.id, ipId: saved.ipId })
         )
         // Exact database error popup is already shown by upsertManyAsync.
         if (!linkOk) return
@@ -134,22 +132,13 @@ export function WorkOrderFormModal({ initial, onClose }: { initial?: WorkOrder; 
         const unlinkOk = await updateBeneficiariesAsync(
           removed,
           // Explicit null clears the FK columns in PostgreSQL (undefined would be omitted).
-          (b) => ({ ...b, workOrderId: null as unknown as undefined, ipId: null as unknown as undefined }),
-          user,
-          `Removed from work order ${saved.woNo}`
+          (b) => ({ ...b, workOrderId: null as unknown as undefined, ipId: null as unknown as undefined })
         )
         if (!unlinkOk) return
       }
 
       const ipName = ips.find((i) => i.id === saved.ipId)?.name
-      reportSave(true, isEdit ? `${saved.woNo} updated` : `${saved.woNo} issued to ${ipName}`)
-      logActivity(
-        user,
-        'WorkOrder',
-        saved.id,
-        `${isEdit ? `Sites edited (+${added.length} / -${removed.length})` : `Issued with ${saved.beneficiaryIds.length} sites`}${dueWarning ? `. ${dueWarning} Reason: ${dueReason.trim()}` : ''}`
-      )
-      added.forEach((id) => logActivity(user, 'Beneficiary', id, `Assigned to work order ${saved.woNo}`))
+      reportSave(true, `${getById<WorkOrder>('workOrders', saved.id)?.woNo || saved.woNo} ${isEdit ? 'updated' : `issued to ${ipName}`}`)
       onClose()
     } finally {
       setSaving(false)
@@ -206,7 +195,7 @@ export function WorkOrderFormModal({ initial, onClose }: { initial?: WorkOrder; 
             options={activeIps.map((i) => ({ value: i.id, label: `${i.name}${i.districts.length ? ` (${i.districts.join(', ')})` : ''}` }))}
           />
           <TextField label="Cluster / route" value={wo.cluster} onChange={(v) => setWo((w) => ({ ...w, cluster: v }))} placeholder="e.g. Abhanpur cluster" />
-          <DateField label="Due date" required value={wo.dueDate} error={dueWarning || errors.dueDate} onChange={(v) => setWo((w) => ({ ...w, dueDate: v }))} hint={lot ? `Lot due ${fmtDate(summarizeLot(lot, bens, settings).dueDate)}` : undefined} />
+          <DateField label="Due date" required value={wo.dueDate} error={dueError || dueWarning || errors.dueDate} onChange={(v) => setWo((w) => ({ ...w, dueDate: v }))} hint={lot ? `Lot due ${fmtDate(summarizeLot(lot, bens, settings).dueDate)}` : undefined} />
           {dueWarning && <TextArea label="Reason for the later due date" required span2 rows={2} value={dueReason} error={errors.dueReason} onChange={setDueReason} />}
           <TextArea label="Remarks" span2 value={wo.remarks} onChange={(v) => setWo((w) => ({ ...w, remarks: v }))} />
         </div>

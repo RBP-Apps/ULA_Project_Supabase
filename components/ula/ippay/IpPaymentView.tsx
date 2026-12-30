@@ -32,9 +32,9 @@ import {
 import { StatusPill } from '@/components/contracts/StatusPill'
 import { DynamicSelect } from '../DynamicSelect'
 import { useBeneficiaries, useIps, useIpMap, useLotMap, useContractSerial } from '@/lib/ula/data'
-import { useCollection, upsert, patch, remove, newId, nextNumber, logActivity, getAll } from '@/lib/ula/storage'
-import { stageOf, fmtDate, fmtInr, fmtInrShort, today, nowIso, daysBetween, downloadCsv } from '@/lib/ula/workflow'
-import { ipBillErrors, ipBillGross, ipPaymentError, firstError, ownRecordError } from '@/lib/ula/rules'
+import { useCollection, upsert, patch, remove, newId, nextNumber, getAll } from '@/lib/ula/storage'
+import { indiaDay, stageOf, fmtDate, fmtInr, fmtInrShort, today, nowIso, daysBetween, downloadCsv } from '@/lib/ula/workflow'
+import { ipBillErrors, ipBillGross, ipPaymentError, firstError, ownRecordError, partnerSiteRate } from '@/lib/ula/rules'
 import type { IpBill, Beneficiary, InstallationPartner } from '@/lib/ula/types'
 
 const TABS = ['Bills', 'Eligible sites'] as const
@@ -104,13 +104,13 @@ export function IpPaymentView() {
   const pBills = usePaged(filteredBills, 20)
   const pElig = usePaged(filteredElig, 25)
 
-  const setStatus = (bill: IpBill, fn: (b: IpBill) => IpBill, msg: string, action: string) => {
-    if (reportSave(patch<IpBill>('ipBills', bill.id, fn), msg)) logActivity(user, 'IP Bill', bill.id, `${bill.billNo}: ${action}`)
+  const setStatus = (bill: IpBill, fn: (b: IpBill) => IpBill, msg: string) => {
+    reportSave(patch<IpBill>('ipBills', bill.id, fn), msg)
   }
 
   const submit = (b: IpBill) => {
     if (!confirmAction(`Submit ${b.billNo} (${fmtInr(billNet(b))}) for approval?`)) return
-    setStatus(b, (x) => ({ ...x, status: 'Submitted', submittedAt: nowIso() }), 'Bill submitted for approval', 'Submitted for approval')
+    setStatus(b, (x) => ({ ...x, status: 'Submitted', submittedAt: nowIso() }), 'Bill submitted for approval')
   }
   const approve = (b: IpBill) => {
     // re-verify every site is still commissioned before approval
@@ -121,17 +121,17 @@ export function IpPaymentView() {
     })
     if (bad.length) return toast(`${bad.length} site(s) in this bill are no longer QC-passed and commissioned. Edit the bill first.`, 'error')
     if (!confirmAction(`Approve ${b.billNo} for ${fmtInr(billNet(b))}?`)) return
-    setStatus(b, (x) => ({ ...x, status: 'Approved', approvedAt: nowIso(), approvedBy: user }), 'Bill approved', `Approved by ${user}`)
+    setStatus(b, (x) => ({ ...x, status: 'Approved', approvedAt: nowIso(), approvedBy: user }), 'Bill approved')
   }
   const del = (b: IpBill) => {
     if (!confirmAction(`Delete draft ${b.billNo}?`)) return
-    if (reportSave(remove('ipBills', b.id), 'Draft deleted')) logActivity(user, 'IP Bill', b.id, `${b.billNo}: draft deleted`)
+    reportSave(remove('ipBills', b.id), 'Draft deleted')
   }
 
   const exportCsv = () =>
     downloadCsv('ip-bills.csv', [
       ['Bill no.', 'IP', 'Bill date', 'Sites', 'Gross', 'Deductions', 'Net', 'Status', 'Submitted', 'Approved by', 'Paid', 'Payment ref'],
-      ...filteredBills.map((b) => [b.billNo, ipMap.get(b.ipId)?.name, b.billDate, b.beneficiaryIds.length, b.gross, b.gross - billNet(b), billNet(b), b.status, b.submittedAt?.slice(0, 10), b.approvedBy, b.paidAt?.slice(0, 10), b.paymentRef]),
+      ...filteredBills.map((b) => [b.billNo, ipMap.get(b.ipId)?.name, b.billDate, b.beneficiaryIds.length, b.gross, b.gross - billNet(b), billNet(b), b.status, indiaDay(b.submittedAt), b.approvedBy, indiaDay(b.paidAt), b.paymentRef]),
     ])
 
   return (
@@ -316,7 +316,7 @@ export function IpPaymentView() {
                           <td data-label="IP">{ip?.name || 'Unknown IP'}</td>
                           <td data-label="Capacity (kW)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{b.sanctionedKw}</td>
                           <td data-label="Commissioned">{fmtDate(b.commissioning.commissionedDate)}</td>
-                          <td data-label="IP Amount" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{ip?.ratePerKw ? fmtInr(ip.ratePerKw * b.sanctionedKw) : <Chip tone="warn">IP rate not set</Chip>}</td>
+                          <td data-label="IP Amount" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{ip?.ratePerKw ? fmtInr(partnerSiteRate(b.sanctionedKw, ip)) : <Chip tone="warn">IP rate not set</Chip>}</td>
                         </tr>
                       )
                     })}
@@ -343,7 +343,7 @@ function BillActionModal({
   bill: IpBill
   kind: 'reject' | 'pay'
   onClose: () => void
-  onDone: (bill: IpBill, fn: (b: IpBill) => IpBill, msg: string, action: string) => void
+  onDone: (bill: IpBill, fn: (b: IpBill) => IpBill, msg: string) => void
 }) {
   const [reason, setReason] = useState('')
   const [ref, setRef] = useState('')
@@ -351,11 +351,11 @@ function BillActionModal({
   const submit = () => {
     if (kind === 'reject') {
       if (!reason.trim()) return toast('Reason is required', 'error')
-      onDone(bill, (x) => ({ ...x, status: 'Rejected', remarks: `Rejected: ${reason.trim()}` }), 'Bill rejected', `Rejected — ${reason.trim()}`)
+      onDone(bill, (x) => ({ ...x, status: 'Rejected', remarks: `Rejected: ${reason.trim()}` }), 'Bill rejected')
     } else {
       const bad = ipPaymentError(ref, date)
       if (bad) return toast(bad, 'error')
-      onDone(bill, (x) => ({ ...x, status: 'Paid', paymentRef: ref.trim(), paidAt: new Date(`${date}T12:00:00`).toISOString() }), 'Payment recorded', `Paid ${fmtInr(billNet(bill))}, ref ${ref.trim()}`)
+      onDone(bill, (x) => ({ ...x, status: 'Paid', paymentRef: ref.trim(), paidAt: new Date(`${date}T12:00:00`).toISOString() }), 'Payment recorded')
     }
     onClose()
   }
@@ -396,7 +396,6 @@ function IpBillModal({ initial, onClose }: { initial?: IpBill; onClose: () => vo
   const bens = useBeneficiaries()
   const ips = useIps()
   const lotMap = useLotMap()
-  const user = useUserName()
   const readOnly = !!initial && initial.status !== 'Draft'
   const [b, setB] = useState<IpBill>(
     initial || {
@@ -416,7 +415,7 @@ function IpBillModal({ initial, onClose }: { initial?: IpBill; onClose: () => vo
   const taken = billedSiteIds(bills, b.id)
   const candidates = bens.filter((x) => x.ipId === b.ipId && ((stageOf(x) === 'Commissioned' && x.qc.status === 'Passed' && !taken.has(x.id)) || b.beneficiaryIds.includes(x.id)))
   const selected = bens.filter((x) => b.beneficiaryIds.includes(x.id))
-  const gross = readOnly ? b.gross : ipBillGross(selected, ip?.ratePerKw || 0)
+  const gross = readOnly ? b.gross : ipBillGross(selected, ip)
   const dedTotal = b.deductions.reduce((a, d) => a + (d.amount || 0), 0)
 
   // Suggestions from field evidence: shortage/damage at receipt and QC rejections. Amounts are entered by the user.
@@ -438,7 +437,6 @@ function IpBillModal({ initial, onClose }: { initial?: IpBill; onClose: () => vo
     const bad = firstError(ipBillErrors(saved, ip, selected, bills))
     if (bad) return toast(bad, 'error')
     if (reportSave(upsert('ipBills', saved), `${billNo} saved as draft`)) {
-      logActivity(user, 'IP Bill', saved.id, `${billNo}: draft ${b.id ? 'updated' : 'created'} — ${saved.beneficiaryIds.length} sites, net ${fmtInr(gross - dedTotal)}`)
       onClose()
     }
   }
@@ -478,9 +476,9 @@ function IpBillModal({ initial, onClose }: { initial?: IpBill; onClose: () => vo
             options={ips.map((i) => ({ value: i.id, label: `${i.name}${i.ratePerKw ? ` · ${fmtInr(i.ratePerKw)}/kW` : ' · rate not set'}` }))}
             hint={b.beneficiaryIds.length && !readOnly ? 'Clear selected sites to change IP' : undefined}
           />
-          <TextField label="Bill no." value={b.billNo} disabled={readOnly} placeholder="Auto (IPB-0001)" onChange={(v) => setB({ ...b, billNo: v })} />
+          <TextField label="Bill no." value={b.billNo} disabled={readOnly} placeholder="Given on save" onChange={(v) => setB({ ...b, billNo: v })} />
           <DateField label="Bill date" required value={b.billDate} max={today()} disabled={readOnly} onChange={(v) => setB({ ...b, billDate: v })} />
-          <TextField label="IP rate per kW" value={ip?.ratePerKw ? fmtInr(ip.ratePerKw) : 'Not set'} disabled onChange={() => undefined} />
+          <TextField label="IP rate" value={ip?.ratePerKw ? [`${fmtInr(ip.ratePerKw)}/kW`, ip.rate1kw && `1 kW ${fmtInr(ip.rate1kw)}`, ip.rate2kw && `2 kW ${fmtInr(ip.rate2kw)}`].filter(Boolean).join(' · ') : 'Not set'} disabled onChange={() => undefined} />
         </div>
         {ip && !ip.ratePerKw && (
           <div style={{ marginTop: 10 }}>
@@ -520,7 +518,7 @@ function IpBillModal({ initial, onClose }: { initial?: IpBill; onClose: () => vo
                       <td data-label="Lot">{lotMap.get(x.lotId)?.lotNo || '—'}</td>
                       <td data-label="Capacity (kW)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{x.sanctionedKw}</td>
                       <td data-label="Commissioned">{fmtDate(x.commissioning.commissionedDate)}</td>
-                      <td data-label="Amount" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{fmtInr(x.sanctionedKw * (ip?.ratePerKw || 0))}</td>
+                      <td data-label="Amount" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{ip ? fmtInr(partnerSiteRate(x.sanctionedKw, ip)) : '—'}</td>
                     </tr>
                   ))}
                 </tbody>

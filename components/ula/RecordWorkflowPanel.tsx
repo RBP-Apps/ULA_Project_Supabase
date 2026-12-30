@@ -45,6 +45,7 @@ function pendingItems(b: Beneficiary, stage: Stage, settings: Settings): string[
     case 'Portal Update': return portalGate(b)
     case 'Inspection': return jirGate(b)
     case 'Commissioning': return commissioningGate(b, settings)
+    case 'Commissioned': return ['This site is commissioned. It is billed with its lot in Lot Docket & Billing.']
     default: return []
   }
 }
