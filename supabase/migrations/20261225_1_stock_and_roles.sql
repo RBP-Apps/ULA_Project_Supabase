@@ -13,6 +13,13 @@
 begin;
 set local lock_timeout = '10s';
 
+
+
+
+
+
+
+
 -- 0. Stop before changing anything if the database is not as expected
 do $$
 declare v text;
