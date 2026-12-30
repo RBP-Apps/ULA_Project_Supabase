@@ -1,6 +1,6 @@
 import { indiaToday } from '@/lib/ula/workflow-core'
 import { NextResponse } from 'next/server'
-import { getAuthenticatedUser } from '@/lib/server/auth'
+import { requireUser } from '@/lib/server/auth'
 import { writableColumns } from '@/lib/server/access'
 import { dbSelect, dbUpsert } from '@/lib/server/supabase'
 
@@ -72,8 +72,8 @@ async function sendTwilioIfConfigured(
 }
 
 export async function GET(req: Request) {
-  const user = await getAuthenticatedUser(req)
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const user = await requireUser(req)
+  if (user instanceof NextResponse) return user
 
   const res = await dbSelect<any[]>('notifications', {
     order: 'created_at.desc',
@@ -103,8 +103,8 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const user = await getAuthenticatedUser(req)
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const user = await requireUser(req)
+  if (user instanceof NextResponse) return user
 
   if (writableColumns(user, 'lots') !== '*') {
     return NextResponse.json({ error: 'Permission denied: only the project team can send notifications.' }, { status: 403 })

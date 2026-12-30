@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { STOCK_ACTION_ROLES, STOCK_ENTRY_ROLES, isManualEntry } from '@/lib/permissions'
-import { getAuthenticatedUser, type AuthenticatedUser } from '@/lib/server/auth'
+import { requireUser, type AuthenticatedUser } from '@/lib/server/auth'
 import { writeLog } from '@/lib/server/activity'
 import { dbDelete, dbRpc, dbSelect, dbUpsert } from '@/lib/server/supabase'
 import { fromDatabaseRecord } from '@/lib/server/transforms'
@@ -131,8 +131,8 @@ async function changeEntry(user: AuthenticatedUser, action: string, p: Row) {
 }
 
 export async function POST(req: Request) {
-  const user = await getAuthenticatedUser(req)
-  if (!user) return fail('Unauthorized', 401)
+  const user = await requireUser(req)
+  if (user instanceof NextResponse) return user
   const body = await req.json().catch(() => null)
   const action = text(body?.action)
   const def = Object.prototype.hasOwnProperty.call(ACTIONS, action) ? ACTIONS[action] : undefined

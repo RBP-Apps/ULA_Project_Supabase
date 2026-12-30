@@ -504,15 +504,23 @@ export interface GateItem {
   done: boolean
 }
 
+/** The site is visited after its lot is allotted (D0), and not later than today. */
+export function surveyDateError(date: string | undefined, allotted: string | undefined, asOf = indiaToday()): string | null {
+  if (!date) return null
+  if (date.slice(0, 10) > asOf) return 'Survey date cannot be in the future'
+  return allotted && date.slice(0, 10) < allotted.slice(0, 10) ? `Survey date cannot be before the lot allotment date (D0) ${fmtDate(allotted.slice(0, 10))}` : null
+}
+
 /** Every item the survey must carry (PDF: stage 2 gate, Survey module and the 22-item checklist). */
-export function surveyRequirements(b: Beneficiary): GateItem[] {
+export function surveyRequirements(b: Beneficiary, lot: Pick<Lot, 'allotmentDate'> | undefined): GateItem[] {
   const s = b.survey
   const photos = s.photos?.length || 0
+  const badDate = surveyDateError(s.surveyDate, lot?.allotmentDate)
   // A site taken from the portal list may come without these (point 13)
   const blank = [['Beneficiary name', b.name], ['Address', b.address], ['Sanctioned kW', b.sanctionedKw]].filter(([, v]) => !v)
   const items: GateItem[] = [
     ...blank.map(([label]) => ({ label: String(label), done: false })),
-    { label: 'Survey date', done: !!s.surveyDate && s.surveyDate.slice(0, 10) <= indiaToday() },
+    { label: badDate || 'Survey date', done: !!s.surveyDate && !badDate },
     { label: 'Roof type', done: !!s.roofType },
     { label: 'Usable roof area', done: Number(s.usableArea) > 0 },
     { label: 'Shade assessment', done: !!s.shade },
@@ -531,8 +539,8 @@ export function surveyRequirements(b: Beneficiary): GateItem[] {
   return items
 }
 
-export function surveyGate(b: Beneficiary): string[] {
-  return surveyRequirements(b).filter((i) => !i.done).map((i) => i.label)
+export function surveyGate(b: Beneficiary, lot: Pick<Lot, 'allotmentDate'> | undefined): string[] {
+  return surveyRequirements(b, lot).filter((i) => !i.done).map((i) => i.label)
 }
 
 export function designGate(b: Beneficiary): string[] {

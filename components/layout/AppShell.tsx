@@ -17,17 +17,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter()
   const pathname = usePathname()
   const contentRef = useRef<HTMLElement>(null)
-  const { isAuthenticated, isLoading, user } = useAuth()
+  const { isAuthenticated, isLoading, user, sessionError, refreshSession } = useAuth()
   const dbStatus = useDbStatus()
   const allowed = useAllowedPages()
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
 
   useEffect(() => {
-    if (!isLoading && !isAuthenticated) {
+    if (!isLoading && !isAuthenticated && !sessionError) {
       router.push('/login')
     }
-  }, [isAuthenticated, isLoading, router])
+  }, [isAuthenticated, isLoading, sessionError, router])
 
   // Reset scroll position on route change
   useEffect(() => {
@@ -70,6 +70,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="flex flex-col items-center gap-3 text-slate-600">
           <Loader2 className="w-8 h-8 animate-spin text-teal-600" />
           <p className="text-sm font-medium">Verifying session with server...</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (!isAuthenticated && sessionError) {
+    return (
+      <div className="flex items-center justify-center min-h-screen bg-[#f4f7f9]">
+        <div role="alert" className="card p-12 text-center max-w-lg mx-auto">
+          <AlertTriangle className="w-12 h-12 text-amber-500 mx-auto mb-3" />
+          <h2 className="text-lg font-bold text-slate-800">Could not check your login</h2>
+          <p className="text-sm text-slate-500 mt-1 mb-4">{sessionError}</p>
+          <button type="button" className="primary-btn" onClick={() => void refreshSession()}>
+            <RefreshCw className="w-4 h-4" /> Try again
+          </button>
         </div>
       </div>
     )

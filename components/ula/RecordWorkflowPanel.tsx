@@ -6,7 +6,8 @@ import { ArrowRight, CheckCircle2, CircleDot, LockKeyhole } from 'lucide-react'
 import { useAuth } from '@/lib/auth-context'
 import { useAllowedPages, useMyRole } from '@/components/ula/users/roles'
 import { isPagePermitted } from '@/lib/permissions'
-import type { Beneficiary, Settings, UlaRole } from '@/lib/ula/types'
+import { useLotMap } from '@/lib/ula/data'
+import type { Beneficiary, Lot, Settings, UlaRole } from '@/lib/ula/types'
 import {
   commissioningGate,
   designGate,
@@ -33,9 +34,9 @@ const STEPS: Step[] = [
   { label: 'Commissioned', href: '/invoicing', role: 'Billing / Accounts', matches: ['Commissioned'] },
 ]
 
-function pendingItems(b: Beneficiary, stage: Stage, settings: Settings): string[] {
+function pendingItems(b: Beneficiary, stage: Stage, settings: Settings, lot: Lot | undefined): string[] {
   switch (stage) {
-    case 'Survey': return surveyGate(b)
+    case 'Survey': return surveyGate(b, lot)
     case 'CSPDCL Review': return ['Record the CSPDCL feasibility decision for this non-feasible site.']
     case 'Design': return designGate(b)
     case 'Awaiting Dispatch': return b.ipId ? ['Create and approve the dispatch plan, then record materials against this site.'] : ['Assign this site to an accepted Installation Partner work order first.']
@@ -57,6 +58,7 @@ function isAllowed(path: string, allowedPages: string[] | undefined, isAdmin: bo
 /** Read-only record workspace driven entirely by the existing derived workflow. */
 export function RecordWorkflowPanel({ beneficiary }: { beneficiary: Beneficiary }) {
   const settings = useSettings()
+  const lot = useLotMap().get(beneficiary.lotId)
   const { user } = useAuth()
   const myRole = useMyRole()
   const stage = stageOf(beneficiary)
@@ -65,7 +67,7 @@ export function RecordWorkflowPanel({ beneficiary }: { beneficiary: Beneficiary 
   const nextStep = currentIndex >= 0 ? STEPS[currentIndex + 1] : null
   const allowedPages = useAllowedPages()
   const admin = Boolean(user?.isAdmin || myRole?.role === 'Director / Management' || myRole?.role === 'Project Head')
-  const missing = useMemo(() => pendingItems(beneficiary, stage, settings), [beneficiary, stage, settings])
+  const missing = useMemo(() => pendingItems(beneficiary, stage, settings, lot), [beneficiary, stage, settings, lot])
 
   if (stage === 'Dropped') return <section className="record-workflow dropped"><span className="record-workflow-kicker">Workflow status</span><h3>Closed — not eligible for execution</h3><p>This site was removed by the existing feasibility or rooftop-solar rules. Its history remains available below.</p></section>
 

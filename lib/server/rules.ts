@@ -8,7 +8,7 @@ import { lotBilling } from '@/components/ula/billing/docket-logic'
 import { CMC_BILL_STEPS, cmcBillBlockers, lotCmcValue, quarterBillAmount, visitErrors } from '@/components/ula/cmc/cmc-logic'
 import { bomForSites, materialReadiness, materialReadyProblems } from '@/components/ula/material/stock'
 import { paymentError } from '@/components/ula/payments/payment-logic'
-import { dcrSource, designGate, emptyAreaLists, fmtDate, installationGate, mergeSettings, photoDistanceError, photoLocationProblems, portalGate, sameDistrict } from '@/lib/ula/workflow-core'
+import { dcrSource, designGate, emptyAreaLists, fmtDate, installationGate, mergeSettings, photoDistanceError, photoLocationProblems, portalGate, sameDistrict, surveyDateError } from '@/lib/ula/workflow-core'
 import {
   CORRECTION_FIELDS,
   IP_BILL_STEPS,
@@ -627,6 +627,11 @@ async function checkRow(collection: string, r: Row, before: Row | undefined, rea
     const districts = newDistrict ? (await loadSettings()).districts : []
     const bad = firstError(lotErrors(rec<any>(r)!, rec<any>(before), rec<any>(contract), districts))
     if (bad) return bad
+    if (before && r.allotment_date && r.allotment_date > (before.allotment_date || '')) {
+      const sites = await read(dbSelect<Row[]>('beneficiaries', { query: `lot_id=eq.${encodeURIComponent(String(r.id))}` }))
+      const early = sites.find((b) => b.survey?.surveyDate && surveyDateError(b.survey.surveyDate, r.allotment_date) && !surveyDateError(b.survey.surveyDate, before.allotment_date))
+      if (early) return `Allotment date (D0) cannot be after the survey date of ${early.name || early.app_no} (${fmtDate(early.survey.surveyDate)}).`
+    }
     if (newDistrict) r.district = masterDistrict(r.district, districts)
     const area = await checkAreas(r, before, [['circle', 'Circle', 'circles'], ['division', 'Division', 'divisions']], once)
     if (area) return area
@@ -679,10 +684,13 @@ async function checkRow(collection: string, r: Row, before: Row | undefined, rea
       const bad = mobileError(String(r.mobile || ''))
       if (bad) return `${label}: ${bad}`
     }
-    const bad = firstError(surveyErrors(r.survey, before?.survey))
+    const moved = Boolean(before) && r.lot_id !== before!.lot_id
+    const newDate = Boolean(r.survey?.surveyDate) && (moved || r.survey.surveyDate !== before?.survey?.surveyDate)
+    const newDivision = Boolean(r.division) && r.division !== before?.division
+    const ownLot = newDate || newDivision ? (await once(`lot:${r.lot_id}`, () => byIds('lots', [r.lot_id])))[0] : undefined
+    const bad = firstError(surveyErrors(r.survey, moved ? undefined : before?.survey, ownLot?.allotment_date))
     if (bad) return `${label}: ${bad}`
     // The division of an old lot may be missing in the master; its sites may still carry it
-    const ownLot = r.division && r.division !== before?.division ? (await once(`lot:${r.lot_id}`, () => byIds('lots', [r.lot_id])))[0] : undefined
     const area = await checkAreas(r, before, [['division', 'Division', 'divisions'], ['sub_division', 'Sub-division', 'subDivisions'], ['block', 'Block', 'blocks']], once, { division: ownLot?.division })
     if (area) return `${label}: ${area}`
     // Same district as the lot, so it is saved with the same spelling

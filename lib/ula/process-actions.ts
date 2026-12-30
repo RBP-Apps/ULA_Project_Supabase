@@ -402,7 +402,7 @@ export function buildProcessActions(x: ProcessActionInputs, asOf = today()): Pro
     switch (st) {
       case 'Survey': {
         const due = addDays(D0, sla.surveyDays)
-        const missing = noWo ? ['Assign site to an IP Work Order first'] : surveyGate(b)
+        const missing = noWo ? ['Assign site to an IP Work Order first'] : surveyGate(b, lot)
         const status: ProcessActionStatus = noWo ? 'blocked' : asOf > due ? 'overdue' : 'pending'
         out.push(
           mk({

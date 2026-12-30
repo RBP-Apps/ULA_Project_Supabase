@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { dbDelete, dbInsert, dbSelect, dbUpdate, dbUpsert } from '@/lib/server/supabase'
 import { writeLog } from '@/lib/server/activity'
-import { canWriteSettings, getAuthenticatedUser } from '@/lib/server/auth'
+import { canWriteSettings, getAuthenticatedUser, requireUser } from '@/lib/server/auth'
 import {
   buildDefaultCatalog,
   slugifyCategoryKey,
@@ -121,8 +121,8 @@ async function saveToSettingsFallback(catalog: DropdownCatalog): Promise<{ error
 }
 
 export async function GET(req: Request) {
-  const user = await getAuthenticatedUser(req)
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const user = await requireUser(req)
+  if (user instanceof NextResponse) return user
 
   const rel = await loadFromRelational()
   if (rel.error) {
@@ -144,7 +144,7 @@ export async function POST(req: Request) {
   const copy = req.clone()
   const res = await change(req)
   if (res.ok) {
-    const [body, user] = await Promise.all([copy.json().catch(() => ({})), getAuthenticatedUser(copy)])
+    const [body, user] = await Promise.all([copy.json().catch(() => ({})), getAuthenticatedUser(copy).catch(() => null)])
     const what = [body?.categoryKey || body?.key, body?.label || body?.value || body?.id].filter(Boolean).join(' / ')
     if (user) await writeLog(user, [{ entity: 'Settings', entityId: 'dropdowns', action: `Dropdown: ${String(body?.action).replace(/_/g, ' ')}${what ? ` (${what})` : ''}` }])
   }
@@ -152,8 +152,8 @@ export async function POST(req: Request) {
 }
 
 async function change(req: Request) {
-  const user = await getAuthenticatedUser(req)
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const user = await requireUser(req)
+  if (user instanceof NextResponse) return user
   if (!canWriteSettings(user)) {
     return NextResponse.json({ error: 'Permission denied: only authorized admins can manage dropdowns.' }, { status: 403 })
   }

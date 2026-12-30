@@ -4,7 +4,7 @@
 
 import type { Beneficiary, BomTemplate, ComplaintTicket, DesignData, Dispatch, InstallationData, HandoverRecord, InstallationPartner, IpBill, ItemMaster, Lot, MonitoringRecord, PurchaseOrder, Settings, StockMove, SurveyData, WorkOrder } from './types'
 import type { BankGuaranteeRecord, Contract, InsurancePolicyRecord, Status } from '../types'
-import { addDays, daysBetween, distanceMeters, fmtDate, fmtInr, indiaDay, indiaToday, lotDueDate, stageOf } from './workflow-core'
+import { addDays, daysBetween, distanceMeters, fmtDate, fmtInr, indiaDay, indiaToday, lotDueDate, stageOf, surveyDateError } from './workflow-core'
 
 /** Field name -> message. Empty = valid. */
 export type FieldErrors = Record<string, string>
@@ -37,6 +37,12 @@ export function contractErrors(after: Contract, before?: Contract, form = false)
   if (changed && after.loaDate && after.loaAcceptanceDate && day(after.loaAcceptanceDate) < day(after.loaDate)) {
     e.loaAcceptanceDate = 'Acceptance date cannot be before the issue date'
   }
+  // Both already happened when they are entered. An old saved date stays until it is changed.
+  const past = (key: 'loaDate' | 'loaAcceptanceDate', label: string) => {
+    if (after[key] && day(after[key]) > indiaToday() && day(after[key]) !== day(before?.[key])) e[key] = `${label} cannot be in the future`
+  }
+  past('loaDate', 'LOA issue date')
+  past('loaAcceptanceDate', 'LOA acceptance date')
   // Amounts (N-13)
   const amount = (key: 'contractValue' | 'kwp' | 'rate1kw' | 'rate2kw', label: string) => {
     if ((!before || Number(after[key]) !== Number(before[key])) && !(Number(after[key]) > 0)) e[key] = `${label} must be greater than 0`
@@ -503,10 +509,12 @@ export function workOrderDueWarning(after: WorkOrder, before: WorkOrder | undefi
 
 // ---------------- survey ----------------
 
-export function surveyErrors(after: SurveyData | undefined, before?: SurveyData, asOf = indiaToday()): FieldErrors {
+/** `allotted`: the allotment date (D0) of the site's lot. */
+export function surveyErrors(after: SurveyData | undefined, before: SurveyData | undefined, allotted: string | undefined): FieldErrors {
   const e: FieldErrors = {}
   if (!after) return e
-  if (after.surveyDate && day(after.surveyDate) > asOf && after.surveyDate !== before?.surveyDate) e.surveyDate = 'Survey date cannot be in the future'
+  const badDate = after.surveyDate !== before?.surveyDate && surveyDateError(after.surveyDate, allotted)
+  if (badDate) e.surveyDate = badDate
   if (Number(after.usableArea) < 0 && after.usableArea !== before?.usableArea) e.usableArea = 'Usable roof area cannot be negative'
   return e
 }

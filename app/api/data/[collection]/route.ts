@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { dbDelete, dbRpc, dbSelect, dbSelectAll, dbUpsert } from '@/lib/server/supabase'
 import {
   canReadCollection,
-  getAuthenticatedUser,
+  requireUser,
 } from '@/lib/server/auth'
 import { uniqueIdError, validateBeneficiaries } from '@/lib/server/beneficiary-checks'
 import { withPrivateFileLinks } from '@/lib/server/transforms'
@@ -84,8 +84,8 @@ export async function GET(
   req: Request,
   context: { params: Promise<{ collection: string }> }
 ) {
-  const user = await getAuthenticatedUser(req)
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const user = await requireUser(req)
+  if (user instanceof NextResponse) return user
 
   const { collection } = await context.params
   if (!ALLOWED_COLLECTIONS.has(collection) || collection === 'settings') {
@@ -134,8 +134,8 @@ export async function POST(
   req: Request,
   context: { params: Promise<{ collection: string }> }
 ) {
-  const user = await getAuthenticatedUser(req)
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const user = await requireUser(req)
+  if (user instanceof NextResponse) return user
 
   const { collection } = await context.params
   if (!ALLOWED_COLLECTIONS.has(collection) || collection === 'settings') {
@@ -354,8 +354,8 @@ export async function DELETE(
   req: Request,
   context: { params: Promise<{ collection: string }> }
 ) {
-  const user = await getAuthenticatedUser(req)
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const user = await requireUser(req)
+  if (user instanceof NextResponse) return user
 
   const { collection } = await context.params
   if (!ALLOWED_COLLECTIONS.has(collection) || collection === 'settings') {

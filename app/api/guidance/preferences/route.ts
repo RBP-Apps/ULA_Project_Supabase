@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { getAuthenticatedUser } from '@/lib/server/auth'
+import { requireUser } from '@/lib/server/auth'
 import { dbSelect, dbUpsert } from '@/lib/server/supabase'
 
 const DEFAULT_PREFS = {
@@ -15,8 +15,8 @@ const isMissingColumn = (err: string | null) =>
   Boolean(err && /guidance_enabled|tour_completed_pages|tour_dismissed/i.test(err))
 
 export async function GET(req: Request) {
-  const user = await getAuthenticatedUser(req)
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const user = await requireUser(req)
+  if (user instanceof NextResponse) return user
 
   const res = await dbSelect<any[]>('ai_user_preferences', {
     query: `user_id=eq.${encodeURIComponent(user.id)}`,
@@ -40,8 +40,8 @@ export async function GET(req: Request) {
 }
 
 export async function PUT(req: Request) {
-  const user = await getAuthenticatedUser(req)
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const user = await requireUser(req)
+  if (user instanceof NextResponse) return user
 
   const body = await req.json().catch(() => null)
   const payload = {

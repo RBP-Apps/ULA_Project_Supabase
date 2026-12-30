@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { dbSelect, dbUpsert } from '@/lib/server/supabase'
-import { canWriteSettings, getAuthenticatedUser } from '@/lib/server/auth'
+import { canWriteSettings, requireUser } from '@/lib/server/auth'
 import { NEEDS_MIGRATION_2 } from '@/lib/server/rules'
 import { isDirector } from '@/lib/server/access'
 import { changeEntries, writeLog } from '@/lib/server/activity'
@@ -8,8 +8,8 @@ import { settingsError } from '@/lib/ula/rules'
 import { fromDatabaseRecord, toDatabaseRecord } from '@/lib/server/transforms'
 
 export async function GET(req: Request) {
-  const user = await getAuthenticatedUser(req)
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const user = await requireUser(req)
+  if (user instanceof NextResponse) return user
 
   const res = await dbSelect<any[]>('app_settings', { query: 'id=eq.default', limit: 1 })
   if (res.error) {
@@ -31,8 +31,8 @@ export async function GET(req: Request) {
 }
 
 export async function PUT(req: Request) {
-  const user = await getAuthenticatedUser(req)
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const user = await requireUser(req)
+  if (user instanceof NextResponse) return user
   if (!canWriteSettings(user)) {
     return NextResponse.json(
       { error: 'Permission denied: you are not authorized to update settings.' },

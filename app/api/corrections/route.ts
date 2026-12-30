@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { getAuthenticatedUser } from '@/lib/server/auth'
+import { requireUser } from '@/lib/server/auth'
 import { isDirector } from '@/lib/server/access'
 import { uniqueIdError, validateBeneficiaries } from '@/lib/server/beneficiary-checks'
 import { NEEDS_MIGRATION_3, applyRules } from '@/lib/server/rules'
@@ -17,8 +17,8 @@ const fail = (error: string, status: number) => NextResponse.json({ error }, { s
 const text = (v: unknown) => String(v ?? '').trim()
 
 export async function POST(req: Request) {
-  const user = await getAuthenticatedUser(req)
-  if (!user) return fail('Unauthorized', 401)
+  const user = await requireUser(req)
+  if (user instanceof NextResponse) return user
   if (!user.isAdmin && !isDirector(user) && user.ulaRole !== 'Project Head') return fail('Permission denied: only the Director or Project Head can decide a correction request.', 403)
 
   const body = await req.json().catch(() => null)

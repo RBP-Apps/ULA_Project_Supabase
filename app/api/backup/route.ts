@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { dbRpc, dbSelect, dbSelectAll, dbUpsert } from '@/lib/server/supabase'
-import { getAuthenticatedUser } from '@/lib/server/auth'
+import { requireUser } from '@/lib/server/auth'
 import { isManualEntry } from '@/lib/permissions'
 import { isDirector } from '@/lib/server/access'
 import { writeLog } from '@/lib/server/activity'
@@ -9,8 +9,8 @@ import { TABLE_MAP, fromDatabaseRecord, toDatabaseRecord } from '@/lib/server/tr
 const BACKUP_KEYS = Object.keys(TABLE_MAP).filter((k) => k !== 'settings')
 
 export async function GET(req: Request) {
-  const user = await getAuthenticatedUser(req)
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const user = await requireUser(req)
+  if (user instanceof NextResponse) return user
   if (!user.isAdmin) {
     return NextResponse.json({ error: 'Only administrators can export database backups.' }, { status: 403 })
   }
@@ -40,8 +40,8 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const user = await getAuthenticatedUser(req)
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const user = await requireUser(req)
+  if (user instanceof NextResponse) return user
   if (!isDirector(user)) {
     return NextResponse.json({ error: 'Only the Director can restore database backups.' }, { status: 403 })
   }

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { dbSelect, dbSelectAll } from '@/lib/server/supabase'
-import { canReadCollection, getAuthenticatedUser } from '@/lib/server/auth'
+import { canReadCollection, requireUser } from '@/lib/server/auth'
 import { scopeForUser } from '@/lib/server/access'
 import { signFileLinks } from '@/lib/server/file-links'
 import { TABLE_MAP, fromDatabaseRecord } from '@/lib/server/transforms'
@@ -8,10 +8,8 @@ import { TABLE_MAP, fromDatabaseRecord } from '@/lib/server/transforms'
 const COLLECTION_KEYS = Object.keys(TABLE_MAP).filter((k) => k !== 'settings')
 
 export async function GET(req: Request) {
-  const user = await getAuthenticatedUser(req)
-  if (!user) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  }
+  const user = await requireUser(req)
+  if (user instanceof NextResponse) return user
 
   try {
     const [settingsRes, ...collectionResults] = await Promise.all([

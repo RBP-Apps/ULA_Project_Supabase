@@ -210,29 +210,49 @@ export function sanitizeUser(dbUser: any, roleRow?: any): AuthenticatedUser {
   }
 }
 
+/** The session could not be checked because the database did not answer. This is not the same as "not signed in". */
+export class SessionCheckError extends Error {
+  constructor() {
+    super('The database could not be reached to check your login. You are still signed in. Please try again.')
+    this.name = 'SessionCheckError'
+  }
+}
+
+/** Reads a login table. No row is an answer; a failed read is not, so it is thrown and never taken for a missing user or role. */
+async function readForSession(table: 'app_users' | 'role_assignments', query: string): Promise<any[]> {
+  for (let attempt = 1; ; attempt++) {
+    const res = await dbSelect<any[]>(table, { query, limit: 1 })
+    if (!res.error && Array.isArray(res.data)) return res.data
+    console.error(`[session] ${table} could not be read (attempt ${attempt}, status ${res.status}): ${res.error || 'empty answer'}`)
+    if (attempt === 2) throw new SessionCheckError()
+  }
+}
+
+/** The signed-in user, or null when nobody is signed in. Throws SessionCheckError when the database does not answer. */
 export async function getAuthenticatedUser(req: Request): Promise<AuthenticatedUser | null> {
   const token = readCookieFromRequest(req, SESSION_COOKIE_NAME)
   const payload = verifySessionToken(token)
   if (!payload) return null
 
   const email = payload.email.toLowerCase()
-  const userRes = await dbSelect<any[]>('app_users', {
-    query: `email=eq.${encodeURIComponent(email)}`,
-    limit: 1,
-  })
-  if (userRes.error || !userRes.data || userRes.data.length === 0) return null
-
-  const dbUser = userRes.data[0]
+  const [dbUser] = await readForSession('app_users', `email=eq.${encodeURIComponent(email)}`)
+  if (!dbUser) return null
   if (payload.pv !== passwordFingerprint(String(dbUser.password_hash || ''))) return null
-  const roleRes = await dbSelect<any[]>('role_assignments', {
-    query: `id=eq.${encodeURIComponent(email)}`,
-    limit: 1,
-  })
-  const roleRow = !roleRes.error && roleRes.data?.length ? roleRes.data[0] : undefined
+  const [roleRow] = await readForSession('role_assignments', `id=eq.${encodeURIComponent(email)}`)
   const authUser = sanitizeUser(dbUser, roleRow)
 
   if (!authUser.active) return null
   return authUser
+}
+
+/** For API routes: the signed-in user, or the answer to send back (401 not signed in, 503 could not be checked). */
+export async function requireUser(req: Request): Promise<AuthenticatedUser | NextResponse> {
+  try {
+    return (await getAuthenticatedUser(req)) || NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  } catch (e) {
+    if (e instanceof SessionCheckError) return NextResponse.json({ error: e.message }, { status: 503 })
+    throw e
+  }
 }
 
 // ---------------- RBAC Authorization ----------------

@@ -79,7 +79,10 @@ export async function POST(req: Request) {
       query: `id=eq.${encodeURIComponent(email)}`,
       limit: 1,
     })
-    const roleRow = !roleRes.error && roleRes.data?.length ? roleRes.data[0] : undefined
+    if (roleRes.error) {
+      return NextResponse.json({ error: `Database connection error: ${roleRes.error}` }, { status: 503 })
+    }
+    const roleRow = roleRes.data?.[0]
     const user = sanitizeUser(matchedDbUser, roleRow)
 
     if (!user.active) {

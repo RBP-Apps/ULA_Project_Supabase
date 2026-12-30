@@ -80,10 +80,12 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
   const reviewing = b.survey.status === 'Submitted'
   const blanks = pendingDetails(b)
   const details = Object.fromEntries(Object.entries({ name: fill.name?.trim(), address: fill.address?.trim(), sanctionedKw: fill.sanctionedKw }).filter(([k, v]) => v && !b[k as keyof Beneficiary])) as typeof fill
-  const requirements = surveyRequirements({ ...b, ...details, survey: s })
+  const requirements = surveyRequirements({ ...b, ...details, survey: s }, lot)
   const orderError = editable ? workOrderAcceptError(workOrders.find((w) => w.id === b.workOrderId)) : null
-  const missing = [...requirements.filter((r) => !r.done).map((r) => r.label), ...(orderError ? [orderError] : [])]
-  const errors = surveyErrors(s)
+  const missing = requirements.filter((r) => !r.done).map((r) => r.label)
+  // The work order is not one of the survey items: it is shown on its own and never counted with them
+  const blocked = [...missing, ...(orderError ? [orderError] : [])]
+  const errors = surveyErrors(s, undefined, lot?.allotmentDate)
   const invalid = firstError(errors)
   const due = lot ? addDays(lot.allotmentDate, settings.sla.surveyDays) : ''
   const isOverdue = Boolean(due && s.status !== 'Accepted' && today() > due)
@@ -140,12 +142,12 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
 
   const submit = () => {
     if (invalid) return toast(invalid, 'error')
-    if (missing.length) return toast(`Cannot submit survey: ${missing.join(', ')}`, 'error')
+    if (blocked.length) return toast(`Cannot submit survey: ${blocked.join(', ')}`, 'error')
     if (persist({ ...s, surveyor: s.surveyor || user, status: 'Submitted', submittedAt: nowIso(), returnReason: undefined }, 'Survey submitted for review')) onClose()
   }
 
   const accept = () => {
-    const gate = surveyGate(b)
+    const gate = surveyGate(b, lot)
     if (gate.length) return toast(`Cannot accept survey: ${gate.join(', ')}`, 'error')
     const next: SurveyData = { ...b.survey, status: 'Accepted', acceptedAt: nowIso(), cspdclReview: b.survey.feasible === 'No' && b.survey.existingRts !== 'Yes' ? 'Pending' : b.survey.cspdclReview }
     const msg =
@@ -191,7 +193,7 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
               <button type="button" className="outline-btn" onClick={saveDraft}>
                 <Save className="w-4 h-4" /> Save draft
               </button>
-              <button type="button" className="primary-btn" onClick={submit} disabled={missing.length > 0} title={missing.length ? `${missing.length} item(s) still pending` : undefined}>
+              <button type="button" className="primary-btn" onClick={submit} disabled={blocked.length > 0} title={missing.length ? `${missing.length} item(s) still pending` : orderError || undefined}>
                 <Send className="w-4 h-4" /> Submit survey
               </button>
             </>
@@ -227,7 +229,14 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
           {today() > due ? ' This survey is past the tender limit.' : ''}
         </NoteBanner>
       )}
-      {editable && <GateBox missing={missing} title={`${requirements.length - missing.length} of ${requirements.length} survey items completed — ${missing.length} pending`} okText={`All ${requirements.length} survey items captured — ready to submit`} />}
+      {orderError && (
+        <div className="gate-box">
+          <strong>
+            <AlertTriangle className="w-4 h-4" /> {orderError}
+          </strong>
+        </div>
+      )}
+      {editable && <GateBox missing={missing} title={`${requirements.length - missing.length} of ${requirements.length} survey items completed — ${missing.length} pending`} okText={`All ${requirements.length} survey items captured${orderError ? '' : ' — ready to submit'}`} />}
       {reviewing && <NoteBanner>Submitted {fmtDateTime(s.submittedAt)} by {s.surveyor || 'surveyor'}. Review photos and details, then accept or return.</NoteBanner>}
 
       {editable && blanks.length > 0 && (
@@ -243,7 +252,7 @@ export function SurveyFormModal({ id, onClose }: { id: string; onClose: () => vo
 
       <FormSection title="Site assessment" icon={ClipboardCheck}>
         <div className="form-grid">
-          <DateField label="Survey date" value={s.surveyDate} max={indiaToday()} error={editable ? errors.surveyDate : undefined} onChange={(v) => set('surveyDate', v)} disabled={!editable} />
+          <DateField label="Survey date" value={s.surveyDate} min={lot?.allotmentDate || undefined} max={indiaToday()} error={editable ? errors.surveyDate : undefined} onChange={(v) => set('surveyDate', v)} disabled={!editable} />
           <TextField label="Surveyor" value={s.surveyor} placeholder={user} onChange={(v) => set('surveyor', v)} disabled={!editable} />
           <DynamicSelect category="roof_type" label="Roof type" value={s.roofType} onChange={(v) => set('roofType', v)} disabled={!editable} />
           <NumberField label="Usable roof area (sq m)" min={0} error={editable ? errors.usableArea : undefined} value={s.usableArea} onChange={(v) => set('usableArea', v)} disabled={!editable} hint={b.sanctionedKw ? `Typically ~10 sq m per kW → ${b.sanctionedKw * 10} sq m` : undefined} />

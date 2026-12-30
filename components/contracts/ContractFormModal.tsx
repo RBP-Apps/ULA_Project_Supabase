@@ -606,8 +606,10 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
                 <input
                   type="date"
                   value={form.loaDate}
+                  max={today}
                   onChange={(e) => setField('loaDate', e.target.value)}
                 />
+                {fieldError('loaDate')}
               </label>
 
               <label className="field">
@@ -626,6 +628,7 @@ export function ContractFormModal({ initial, onClose, onSave }: ContractFormModa
                   type="date"
                   value={form.loaAcceptanceDate}
                   min={form.loaDate || undefined}
+                  max={today}
                   onChange={(e) => setField('loaAcceptanceDate', e.target.value)}
                 />
                 {loaDateError && (

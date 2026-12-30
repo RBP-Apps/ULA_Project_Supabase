@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { storageDelete, storageDownload, storageUpload } from '@/lib/server/supabase'
 import { FIELD_PHOTO_FOLDER } from '@/lib/ula/rules'
-import { getAuthenticatedUser } from '@/lib/server/auth'
+import { requireUser } from '@/lib/server/auth'
 import { mayOpenFile, ownerFolder, ownsFile } from '@/lib/server/file-links'
 
 const MAX_BYTES = 15 * 1024 * 1024 // 15 MB
@@ -10,8 +10,8 @@ const MAX_BYTES = 15 * 1024 * 1024 // 15 MB
 const isPrivateChatPath = (p: string) => p.split('/').filter((s) => s && s !== '.')[0]?.toLowerCase() === 'ai-chat'
 
 export async function POST(req: Request) {
-  const user = await getAuthenticatedUser(req)
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const user = await requireUser(req)
+  if (user instanceof NextResponse) return user
 
   try {
     const formData = await req.formData()
@@ -66,8 +66,8 @@ export async function POST(req: Request) {
 }
 
 export async function GET(req: Request) {
-  const user = await getAuthenticatedUser(req)
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const user = await requireUser(req)
+  if (user instanceof NextResponse) return user
 
   const url = new URL(req.url)
   const storagePath = url.searchParams.get('path') || ''
@@ -99,8 +99,8 @@ export async function GET(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  const user = await getAuthenticatedUser(req)
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const user = await requireUser(req)
+  if (user instanceof NextResponse) return user
 
   const url = new URL(req.url)
   const storagePath = url.searchParams.get('path') || ''

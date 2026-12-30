@@ -89,21 +89,22 @@ export async function uniqueIdError(rawRecords: Record<string, any>[], hideOwner
 
 /** Rules every save must pass, whichever screen or tool sent it. Returns the reason, or null. */
 export async function validateBeneficiaries(rows: Record<string, any>[], stored: Map<string, any>, hideOwner: boolean): Promise<string | null> {
+  const lots = await dbSelect<any[]>('lots', { select: 'id,lot_no,district,allotment_date' })
+  if (lots.error) return lots.error
+  const lotById = new Map((lots.data || []).map((l) => [String(l.id), l]))
   for (const r of rows) {
     const status = r.survey?.status
     const before = stored.get(String(r.id))
     if ((status === 'Submitted' || status === 'Accepted') && before?.survey?.status !== status) {
-      const missing = surveyGate(fromDatabaseRecord<Beneficiary>(r))
+      const missing = surveyGate(fromDatabaseRecord<Beneficiary>(r), { allotmentDate: lotById.get(String(r.lot_id))?.allotment_date || '' })
       if (missing.length) return `The survey of ${r.name || r.app_no} is incomplete: ${missing.join(', ')}.`
     }
     const early = stageOrderError(before ? fromDatabaseRecord<Beneficiary>(before) : undefined, fromDatabaseRecord<Beneficiary>(r))
     if (early) return `${r.name || r.app_no}: ${early}`
   }
 
-  const lots = await dbSelect<any[]>('lots', { select: 'id,lot_no,district' })
   const others = await dbSelectAll('beneficiaries')
-  if (lots.error || others.error) return lots.error || others.error
-  const lotById = new Map((lots.data || []).map((l) => [String(l.id), l]))
+  if (others.error) return others.error
   const incomingIds = new Set(rows.map((r) => String(r.id)))
   const bpOwner = new Map<string, string>()
   const serialOwner = new Map<string, string>()

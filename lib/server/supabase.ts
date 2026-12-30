@@ -37,6 +37,9 @@ function parseCount(range: string | null): number | null {
   return Number.isFinite(n) ? n : null
 }
 
+/** 401 from Supabase is about the server's own key. Passed on, it would read as "the user is not signed in". */
+const upstreamStatus = (status: number) => (status === 401 ? 503 : status)
+
 async function parseResponse<T>(res: Response): Promise<DbResult<T>> {
   const text = await res.text()
   if (!res.ok) {
@@ -47,7 +50,7 @@ async function parseResponse<T>(res: Response): Promise<DbResult<T>> {
     } catch {
       if (text) message = text.slice(0, 300)
     }
-    return { data: null, error: message, status: res.status }
+    return { data: null, error: message, status: upstreamStatus(res.status) }
   }
   if (!text) {
     return { data: null, error: null, status: res.status, count: parseCount(res.headers.get('content-range')) }
@@ -90,9 +93,11 @@ export async function dbSelect<T = any[]>(
       headers,
       cache: 'no-store',
     })
-    return parseResponse<T>(res)
+    return await parseResponse<T>(res)
   } catch (e: any) {
-    return { data: null, error: e?.message || 'Could not connect to database.', status: 503 }
+    // "fetch failed" alone says nothing: the code (ECONNRESET, ETIMEDOUT...) is the cause
+    const code = e?.cause?.code ? ` (${e.cause.code})` : ''
+    return { data: null, error: `${e?.message || 'Could not connect to database.'}${code}`, status: 503 }
   }
 }
 
@@ -105,7 +110,7 @@ export async function dbInsert<T = any>(table: string, payload: Record<string, a
       body: JSON.stringify(payload),
       cache: 'no-store',
     })
-    return parseResponse<T>(res)
+    return await parseResponse<T>(res)
   } catch (e: any) {
     return { data: null, error: e?.message || 'Could not connect to database.', status: 503 }
   }
@@ -125,7 +130,7 @@ export async function dbUpsert<T = any>(
       body: JSON.stringify(payload),
       cache: 'no-store',
     })
-    return parseResponse<T>(res)
+    return await parseResponse<T>(res)
   } catch (e: any) {
     return { data: null, error: e?.message || 'Could not connect to database.', status: 503 }
   }
@@ -144,7 +149,7 @@ export async function dbUpdate<T = any>(
       body: JSON.stringify(patch),
       cache: 'no-store',
     })
-    return parseResponse<T>(res)
+    return await parseResponse<T>(res)
   } catch (e: any) {
     return { data: null, error: e?.message || 'Could not connect to database.', status: 503 }
   }
@@ -158,7 +163,7 @@ export async function dbDelete<T = any>(table: string, filterQuery: string): Pro
       headers: authHeaders({ Prefer: 'return=representation' }),
       cache: 'no-store',
     })
-    return parseResponse<T>(res)
+    return await parseResponse<T>(res)
   } catch (e: any) {
     return { data: null, error: e?.message || 'Could not connect to database.', status: 503 }
   }
@@ -173,7 +178,7 @@ export async function dbRpc<T = any>(fn: string, args: Record<string, any>): Pro
       body: JSON.stringify(args),
       cache: 'no-store',
     })
-    return parseResponse<T>(res)
+    return await parseResponse<T>(res)
   } catch (e: any) {
     return { data: null, error: e?.message || 'Could not connect to database.', status: 503 }
   }

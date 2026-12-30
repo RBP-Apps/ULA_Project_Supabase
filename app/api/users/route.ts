@@ -7,7 +7,7 @@ import { isAdminTitle } from '@/lib/permissions'
 import {
   canManageUsers,
   computeIsAdmin,
-  getAuthenticatedUser,
+  requireUser,
   hashPassword,
   sanitizeUser,
   type AuthenticatedUser,
@@ -26,8 +26,8 @@ function rankError(actor: AuthenticatedUser, target: Target): string | null {
 }
 
 export async function GET(req: Request) {
-  const user = await getAuthenticatedUser(req)
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const user = await requireUser(req)
+  if (user instanceof NextResponse) return user
   if (!canManageUsers(user)) {
     return NextResponse.json({ error: 'Permission denied.' }, { status: 403 })
   }
@@ -52,8 +52,8 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const actor = await getAuthenticatedUser(req)
-  if (!actor) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const actor = await requireUser(req)
+  if (actor instanceof NextResponse) return actor
   if (!canManageUsers(actor)) {
     return NextResponse.json({ error: 'Permission denied.' }, { status: 403 })
   }
@@ -191,8 +191,8 @@ export async function POST(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  const actor = await getAuthenticatedUser(req)
-  if (!actor) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const actor = await requireUser(req)
+  if (actor instanceof NextResponse) return actor
   if (!canManageUsers(actor)) {
     return NextResponse.json({ error: 'Permission denied.' }, { status: 403 })
   }
