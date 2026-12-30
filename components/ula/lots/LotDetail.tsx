@@ -30,6 +30,7 @@ import {
   confirmAction,
   toast,
   useUserName,
+  useUserId,
   NoteBanner,
   Modal,
   TextArea,
@@ -50,7 +51,7 @@ import {
   useDispatches,
   useWorkOrders,
 } from '@/lib/ula/data'
-import { patchAsync, removeAsync, upsertAsync, newId, logActivity } from '@/lib/ula/storage'
+import { decideCorrection, patchAsync, removeAsync, logActivity } from '@/lib/ula/storage'
 import { useAuth } from '@/lib/auth-context'
 import {
   ldLabel,
@@ -67,10 +68,9 @@ import {
   fmtInrShort,
   nowIso,
   downloadCsv,
-  blankBeneficiary,
   type Stage,
 } from '@/lib/ula/workflow'
-import { lotLockWarnings } from '@/lib/ula/rules'
+import { lotLockWarnings, ownRecordError } from '@/lib/ula/rules'
 import type { Beneficiary, Lot, LotCorrectionRequest } from '@/lib/ula/types'
 
 const STAGE_COLORS: Partial<Record<Stage, string>> = {
@@ -99,6 +99,7 @@ export function LotDetail({ lot }: { lot: Lot }) {
   const wos = useWorkOrders()
   const settings = useSettings()
   const user = useUserName()
+  const userId = useUserId()
   const [q, setQ] = useState('')
   const [stage, setStage] = useState<Stage | ''>('')
   const [view, setView] = useState<string | null>(null)
@@ -210,6 +211,8 @@ export function LotDetail({ lot }: { lot: Lot }) {
     }
   }
 
+  const ownRequest = (r: LotCorrectionRequest) => ownRecordError(r.requestedById || (r.requestedBy === user ? userId : undefined), userId, 'correction request')
+
   const reviewCorrection = async (reqItem: LotCorrectionRequest, decision: 'Approved' | 'Rejected') => {
     if (!canApproveCorrections) return
     if (
@@ -219,54 +222,9 @@ export function LotDetail({ lot }: { lot: Lot }) {
     )
       return
 
-    if (decision === 'Approved') {
-      if (reqItem.type === 'add') {
-        const fc = reqItem.fieldChanges
-        const newBen = blankBeneficiary({
-          id: newId('BEN'),
-          lotId: lot.id,
-          appNo: fc.appNo?.newValue || '',
-          name: fc.name?.newValue || '',
-          mobile: fc.mobile?.newValue || '',
-          consumerNo: fc.consumerNo?.newValue || '',
-          sanctionedKw: Number(fc.sanctionedKw?.newValue || 0),
-          address: fc.address?.newValue || '',
-          district: fc.district?.newValue || lot.district,
-          division: fc.division?.newValue || lot.division,
-          subDivision: fc.subDivision?.newValue || '',
-          aeName: fc.aeName?.newValue || '',
-        })
-        const okAdd = await upsertAsync('beneficiaries', newBen)
-        if (!okAdd) return
-      } else if (reqItem.type === 'edit' && reqItem.beneficiaryId) {
-        const existing = all.find((x) => x.id === reqItem.beneficiaryId)
-        if (existing) {
-          const updated: Beneficiary = { ...existing, updatedAt: nowIso() }
-          for (const [k, v] of Object.entries(reqItem.fieldChanges)) {
-            if (k === 'sanctionedKw') {
-              updated.sanctionedKw = Number(v.newValue) || updated.sanctionedKw
-            } else {
-              ;(updated as any)[k] = v.newValue
-            }
-          }
-          const okEdit = await upsertAsync('beneficiaries', updated)
-          if (!okEdit) return
-        }
-      }
-    }
-
-    const ok = await patchAsync<Lot>('lots', lot.id, (l) => ({
-      ...l,
-      correctionRequests: (l.correctionRequests || []).map((r) =>
-        r.id === reqItem.id
-          ? { ...r, status: decision, reviewedBy: user, reviewedAt: nowIso() }
-          : r
-      ),
-    }))
-    if (ok) {
-      toast(`Correction request ${decision.toLowerCase()}.`, 'success')
-      logActivity(user, 'Lot', lot.id, `Correction request ${reqItem.id} ${decision} (${reqItem.beneficiaryLabel})`)
-    }
+    const error = await decideCorrection(lot.id, reqItem.id, decision === 'Approved')
+    if (error) toast(error, 'error')
+    else toast(`Correction request ${decision.toLowerCase()}.`, 'success')
   }
 
   const exportCsv = () =>
@@ -352,11 +310,9 @@ export function LotDetail({ lot }: { lot: Lot }) {
           <button type="button" className="outline-btn" onClick={() => setEditLot(true)}>
             <Pencil className="w-3.5 h-3.5" /> Edit lot
           </button>
-          {(!lot.listLocked || canApproveCorrections) && (
-            <button type="button" className="outline-btn" onClick={() => setImporting(true)}>
-              <Upload className="w-3.5 h-3.5" /> Import Excel/CSV
-            </button>
-          )}
+          <button type="button" className="outline-btn" onClick={() => setImporting(true)} disabled={lot.listLocked} title={lot.listLocked ? 'The list is locked. Use "Request addition".' : ''}>
+            <Upload className="w-3.5 h-3.5" /> Import Excel/CSV
+          </button>
           {!lot.listLocked ? (
             <button
               type="button"
@@ -367,7 +323,7 @@ export function LotDetail({ lot }: { lot: Lot }) {
             >
               <Lock className="w-3.5 h-3.5" /> Lock list
             </button>
-          ) : !canApproveCorrections ? (
+          ) : (
             <button
               type="button"
               className="outline-btn"
@@ -376,7 +332,7 @@ export function LotDetail({ lot }: { lot: Lot }) {
             >
               <ShieldAlert className="w-3.5 h-3.5" /> Request addition
             </button>
-          ) : null}
+          )}
         </div>
       </div>
 
@@ -421,9 +377,10 @@ export function LotDetail({ lot }: { lot: Lot }) {
         <MiniStat
           label="Commissioning due"
           value={fmtDate(summary.dueDate)}
-          hint={lot.feasibilityReportDate ? 'Report date + 25 days' : 'Provisional: D0 + 30'}
+          hint={lot.feasibilityReportDate ? `Report date + ${settings.sla.commissionDaysAfterReport} days (LD runs from here)` : `Provisional: D0 + ${settings.sla.surveyDays + settings.sla.commissionDaysAfterReport} (LD runs from here)`}
           tone={summary.overdue ? 'bad' : summary.daysLeft <= 5 ? 'warn' : undefined}
         />
+        <MiniStat label="One month from allotment" value={fmtDate(summary.monthDueDate)} hint="Does not move with the report" />
         <MiniStat
           label="Active sites / kW"
           value={`${summary.activeSites} / ${summary.kw}`}
@@ -599,7 +556,8 @@ export function LotDetail({ lot }: { lot: Lot }) {
                           <button
                             type="button"
                             className="action-icon-btn"
-                            title="Approve correction"
+                            title={ownRequest(req) || 'Approve correction'}
+                            disabled={Boolean(ownRequest(req))}
                             onClick={() => void reviewCorrection(req, 'Approved')}
                           >
                             <CheckCircle2 className="w-4 h-4 text-emerald-600" />
@@ -645,7 +603,7 @@ export function LotDetail({ lot }: { lot: Lot }) {
             <button type="button" className="outline-btn" onClick={exportCsv} disabled={!list.length}>
               <Download className="w-3.5 h-3.5" /> CSV
             </button>
-            {(!lot.listLocked || canApproveCorrections) && (
+            {!lot.listLocked && (
               <button type="button" className="outline-btn" onClick={() => setEditBen({})}>
                 <Plus className="w-3.5 h-3.5" /> Add one
               </button>
@@ -785,13 +743,12 @@ export function LotDetail({ lot }: { lot: Lot }) {
         )}
       </section>
 
-      {importing && (!lot.listLocked || canApproveCorrections) && <BeneficiaryImport lot={lot} onClose={() => setImporting(false)} />}
+      {importing && !lot.listLocked && <BeneficiaryImport lot={lot} onClose={() => setImporting(false)} />}
       {editBen && (
         <BeneficiaryFormModal
           lot={lot}
           initial={editBen.ben}
           requestCorrectionMode={Boolean(editBen.correction)}
-          canBypassLock={canApproveCorrections}
           onClose={() => setEditBen(null)}
         />
       )}

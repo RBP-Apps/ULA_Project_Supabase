@@ -105,6 +105,8 @@ export interface LotCorrectionRequest {
   fieldChanges: Record<string, { oldValue: string; newValue: string }>
   reason: string
   requestedBy: string
+  /** Login that asked. Written by the server only. */
+  requestedById?: string
   requestedAt: string
   status: 'Pending' | 'Approved' | 'Rejected'
   reviewedBy?: string
@@ -193,6 +195,9 @@ export interface DesignData {
   approvedBy: string
   approvedAt?: string
   remarks: string
+  /** Logins that prepared this design. Written by the server only. */
+  byIds?: string[]
+  approvedById?: string
 }
 
 export interface InstallationData {
@@ -393,6 +398,7 @@ export interface StockCount {
   remarks: string
   status: 'Pending approval' | 'Approved' | 'Rejected'
   countedBy: string
+  countedById?: string
   decidedBy: string
   decidedAt: string
   decisionRemarks: string
@@ -430,6 +436,8 @@ export interface Dispatch {
   receivedAt?: string
   remarks: string
   createdAt?: string
+  /** Logins that made or edited the plan. Written by the server only. */
+  makerIds?: string[]
 }
 
 // ---------- Docket, payment ----------
@@ -495,6 +503,8 @@ export interface IpBill {
   paymentRef: string
   remarks: string
   createdAt?: string
+  /** Logins that made, edited or submitted the bill. Written by the server only. */
+  makerIds?: string[]
 }
 
 // ---------- CMC & monitoring ----------

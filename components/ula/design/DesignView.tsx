@@ -25,6 +25,7 @@ import {
   toast,
   confirmAction,
   useUserName,
+  useUserId,
   SerialBadge,
   RegDateCell,
 } from '../ui'
@@ -33,6 +34,7 @@ import { DynamicSelect } from '../DynamicSelect'
 import { QueueFilters, applyQueueFilter, EMPTY_FILTER } from '../survey/QueueFilters'
 import { useBeneficiaries, useLots, useIps, useIpMap, useLotMap, useContractSerial, updateBeneficiary, updateBeneficiaries } from '@/lib/ula/data'
 import { designGate, stageOf, STRUCTURE_TYPES, useSettings, addDays, daysBetween, today, fmtDate, fmtDateTime, nowIso } from '@/lib/ula/workflow'
+import { ownRecordError } from '@/lib/ula/rules'
 import type { Beneficiary, DesignData } from '@/lib/ula/types'
 
 const TABS = ['To design', 'Awaiting approval', 'Approved'] as const
@@ -48,6 +50,7 @@ export function DesignView() {
   const ipMap = useIpMap()
   const settings = useSettings()
   const user = useUserName()
+  const userId = useUserId()
   const [tab, setTab] = useState<Tab>('To design')
   const [filter, setFilter] = useState(EMPTY_FILTER)
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -105,8 +108,11 @@ export function DesignView() {
   }
 
   const bulkApprove = () => {
-    const ready = selectedBens.filter((b) => b.design.status === 'Submitted' && designGate(b).length === 0)
-    if (!ready.length) return toast('No selected design is ready for approval', 'error')
+    const complete = selectedBens.filter((b) => b.design.status === 'Submitted' && designGate(b).length === 0)
+    const ready = complete.filter((b) => !ownRecordError(b.design.byIds, userId, 'design'))
+    if (!complete.length) return toast('No selected design is ready for approval', 'error')
+    if (!ready.length) return toast('You made the selected designs, so they must be approved from another login.', 'error')
+    if (ready.length < complete.length) toast(`${complete.length - ready.length} design(s) made by you are left out. They need another login.`, 'error')
     if (!confirmAction(`Approve ${ready.length} simulation report(s) as Engineer-in-Charge (${user})? Approved sites become eligible for dispatch.`)) return
     const at = nowIso()
     if (reportSave(updateBeneficiaries(ready.map((b) => b.id), (b) => ({ ...b, design: { ...b.design, status: 'Approved', approvedBy: user, approvedAt: at } }), user, 'Design and simulation approved'), `${ready.length} design(s) approved`))
@@ -265,6 +271,7 @@ function DesignFormModal({ id, onClose }: { id: string; onClose: () => void }) {
   const all = useBeneficiaries()
   const lotMap = useLotMap()
   const user = useUserName()
+  const userId = useUserId()
   const b = all.find((x) => x.id === id)
   const [d, setD] = useState<DesignData | null>(b ? { ...b.design, structureType: b.design.structureType || b.survey.structureType } : null)
 
@@ -277,6 +284,7 @@ function DesignFormModal({ id, onClose }: { id: string; onClose: () => void }) {
   }
   const editable = d.status === 'Pending' || d.status === 'Rejected'
   const reviewing = b.design.status === 'Submitted'
+  const own = reviewing ? ownRecordError(b.design.byIds, userId, 'design') : null
   const missing = designGate({ ...b, design: d })
   const set = <K extends keyof DesignData>(k: K, v: DesignData[K]) => setD((x) => (x ? { ...x, [k]: v } : x))
   const canReopen = b.design.status === 'Approved' && !b.dispatchId
@@ -342,7 +350,7 @@ function DesignFormModal({ id, onClose }: { id: string; onClose: () => void }) {
               <button type="button" className="danger-btn" onClick={reject}>
                 <XCircle className="w-4 h-4" /> Reject
               </button>
-              <button type="button" className="primary-btn" onClick={approve}>
+              <button type="button" className="primary-btn" onClick={approve} disabled={Boolean(own)} title={own || ''}>
                 <CheckCircle2 className="w-4 h-4" /> Approve (Engineer-in-Charge)
               </button>
             </>
@@ -367,6 +375,7 @@ function DesignFormModal({ id, onClose }: { id: string; onClose: () => void }) {
           Approved by {d.approvedBy} on {fmtDateTime(d.approvedAt)}. This site is cleared for dispatch.
         </NoteBanner>
       )}
+      {own && <NoteBanner>{own}</NoteBanner>}
       {editable && <GateBox missing={missing} okText="Design complete — ready to submit" />}
       <FormSection title="Layout and structure" icon={Layers}>
         <div className="form-grid">

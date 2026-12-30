@@ -5,12 +5,12 @@
 
 import React, { useMemo, useState } from 'react'
 import { ArrowLeftRight, CheckCircle2, ClipboardCheck, Plus, Save, Trash2, Undo2, XCircle } from 'lucide-react'
-import { Modal, NumberField, DateField, SelectField, TextField, TextArea, EmptyBlock, NoteBanner, Chip, usePaged, Pager, toast } from '../ui'
+import { Modal, NumberField, DateField, SelectField, TextField, TextArea, EmptyBlock, NoteBanner, Chip, usePaged, Pager, toast, useUserId, useUserName } from '../ui'
 import { useDispatches, useIps, useItems, useStockCounts, useStockMoves, useStockReturns, useStockTransfers, useWarehouses } from '@/lib/ula/data'
 import { newId, stockAction } from '@/lib/ula/storage'
 import { fmtDate, fmtDateTime, indiaToday } from '@/lib/ula/workflow'
 import type { StockCount, StockMove, StockTransfer } from '@/lib/ula/types'
-import { normalVehicleNo, stockDateError, vehicleNoError } from '@/lib/ula/rules'
+import { normalVehicleNo, ownRecordError, stockDateError, vehicleNoError } from '@/lib/ula/rules'
 import { useStockRights } from '../users/roles'
 import { returnableFromIp, stockBalance } from './stock'
 import { isManualEntry } from '@/lib/permissions'
@@ -490,6 +490,9 @@ function CountReviewModal({ count, onClose }: { count: StockCount; onClose: () =
   const rights = useStockRights()
   const { saving, run } = useSave(onClose)
   const [remarks, setRemarks] = useState('')
+  const userId = useUserId()
+  const user = useUserName()
+  const own = ownRecordError(count.countedById || (count.countedBy === user ? userId : undefined), userId, 'stock count')
   const pending = count.status === 'Pending approval' && rights.can('count_decide')
   const decide = (approve: boolean) => {
     if (!approve && !remarks.trim()) return toast('Give the reason for rejecting the count', 'error')
@@ -513,7 +516,7 @@ function CountReviewModal({ count, onClose }: { count: StockCount; onClose: () =
               <button type="button" className="outline-btn" disabled={saving} onClick={() => decide(false)}>
                 <XCircle className="w-4 h-4" /> Reject
               </button>
-              <button type="button" className="primary-btn" disabled={saving} onClick={() => decide(true)}>
+              <button type="button" className="primary-btn" disabled={saving || Boolean(own)} title={own || ''} onClick={() => decide(true)}>
                 <CheckCircle2 className="w-4 h-4" /> {saving ? 'Saving…' : 'Approve and correct stock'}
               </button>
             </>

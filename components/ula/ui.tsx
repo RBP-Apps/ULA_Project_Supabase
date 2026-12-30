@@ -4,6 +4,7 @@
 
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
+import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import {
   X,
@@ -33,7 +34,7 @@ import { fmtDateTime } from '@/lib/ula/workflow'
 import { onMutationError, useCollection, writesConfirmed } from '@/lib/ula/storage'
 import { useAuth } from '@/lib/auth-context'
 import { CameraCapture, type PhotoPlace } from './CameraCapture'
-import { getAllowedTabsForPage } from '@/lib/permissions'
+import { getAllowedTabsForPage, isTabPermitted } from '@/lib/permissions'
 
 // ---------------- toasts ----------------
 
@@ -278,6 +279,11 @@ export function confirmAction(message: string) {
   return typeof window !== 'undefined' && window.confirm(message)
 }
 
+/** Login id of the signed-in user, as the server stamps it on records. */
+export function useUserId(): string | undefined {
+  return useAuth().user?.id
+}
+
 export function useUserName() {
   const { user } = useAuth()
   return user?.name || 'Unknown user'
@@ -493,6 +499,18 @@ export function NoteBanner({ children }: { children: React.ReactNode }) {
       <Info className="w-4 h-4 shrink-0 mt-px" />
       <div>{children}</div>
     </div>
+  )
+}
+
+/** Link to a tab of Settings, or a plain text for someone who cannot open Settings. */
+export function SettingsLink({ tab }: { tab: 'General & SLA' | 'Areas' }) {
+  const { user } = useAuth()
+  const allowed = useAllowedPages()
+  if (!isTabPermitted('/settings', tab, allowed, user?.isAdmin)) return <>Ask the Director to set it in Settings › {tab}.</>
+  return (
+    <Link href={`/settings?tab=${encodeURIComponent(tab)}`} className="underline font-semibold">
+      Open Settings › {tab}
+    </Link>
   )
 }
 

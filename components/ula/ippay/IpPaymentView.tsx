@@ -23,6 +23,7 @@ import {
   reportSave,
   confirmAction,
   useUserName,
+  useUserId,
   SerialBadge,
   RegDateCell,
   RegDateRangeFilter,
@@ -33,6 +34,7 @@ import { DynamicSelect } from '../DynamicSelect'
 import { useBeneficiaries, useIps, useIpMap, useLotMap, useContractSerial } from '@/lib/ula/data'
 import { useCollection, upsert, patch, remove, newId, nextNumber, logActivity, getAll } from '@/lib/ula/storage'
 import { stageOf, fmtDate, fmtInr, fmtInrShort, today, nowIso, daysBetween, downloadCsv } from '@/lib/ula/workflow'
+import { ipBillErrors, ipBillGross, ipPaymentError, firstError, ownRecordError } from '@/lib/ula/rules'
 import type { IpBill, Beneficiary, InstallationPartner } from '@/lib/ula/types'
 
 const TABS = ['Bills', 'Eligible sites'] as const
@@ -59,6 +61,7 @@ export function IpPaymentView() {
     return (first ? cSerial.forLot(first.lotId) : undefined) || bill.serialNo
   }
   const user = useUserName()
+  const userId = useUserId()
   const [tab, setTab] = useState<Tab>('Bills')
   const [q, setQ] = useState('')
   const [ipF, setIpF] = useState('')
@@ -255,7 +258,7 @@ export function IpPaymentView() {
                               )}
                               {b.status === 'Submitted' && (
                                 <>
-                                  <button type="button" className="action-icon-btn" title="Approve" onClick={() => approve(b)}>
+                                  <button type="button" className="action-icon-btn" title={ownRecordError(b.makerIds, userId, 'IP bill') || 'Approve'} disabled={Boolean(ownRecordError(b.makerIds, userId, 'IP bill'))} onClick={() => approve(b)}>
                                     <CheckCircle2 className="w-3.5 h-3.5" />
                                   </button>
                                   <button type="button" className="action-icon-btn danger" title="Reject" onClick={() => setAct({ bill: b, kind: 'reject' })}>
@@ -350,8 +353,8 @@ function BillActionModal({
       if (!reason.trim()) return toast('Reason is required', 'error')
       onDone(bill, (x) => ({ ...x, status: 'Rejected', remarks: `Rejected: ${reason.trim()}` }), 'Bill rejected', `Rejected — ${reason.trim()}`)
     } else {
-      if (!ref.trim()) return toast('Payment reference (UTR / cheque) is required', 'error')
-      if (!date || date > today()) return toast('Payment date must be today or earlier', 'error')
+      const bad = ipPaymentError(ref, date)
+      if (bad) return toast(bad, 'error')
       onDone(bill, (x) => ({ ...x, status: 'Paid', paymentRef: ref.trim(), paidAt: new Date(`${date}T12:00:00`).toISOString() }), 'Payment recorded', `Paid ${fmtInr(billNet(bill))}, ref ${ref.trim()}`)
     }
     onClose()
@@ -413,7 +416,7 @@ function IpBillModal({ initial, onClose }: { initial?: IpBill; onClose: () => vo
   const taken = billedSiteIds(bills, b.id)
   const candidates = bens.filter((x) => x.ipId === b.ipId && ((stageOf(x) === 'Commissioned' && x.qc.status === 'Passed' && !taken.has(x.id)) || b.beneficiaryIds.includes(x.id)))
   const selected = bens.filter((x) => b.beneficiaryIds.includes(x.id))
-  const gross = readOnly ? b.gross : Math.round(selected.reduce((a, x) => a + x.sanctionedKw, 0) * (ip?.ratePerKw || 0))
+  const gross = readOnly ? b.gross : ipBillGross(selected, ip?.ratePerKw || 0)
   const dedTotal = b.deductions.reduce((a, d) => a + (d.amount || 0), 0)
 
   // Suggestions from field evidence: shortage/damage at receipt and QC rejections. Amounts are entered by the user.
@@ -430,15 +433,10 @@ function IpBillModal({ initial, onClose }: { initial?: IpBill; onClose: () => vo
 
   const save = () => {
     if (readOnly) return onClose()
-    if (!b.ipId) return toast('Select the installation partner', 'error')
-    if (!ip?.ratePerKw) return toast(`${ip?.name || 'This IP'} has no rate per kW. Set it in Settings › Installation Partners.`, 'error')
-    if (!b.beneficiaryIds.length) return toast('Select at least one site', 'error')
-    if (!b.billDate || b.billDate > today()) return toast('Bill date must be today or earlier', 'error')
-    if (b.deductions.some((d) => !(d.amount > 0) || !d.note.trim())) return toast('Each deduction needs an amount > 0 and a note', 'error')
-    if (dedTotal > gross) return toast('Deductions exceed the gross bill amount', 'error')
     const billNo = b.billNo.trim() || nextNumber(getAll<IpBill>('ipBills').map((x) => x.billNo), 'IPB')
-    if (bills.some((x) => x.id !== b.id && x.billNo.toLowerCase() === billNo.toLowerCase())) return toast('Bill number already used', 'error')
     const saved: IpBill = { ...b, id: b.id || newId('IPB'), billNo, gross }
+    const bad = firstError(ipBillErrors(saved, ip, selected, bills))
+    if (bad) return toast(bad, 'error')
     if (reportSave(upsert('ipBills', saved), `${billNo} saved as draft`)) {
       logActivity(user, 'IP Bill', saved.id, `${billNo}: draft ${b.id ? 'updated' : 'created'} — ${saved.beneficiaryIds.length} sites, net ${fmtInr(gross - dedTotal)}`)
       onClose()

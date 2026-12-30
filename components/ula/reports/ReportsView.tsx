@@ -537,11 +537,12 @@ function LdReport() {
               disabled={!rows.length}
               onClick={() =>
                 downloadCsv('lots-at-risk.csv', [
-                  ['Lot', 'District', 'Due', 'Days left', 'Sites', 'Commissioned', 'Unfinished value', 'LD weeks', 'LD'],
+                  ['Lot', 'District', 'Due', 'One month from allotment', 'Days left', 'Sites', 'Commissioned', 'Unfinished value', 'LD weeks', 'LD'],
                   ...rows.map((s) => [
                     s.lot.lotNo,
                     s.lot.district,
                     s.dueDate,
+                    s.monthDueDate,
                     s.daysLeft,
                     s.activeSites,
                     s.commissioned,
@@ -565,6 +566,7 @@ function LdReport() {
                   <th>Lot No.</th>
                   <th>District</th>
                   <th>Due</th>
+                  <th>1 Month From D0</th>
                   <th>Days</th>
                   <th>Progress</th>
                   <th>Pending Sites</th>
@@ -579,6 +581,7 @@ function LdReport() {
                     <td data-label="Lot No."><strong>{s.lot.lotNo}</strong></td>
                     <td data-label="District">{s.lot.district || '—'}</td>
                     <td data-label="Due">{fmtDate(s.dueDate)}</td>
+                    <td data-label="1 Month From D0">{fmtDate(s.monthDueDate)}</td>
                     <td data-label="Days"><DaysChip days={s.daysLeft} /></td>
                     <td data-label="Progress"><ProgressBar pct={s.activeSites ? Math.round((s.commissioned / s.activeSites) * 100) : 0} /></td>
                     <td data-label="Pending Sites" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{s.activeSites - s.commissioned}</td>

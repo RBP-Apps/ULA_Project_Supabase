@@ -2,11 +2,11 @@
 
 import React, { useMemo, useState } from 'react'
 import { Printer, Save, Send, AlertTriangle, CheckCircle2, Eye } from 'lucide-react'
-import { Modal, FormSection, TextField, DateField, NumberField, TextArea, NoteBanner, Chip, ProgressBar, toast, useUserName, confirmAction } from '../ui'
+import { Modal, FormSection, TextField, DateField, NumberField, TextArea, NoteBanner, Chip, ProgressBar, toast, useUserName, confirmAction, SettingsLink } from '../ui'
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
 import { useLots, useBeneficiaries, usePurchaseOrders, useDispatches, useContracts } from '@/lib/ula/data'
 import { useCollection, upsertAsync, newId, logActivity, getAll, getById } from '@/lib/ula/storage'
-import { useSettings, fmtInr, fmtDate, today } from '@/lib/ula/workflow'
+import { emptyAreaLists, useSettings, fmtInr, fmtDate, today } from '@/lib/ula/workflow'
 import type { Docket, PaymentFollowUp, PaymentSource } from '@/lib/ula/types'
 import { lotBilling, docketHtml } from './docket-logic'
 
@@ -48,6 +48,7 @@ export function DocketModal({ lotId, onClose }: { lotId: string; onClose: () => 
 
   if (!lot || !billing) return null
   const submitted = existing?.status === 'Submitted'
+  const emptyAreas = emptyAreaLists(settings)
   const amount = Math.round(billing.summary.value)
   const gst = gstText === '' ? NaN : Number(gstText)
   const total = isFinite(gst) ? amount + (amount * gst) / 100 : NaN
@@ -194,6 +195,11 @@ export function DocketModal({ lotId, onClose }: { lotId: string; onClose: () => 
               </li>
             )}
             {billing.incomplete.length > 0 && <li>{billing.incomplete.length} site(s) with incomplete billing checklist (below)</li>}
+            {emptyAreas.length > 0 && (
+              <li>
+                Empty lists in Settings: {emptyAreas.join(', ')}. A site needs its division and sub-division before billing. <SettingsLink tab="Areas" />
+              </li>
+            )}
           </ul>
         </div>
       )}

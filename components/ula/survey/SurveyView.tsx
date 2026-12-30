@@ -29,7 +29,8 @@ import { ProcessActionButton } from '../ProcessAction'
 import { QueueFilters, applyQueueFilter, EMPTY_FILTER } from './QueueFilters'
 import { useBeneficiaries, useLots, useIps, useIpMap, useLotMap, useWorkOrders, useContractSerial, updateBeneficiary } from '@/lib/ula/data'
 import { patch, logActivity } from '@/lib/ula/storage'
-import { stageOf, useSettings, addDays, daysBetween, today, fmtDate, fmtDateTime, siteDueDate, downloadCsv, summarizeLot } from '@/lib/ula/workflow'
+import { stageOf, useSettings, addDays, daysBetween, today, fmtDate, fmtDateTime, siteDueDate, downloadCsv, monthDueDate, summarizeLot } from '@/lib/ula/workflow'
+import { feasibilityDateError } from '@/lib/ula/rules'
 import type { Beneficiary, Lot } from '@/lib/ula/types'
 
 const TABS = ['To survey', 'Awaiting review', 'CSPDCL review', 'Approved', 'Dropped', 'Lot feasibility reports'] as const
@@ -418,6 +419,7 @@ function LotReports({ lots, onMark }: { lots: Lot[]; onMark: (l: Lot) => void })
               <th>Report Sent Date</th>
               <th>Report Ref</th>
               <th>Lot Due Date</th>
+              <th>1 Month From D0</th>
               <th className="text-right sticky-action-header">Actions</th>
             </tr>
           </thead>
@@ -454,6 +456,7 @@ function LotReports({ lots, onMark }: { lots: Lot[]; onMark: (l: Lot) => void })
                   <td data-label="Report Sent Date">{lot.feasibilityReportDate ? fmtDate(lot.feasibilityReportDate) : '—'}</td>
                   <td data-label="Report Ref">{lot.feasibilityReportRef || '—'}</td>
                   <td data-label="Lot Due Date">{fmtDate(s.dueDate)}</td>
+                  <td data-label="1 Month From D0">{fmtDate(s.monthDueDate)}</td>
                   <td data-label="Actions" className="text-right sticky-action-cell">
                     <div className="row-actions">
                       <button type="button" className="outline-btn btn-sm" onClick={() => exportReport(lot)} disabled={!list.length}>
@@ -487,8 +490,8 @@ function MarkReportModal({ lot, onClose }: { lot: Lot; onClose: () => void }) {
   const [ref, setRef] = useState(lot.feasibilityReportRef || '')
   const d5 = addDays(lot.allotmentDate, settings.sla.surveyDays)
   const submit = () => {
-    if (!date) return toast('Date is required', 'error')
-    if (date < lot.allotmentDate) return toast('Report date cannot be before allotment (D0)', 'error')
+    const bad = feasibilityDateError(date, lot.allotmentDate)
+    if (bad) return toast(bad, 'error')
     if (reportSave(patch<Lot>('lots', lot.id, (l) => ({ ...l, feasibilityReportDate: date, feasibilityReportRef: ref.trim() })), `Feasibility report of ${lot.lotNo} recorded — commissioning due ${fmtDate(addDays(date, settings.sla.commissionDaysAfterReport))}`))
     {
       logActivity(user, 'Lot', lot.id, `Feasibility report sent to CSPDCL on ${date}${ref.trim() ? ` (${ref.trim()})` : ''}`)
@@ -525,7 +528,7 @@ function MarkReportModal({ lot, onClose }: { lot: Lot; onClose: () => void }) {
           </strong>
         </div>
       )}
-      {date && <NoteBanner>Lot commissioning due date becomes {fmtDate(addDays(date, settings.sla.commissionDaysAfterReport))}.</NoteBanner>}
+      {date && <NoteBanner>Lot commissioning due date becomes {fmtDate(addDays(date, settings.sla.commissionDaysAfterReport))} (report date + {settings.sla.commissionDaysAfterReport} days). One month from allotment is {fmtDate(monthDueDate(lot))}.</NoteBanner>}
     </Modal>
   )
 }

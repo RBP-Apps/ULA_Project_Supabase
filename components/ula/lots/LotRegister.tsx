@@ -75,6 +75,7 @@ export function LotRegister() {
   }
 
   const deleteLot = (lot: Lot) => {
+    if (lot.listLocked) return toast(`Lot ${lot.lotNo} cannot be deleted: its beneficiary list is locked.`, 'error')
     const list = bens.filter((b) => b.lotId === lot.id)
     const progressed = list.filter((b) => b.survey.status !== 'Pending' || b.dispatchId)
     if (progressed.length) {
@@ -92,7 +93,7 @@ export function LotRegister() {
 
   const exportCsv = () => {
     downloadCsv('lot-register.csv', [
-      ['Contract Serial No.', 'Lot Serial No.', 'Lot', 'Package', 'Letter no.', 'D0', 'D5', 'Due', 'District', 'Circle', 'Division', 'Active Sites', 'kW', 'Value', 'Commissioned', 'Status', 'Unfinished LD', 'Accrued LD'],
+      ['Contract Serial No.', 'Lot Serial No.', 'Lot', 'Package', 'Letter no.', 'D0', 'D5', 'Due', 'One month from allotment', 'District', 'Circle', 'Division', 'Active Sites', 'kW', 'Value', 'Commissioned', 'Status', 'Unfinished LD', 'Accrued LD'],
       ...sorted.map((s) => [
         cSerial(s.lot.contractId) || '',
         s.lot.serialNo || s.lot.id,
@@ -102,6 +103,7 @@ export function LotRegister() {
         s.lot.allotmentDate,
         s.d5,
         s.dueDate,
+        s.monthDueDate,
         s.lot.district,
         s.lot.circle,
         s.lot.division,
@@ -205,6 +207,7 @@ export function LotRegister() {
                     <th>Allotment Letter</th>
                     <th>D5 Report</th>
                     {header('due', 'Due Date')}
+                    <th>1 Month From D0</th>
                     <th>Days Left</th>
                     <th>Active Sites</th>
                     {header('kw', 'Capacity (kW)')}
@@ -254,6 +257,7 @@ export function LotRegister() {
                           )}
                         </td>
                         <td data-label="Due Date"><strong>{fmtDate(s.dueDate)}</strong></td>
+                        <td data-label="1 Month From D0">{fmtDate(s.monthDueDate)}</td>
                         <td data-label="Days Left"><DaysChip days={s.daysLeft} doneText={s.allCommissioned ? 'Completed' : undefined} /></td>
                         <td data-label="Active Sites" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{s.activeSites}</td>
                         <td data-label="Capacity (kW)" style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{s.kw}</td>

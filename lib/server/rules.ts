@@ -5,13 +5,21 @@ import { dbRpc, dbSelect, dbSelectAll } from './supabase'
 import { fromDatabaseRecord } from './transforms'
 import { same } from './access'
 import { lotBilling } from '@/components/ula/billing/docket-logic'
-import { dcrSource, fmtDate, installationGate, mergeSettings, photoDistanceError, photoLocationProblems, portalGate, sameDistrict } from '@/lib/ula/workflow-core'
+import { dcrSource, designGate, emptyAreaLists, fmtDate, installationGate, mergeSettings, photoDistanceError, photoLocationProblems, portalGate, sameDistrict } from '@/lib/ula/workflow-core'
 import {
+  CORRECTION_FIELDS,
+  IP_BILL_STEPS,
   areaError,
   calledInspectionDate,
   challanCodeError,
   dispatchBlockers,
   fieldPhotoError,
+  ipBillErrors,
+  ipBillGross,
+  ipPaymentError,
+  lockedFieldChanges,
+  newSiteError,
+  ownRecordError,
   normalVehicleNo,
   sameLoginError,
   vehicleNoError,
@@ -32,7 +40,7 @@ import {
   workOrderDueWarning,
 } from '@/lib/ula/rules'
 
-import type { Beneficiary, Dispatch, Lot, PurchaseOrder, Settings } from '@/lib/ula/types'
+import type { Beneficiary, Dispatch, InstallationPartner, IpBill, Lot, PurchaseOrder, Settings } from '@/lib/ula/types'
 import type { Contract } from '@/lib/types'
 
 type Row = Record<string, any>
@@ -43,6 +51,7 @@ export interface Actor {
   name: string
 }
 
+export const NEEDS_MIGRATION_3 = 'The database is not ready for this yet. Run supabase/migrations/20261230_3_approvals.sql in the Supabase SQL Editor, then try again.'
 export const NEEDS_MIGRATION_2 = 'The database is not ready for this yet. Run supabase/migrations/20261230_2_areas_and_docket.sql in the Supabase SQL Editor, then try again.'
 export const NEEDS_MIGRATION = 'The database is not ready for this yet. Run supabase/migrations/20261230_1_priority1.sql in the Supabase SQL Editor, then try again.'
 
@@ -151,6 +160,26 @@ async function checkSteps(r: Row, before: Row | undefined, actor: Actor, once: O
     if (bad) return `Photo "${slot}" ${bad}.`
   }
 
+  // Design: whoever prepares it cannot approve it, and an approval changes nothing else
+  if (r.design) {
+    const was = before?.design || {}
+    const content = ({ status: _s, byIds: _b, approvedBy: _y, approvedAt: _a, approvedById: _i, submittedAt: _t, remarks: _r, ...rest }: Row) => rest
+    const edited = !same(content(r.design), content(was))
+    if (r.design.status === 'Approved' && was.status !== 'Approved') {
+      if (was.status !== 'Submitted') return 'Only a submitted design can be approved.'
+      if (edited) return 'The design was changed during approval. Refresh the page and review it again.'
+      const own = ownRecordError(was.byIds, actor.id, 'design')
+      if (own) return own
+      const missing = designGate(rec<Beneficiary>(before)!)
+      if (missing.length) return `Design cannot be approved. Missing: ${missing.join(', ')}.`
+      r.design = { ...was, status: 'Approved', approvedBy: actor.name, approvedById: actor.id, approvedAt: new Date().toISOString() }
+    } else {
+      if (was.status === 'Approved' && r.design.status === 'Approved' && edited) return 'An approved design cannot be changed. Withdraw the approval first.'
+      const worked = before && (edited || (r.design.status === 'Submitted' && was.status !== 'Submitted'))
+      r.design = { ...r.design, byIds: worked ? withActor(was.byIds, actor) : was.byIds || [], approvedById: r.design.status === 'Approved' ? was.approvedById : undefined }
+    }
+  }
+
   // Installation: every login that changes it is remembered. QC sending it back does not count as work on it.
   if (r.installation) {
     const { status: s1, byIds: _a, ...now } = r.installation
@@ -254,7 +283,8 @@ async function checkDocket(r: Row, before: Row | undefined, once: Once): Promise
   const billing = lotBilling(rec<Lot>(lotRow)!, list<Beneficiary>(sites), list<PurchaseOrder>(pos), list<Dispatch>(dispatches), settings, undefined, rec<Contract>(contract))
   if (!billing.gateOpen) {
     const first = billing.incomplete[0]
-    return `Lot ${lotRow.lot_no} cannot be billed yet: ${billing.summary.allCommissioned && first ? `${first.b.name} (${first.b.appNo}): ${first.missing.join(', ')}` : 'not every site is commissioned'}.`
+    const empty = emptyAreaLists(settings)
+    return `Lot ${lotRow.lot_no} cannot be billed yet: ${billing.summary.allCommissioned && first ? `${first.b.name} (${first.b.appNo}): ${first.missing.join(', ')}` : 'not every site is commissioned'}.${empty.length ? ` These lists are empty in Settings › Areas: ${empty.join(', ')}.` : ''}`
   }
   if (billing.summary.unsupportedSites) return `Lot ${lotRow.lot_no} cannot be billed: ${billing.summary.unsupportedSites} site(s) have no approved rate.`
   r.invoice_amount = Math.round(billing.summary.value)
@@ -262,8 +292,125 @@ async function checkDocket(r: Row, before: Row | undefined, once: Once): Promise
   return null
 }
 
+/** Fills the logins behind a record. Before the migration the column does not exist, and nothing can be approved. */
+const makersOf = (before: Row | undefined): string[] => (Array.isArray(before?.maker_ids) ? before.maker_ids : [])
+
+/** Everything else of the stored record stays as it is while a step is decided. */
+const keepStored = (r: Row, before: Row, except: string[] = []) => {
+  for (const k of Object.keys(before)) if (!except.includes(k)) r[k] = before[k]
+}
+
+async function checkIpBill(r: Row, before: Row | undefined, actor: Actor): Promise<string | null> {
+  const now = new Date().toISOString()
+  if (!before && r.status !== 'Draft') return 'A new IP bill starts as Draft. It is then submitted, approved and paid, one step at a time.'
+  const from = before?.status as IpBill['status'] | undefined
+  const to = r.status as IpBill['status']
+  const step = Boolean(from && to !== from)
+  if (step && !IP_BILL_STEPS[from!]?.includes(to)) return `Bill ${before!.bill_no} is ${from}. It cannot be changed to ${to}.`
+  if (from && from !== 'Draft' && !step) {
+    const changed = Object.keys(r).some((k) => !['updated_at', 'created_at', 'serial_no', 'maker_ids'].includes(k) && !same(r[k], before![k]))
+    if (changed) return `Bill ${before!.bill_no} is ${from} and can no longer be changed.`
+    keepStored(r, before!)
+    return null
+  }
+
+  if (from && from !== 'Draft') {
+    const { remarks, payment_ref, paid_at } = r
+    keepStored(r, before!)
+    r.status = to
+    if (to === 'Rejected') {
+      if (!String(remarks || '').trim() || same(remarks, before!.remarks)) return 'Give the reason for rejecting the bill.'
+      r.remarks = remarks
+      return null
+    }
+    if (to === 'Paid') {
+      const bad = ipPaymentError(payment_ref, paid_at)
+      if (bad) return bad
+      r.payment_ref = String(payment_ref).trim()
+      r.paid_at = paid_at
+      return null
+    }
+    if (!('maker_ids' in before!)) return NEEDS_MIGRATION_3
+    const own = ownRecordError(before!.maker_ids, actor.id, 'IP bill')
+    if (own) return own
+  } else {
+    Object.assign(r, { maker_ids: withActor(makersOf(before), actor), submitted_at: to === 'Submitted' ? now : null, approved_at: null, approved_by: '', paid_at: null, payment_ref: '' })
+  }
+
+  const [[ip], sites, bills] = await Promise.all([byIds('installation_partners', [r.ip_id]), byIds('beneficiaries', r.beneficiary_ids || []), readPages('ip_bills', '')])
+  const partner = rec<InstallationPartner>(ip)
+  const stored = sites.map((s) => rec<Beneficiary>(s)!)
+  // The amount comes from the rate card, whatever the browser sent. It is fixed once the bill is submitted.
+  if (to !== 'Approved') r.gross = ipBillGross(stored, partner?.ratePerKw || 0)
+  const bad = firstError(ipBillErrors(rec<IpBill>(r)!, partner, stored, bills.map((b) => rec<IpBill>(b)!)))
+  if (bad) return `Bill ${r.bill_no || ''}: ${bad}`.replace('Bill : ', '')
+  if (to === 'Approved') Object.assign(r, { approved_by: actor.name, approved_at: now })
+  return null
+}
+
+/** Requests are only added here, always as Pending. They are decided through /api/corrections. */
+async function checkCorrections(r: Row, before: Row | undefined, actor: Actor): Promise<string | null> {
+  const known: Row[] = Array.isArray(before?.correction_requests) ? before.correction_requests : []
+  const incoming: Row[] = Array.isArray(r.correction_requests) ? r.correction_requests : []
+  const added: Row[] = []
+  for (const q of incoming) {
+    const old = known.find((k) => k.id === q?.id)
+    if (old) {
+      if (old.status === 'Pending' && q.status !== 'Pending') return 'A correction request is decided only with its Approve or Reject button.'
+      continue
+    }
+    if (!before?.list_locked) return 'The list is not locked, so the site can be edited directly.'
+    if (!q?.id || q.status !== 'Pending' || !['add', 'edit'].includes(q.type)) return 'A correction request starts as Pending.'
+    if (!String(q.reason || '').trim()) return 'Give the reason for the correction.'
+    const site = q.type === 'edit' ? (await byIds('beneficiaries', [q.beneficiaryId])).find((b) => b.lot_id === r.id) : undefined
+    if (q.type === 'edit' && !site) return 'The site to correct is not in this lot.'
+    const now = rec<Row>(site) || {}
+    const fieldChanges: Row = {}
+    for (const f of CORRECTION_FIELDS as string[]) {
+      if (!q.fieldChanges?.[f]) continue
+      const oldValue = String(now[f] ?? '').trim()
+      const newValue = String(q.fieldChanges[f].newValue ?? '').trim()
+      if (oldValue !== newValue) fieldChanges[f] = { oldValue, newValue }
+    }
+    if (!Object.keys(fieldChanges).length) return 'The correction request changes nothing.'
+    added.push({
+      id: String(q.id), type: q.type, ...(site ? { beneficiaryId: site.id } : {}), fieldChanges, reason: String(q.reason).trim(), status: 'Pending',
+      beneficiaryLabel: site ? `${site.name} (${site.app_no})` : `${fieldChanges.name?.newValue || 'New site'} (${fieldChanges.appNo?.newValue || 'no application no.'})`,
+      requestedBy: actor.name, requestedById: actor.id, requestedAt: new Date().toISOString(),
+    })
+  }
+  r.correction_requests = [...added, ...known]
+  return null
+}
+
+/** A locked list takes no new sites, loses none, and keeps its official details (Sec-1 cl. 2.4). Administrators included. */
+export async function lockedListError(rows: Row[], stored: Map<string, Row>): Promise<string | null> {
+  try {
+    const lots = await byIds('lots', rows.flatMap((r) => [r.lot_id, stored.get(String(r.id))?.lot_id]))
+    const locked = new Map(lots.filter((l) => l.list_locked).map((l) => [String(l.id), String(l.lot_no)]))
+    for (const r of rows) {
+      const before = stored.get(String(r.id))
+      const label = `${r.name || 'Site'} (${r.app_no || r.id})`
+      if (!before) {
+        if (locked.has(String(r.lot_id))) return `The list of lot ${locked.get(String(r.lot_id))} is locked, so ${label} cannot be added. Use "Request addition"; it needs approval.`
+        continue
+      }
+      const moved = String(r.lot_id) !== String(before.lot_id)
+      const lotNo = locked.get(String(before.lot_id)) || (moved ? locked.get(String(r.lot_id)) : undefined)
+      if (!lotNo) continue
+      const changed = [...lockedFieldChanges(rec<Beneficiary>(before)!, rec<Beneficiary>(r)!), ...(moved ? ['lot'] : [])]
+      if (changed.length) return `The list of lot ${lotNo} is locked, so ${changed.join(', ')} of ${label} cannot be changed. Use "Request correction"; it needs approval. If you did not change it, refresh the page.`
+    }
+    return null
+  } catch (e) {
+    if (e instanceof Refused) return e.message
+    throw e
+  }
+}
+
 async function checkRow(collection: string, r: Row, before: Row | undefined, reason: string, actor: Actor, once: Once): Promise<string | null> {
   if (collection === 'dockets') return checkDocket(r, before, once)
+  if (collection === 'ipBills') return checkIpBill(r, before, actor)
 
   if (collection === 'contracts') {
     const area = await checkAreas(r, before, [['circle', 'Circle', 'circles'], ['division', 'Division', 'divisions']], once)
@@ -291,6 +438,12 @@ async function checkRow(collection: string, r: Row, before: Row | undefined, rea
   }
 
   if (collection === 'lots') {
+    if (before?.list_locked) {
+      if (!r.list_locked) return `The list of lot ${before.lot_no} is locked and cannot be unlocked. Use a correction request for each change.`
+      r.locked_at = before.locked_at
+    }
+    const request = await checkCorrections(r, before, actor)
+    if (request) return request
     const newDistrict = !before || r.district !== before.district
     const datesChanged = !before || r.allotment_date !== before.allotment_date || r.contract_id !== before.contract_id
     const locking = Boolean(r.list_locked) && !before?.list_locked
@@ -333,6 +486,8 @@ async function checkRow(collection: string, r: Row, before: Row | undefined, rea
 
   if (collection === 'beneficiaries') {
     const label = `${r.name || 'Site'} (${r.app_no || r.id})`
+    const started = before ? null : newSiteError(rec<Beneficiary>(r)!)
+    if (started) return `${label}: ${started}.`
     if (!before || String(r.mobile || '') !== String(before.mobile || '')) {
       const bad = mobileError(String(r.mobile || ''))
       if (bad) return `${label}: ${bad}`
@@ -369,7 +524,26 @@ async function checkRow(collection: string, r: Row, before: Row | undefined, rea
         return `Dispatch ${r.dispatch_no} is not fully received: ${sites.length - open.length} of ${sites.length} sites acknowledged${open.length ? ` (pending: ${open.slice(0, 5).map((s) => s.app_no).join(', ')})` : ''}.`
       }
     }
+    if (!before && r.status !== 'Planned') return 'A new dispatch plan starts as Planned and must be approved.'
+    const next: Record<string, string> = { Planned: 'Approved', Approved: 'Dispatched', Dispatched: 'Received' }
+    if (before && r.status !== before.status && next[before.status] !== r.status) return `Dispatch ${before.dispatch_no} is ${before.status}. It cannot be changed to ${r.status}. Refresh the page.`
     const approving = r.status === 'Approved' && before?.status !== 'Approved'
+    // Whoever plans a vehicle cannot approve it, and an approved plan stays as it was approved
+    if (approving) {
+      if (!('maker_ids' in before!)) return NEEDS_MIGRATION_3
+      const own = ownRecordError(before!.maker_ids, actor.id, 'dispatch plan')
+      if (own) return own
+      keepStored(r, before!)
+      Object.assign(r, { status: 'Approved', approved_by: actor.name, approved_at: new Date().toISOString() })
+    } else {
+      const edited = !before || ['dispatch_no', 'lot_id', 'ip_id', 'warehouse_id', 'cluster', 'route', 'beneficiary_ids', 'planned_date'].some((k) => !same(r[k], before[k]))
+      if (before && before.status !== 'Planned' && edited) return `Dispatch ${before.dispatch_no} is ${before.status}, so its plan can no longer be changed.`
+      if (edited) r.maker_ids = withActor(makersOf(before), actor)
+      else if ('maker_ids' in before!) r.maker_ids = before!.maker_ids
+      else delete r.maker_ids
+      r.approved_by = before?.approved_by || ''
+      r.approved_at = before?.approved_at || null
+    }
     const leaving = r.status === 'Dispatched' && before?.status !== 'Dispatched'
     if (approving || leaving) {
       if (leaving && before?.status !== 'Approved') return 'Only an approved dispatch plan can be dispatched.'

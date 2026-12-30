@@ -17,7 +17,7 @@ import {
 import { useBeneficiaries, useContracts } from '@/lib/ula/data'
 import { patchAsync, upsertAsync, newId, logActivity } from '@/lib/ula/storage'
 import { ALLOWED_KW, blankBeneficiary, bpNumberError, sameDistrict, getApprovedRateForKw, nowIso, useSettings } from '@/lib/ula/workflow'
-import { areaOptions, mobileError } from '@/lib/ula/rules'
+import { CORRECTION_FIELDS, areaOptions, mobileError } from '@/lib/ula/rules'
 import type { Beneficiary, DistrictShareRecord, Lot, LotCorrectionRequest } from '@/lib/ula/types'
 
 const DS_STATUS_OPTS = ['Pending', 'Partial', 'Received', 'Not Applicable'] as const
@@ -33,13 +33,11 @@ export function BeneficiaryFormModal({
   initial,
   onClose,
   requestCorrectionMode = false,
-  canBypassLock = false,
 }: {
   lot: Lot
   initial?: Beneficiary
   onClose: () => void
   requestCorrectionMode?: boolean
-  canBypassLock?: boolean
 }) {
   const all = useBeneficiaries()
   const contracts = useContracts()
@@ -97,7 +95,7 @@ export function BeneficiaryFormModal({
     if (saving) return
     const e: Record<string, string> = {}
 
-    if (lot.listLocked && !isEditing && !requestCorrectionMode && !canBypassLock) {
+    if (lot.listLocked && !isEditing && !requestCorrectionMode) {
       toast(
         'This beneficiary list is locked (Sec-1 cl. 2.4). Submit a Correction Request for authorized approval instead.',
         'error'
@@ -143,20 +141,7 @@ export function BeneficiaryFormModal({
       // Authorized Correction Request flow on locked lots
       if (submittingCorrection) {
         const changes: LotCorrectionRequest['fieldChanges'] = {}
-        const trackFields: (keyof Beneficiary)[] = [
-          'appNo',
-          'name',
-          'mobile',
-          'consumerNo',
-          'sanctionedKw',
-          'address',
-          'district',
-          'division',
-          'subDivision',
-          'block',
-          'aeName',
-        ]
-        for (const f of trackFields) {
+        for (const f of CORRECTION_FIELDS) {
           const oldVal = String(initial?.[f] ?? '')
           const newVal = String(b[f] ?? '')
           if (!isEditing || oldVal !== newVal) {
@@ -263,12 +248,6 @@ export function BeneficiaryFormModal({
           The beneficiary list for this lot is locked (Sec-1 cl. 2.4). Identity fields are protected; you can update administrative mapping and government District Share below, or use <strong>Request Correction</strong> for identity changes.
         </NoteBanner>
       )}
-      {lot.listLocked && !isEditing && canBypassLock && !submittingCorrection && (
-        <NoteBanner>
-          <Lock className="w-3.5 h-3.5 inline mr-1" />
-          Existing beneficiaries in this lot remain <strong>locked</strong>. As an authorized Admin / Director / Project Head, you can add a new beneficiary directly (recorded in audit log).
-        </NoteBanner>
-      )}
       {submittingCorrection && (
         <NoteBanner>
           <Lock className="w-3.5 h-3.5 inline mr-1" />
@@ -341,11 +320,11 @@ export function BeneficiaryFormModal({
 
       <FormSection title="Administrative mapping">
         <div className="form-grid">
-          <SelectField label="District" required value={b.district} options={Array.from(new Set([lot.district.trim(), ...settings.districts].filter(Boolean)))} onChange={(v) => set('district', v)} error={errors.district} />
+          <SelectField label="District" required value={b.district} options={Array.from(new Set([lot.district.trim(), ...settings.districts].filter(Boolean)))} onChange={(v) => set('district', v)} error={errors.district} disabled={locked} />
           <SelectField label="Division" value={b.division} options={Array.from(new Set([...areaOptions(settings.divisions, initial?.division), ...areaOptions([], lot.division)]))} onChange={(v) => set('division', v)} hint={settings.divisions.length ? undefined : 'Add divisions in Settings › Areas first'} />
           <SelectField label="Sub-division" value={b.subDivision} options={areaOptions(settings.subDivisions, initial?.subDivision)} onChange={(v) => set('subDivision', v)} hint={settings.subDivisions.length ? undefined : 'Add sub-divisions in Settings › Areas first'} />
           <SelectField label="Block" value={b.block || ''} options={areaOptions(settings.blocks, initial?.block)} onChange={(v) => set('block', v)} hint={settings.blocks.length ? undefined : 'Add blocks in Settings › Areas first'} />
-          <SelectField label="Consumer consent" value={b.survey.consent || 'Pending'} options={['Pending', 'Accepted', 'Refused']} onChange={(v) => set('survey', { ...b.survey, consent: (v || 'Pending') as Beneficiary['survey']['consent'] })} hint="Must be Accepted before dispatch" />
+          {!submittingCorrection && <SelectField label="Consumer consent" value={b.survey.consent || 'Pending'} options={['Pending', 'Accepted', 'Refused']} onChange={(v) => set('survey', { ...b.survey, consent: (v || 'Pending') as Beneficiary['survey']['consent'] })} hint="Must be Accepted before dispatch" />}
           <TextField label="AE name" value={b.aeName} onChange={(v) => set('aeName', v)} />
         </div>
       </FormSection>

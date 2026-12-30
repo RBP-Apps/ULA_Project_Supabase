@@ -195,17 +195,41 @@ export function getById<T extends { id: string }>(c: CollectionName, id: string)
 
 // ---------------- Backend API helpers ----------------
 
+// A background reload that started before a save still carries the old record. It must not replace the
+// saved one, so a reload skips every collection that was written while it was on its way.
+const writeCount = new Map<CollectionName, number>()
+const openWrites = new Map<CollectionName, number>()
+const countOf = (c: CollectionName) => writeCount.get(c) || 0
+
+async function duringWrite<R>(c: CollectionName, write: () => Promise<R>): Promise<R> {
+  openWrites.set(c, (openWrites.get(c) || 0) + 1)
+  try {
+    return await write()
+  } finally {
+    openWrites.set(c, (openWrites.get(c) || 1) - 1)
+    writeCount.set(c, countOf(c) + 1)
+  }
+}
+
+const isStale = (c: CollectionName, countAtStart: number) => countOf(c) !== countAtStart || (openWrites.get(c) || 0) > 0
+
+/** Shows what the server stored: it fills in amounts, names and login ids itself. */
+function takeSaved<T extends { id: string }>(c: CollectionName, saved: T[] | undefined) {
+  const byId = new Map((saved || []).filter((r) => r?.id).map((r) => [r.id, r]))
+  if (byId.size) setMemoryKey(COLLECTIONS[c], getAll<T>(c).map((r) => byId.get(r.id) || r))
+}
+
 async function apiUpsert<T extends { id: string }>(
   c: CollectionName,
   record: T
 ): Promise<{ ok: boolean; data?: T; error?: string }> {
   try {
-    const res = await fetch(`/api/data/${encodeURIComponent(c)}`, {
+    const res = await duringWrite(c, () => fetch(`/api/data/${encodeURIComponent(c)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
       body: JSON.stringify({ record }),
-    })
+    }))
     const json = await res.json().catch(() => ({}))
     if (!res.ok) {
       return { ok: false, error: json.error || `Save failed (HTTP ${res.status})` }
@@ -222,12 +246,12 @@ async function apiUpsertMany<T extends { id: string }>(
 ): Promise<{ ok: boolean; data?: T[]; error?: string }> {
   if (records.length === 0) return { ok: true, data: [] }
   try {
-    const res = await fetch(`/api/data/${encodeURIComponent(c)}`, {
+    const res = await duringWrite(c, () => fetch(`/api/data/${encodeURIComponent(c)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
       body: JSON.stringify({ records }),
-    })
+    }))
     const json = await res.json().catch(() => ({}))
     if (!res.ok) {
       return { ok: false, error: json.error || `Batch save failed (HTTP ${res.status})` }
@@ -240,10 +264,10 @@ async function apiUpsertMany<T extends { id: string }>(
 
 async function apiDelete(c: CollectionName, id: string): Promise<{ ok: boolean; error?: string }> {
   try {
-    const res = await fetch(`/api/data/${encodeURIComponent(c)}?id=${encodeURIComponent(id)}`, {
+    const res = await duringWrite(c, () => fetch(`/api/data/${encodeURIComponent(c)}?id=${encodeURIComponent(id)}`, {
       method: 'DELETE',
       credentials: 'include',
-    })
+    }))
     const json = await res.json().catch(() => ({}))
     if (!res.ok) {
       return { ok: false, error: json.error || `Delete failed (HTTP ${res.status})` }
@@ -289,13 +313,7 @@ export function upsert<T extends { id: string }>(c: CollectionName, record: T): 
       reportMutationError(res.error || `Failed to save ${c} record to database.`)
       void refreshCollection(c)
     } else {
-      if (res.data && res.data.id) {
-        const cur = getAll<T>(c)
-        setMemoryKey(
-          COLLECTIONS[c],
-          cur.map((r) => (r.id === res.data!.id ? res.data! : r))
-        )
-      }
+      takeSaved(c, res.data && [res.data])
       broadcastRefresh(c)
     }
     return res.ok
@@ -338,6 +356,7 @@ export function upsertMany<T extends { id: string }>(c: CollectionName, records:
       reportMutationError(res.error || `Failed to batch save ${c} to database.`)
       void refreshCollection(c)
     } else {
+      takeSaved(c, res.data)
       broadcastRefresh(c)
     }
     return res.ok
@@ -379,6 +398,7 @@ export function patch<T extends { id: string }>(c: CollectionName, id: string, f
       reportMutationError(res.error || `Failed to update ${c} record in database.`)
       void refreshCollection(c)
     } else {
+      takeSaved(c, res.data && [res.data])
       broadcastRefresh(c)
     }
     return res.ok
@@ -417,6 +437,7 @@ export function patchMany<T extends { id: string }>(c: CollectionName, ids: stri
         reportMutationError(res.error || `Failed to update ${c} records in database.`)
         void refreshCollection(c)
       } else {
+        takeSaved(c, res.data)
         broadcastRefresh(c)
       }
       return res.ok
@@ -521,6 +542,23 @@ export async function stockAction(action: string, payload: Record<string, unknow
 
 // ---------------- IDs & React Hooks ----------------
 
+/** Decides a correction request of a locked list. The server applies it and writes the log. */
+export async function decideCorrection(lotId: string, requestId: string, approve: boolean): Promise<string | null> {
+  try {
+    const res = await fetch('/api/corrections', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ lotId, requestId, approve }),
+    })
+    const json = await res.json().catch(() => ({}))
+    await Promise.all([refreshCollection('lots'), refreshCollection('beneficiaries'), refreshCollection('activity')])
+    return res.ok ? null : json.error || 'The request could not be decided.'
+  } catch {
+    return 'Could not reach the server. Try again.'
+  }
+}
+
 export function newId(prefix: string) {
   const rand = Math.random().toString(36).slice(2, 7).toUpperCase()
   return `${prefix}-${Date.now().toString(36).toUpperCase()}${rand}`
@@ -613,6 +651,7 @@ export async function refreshSettings(): Promise<boolean> {
 
 export async function refreshCollection(c: CollectionName): Promise<boolean> {
   if (typeof window === 'undefined') return false
+  const started = countOf(c)
   try {
     const res = await fetch(`/api/data/${encodeURIComponent(c)}`, {
       credentials: 'include',
@@ -621,7 +660,7 @@ export async function refreshCollection(c: CollectionName): Promise<boolean> {
     if (!res.ok) return false
     const json = await res.json()
     if (Array.isArray(json.data)) {
-      setMemoryKey(COLLECTIONS[c], json.data)
+      if (!isStale(c, started)) setMemoryKey(COLLECTIONS[c], json.data)
       return true
     }
     return false
@@ -637,6 +676,7 @@ export async function syncWithSupabase(force = false): Promise<boolean> {
 
   dbStatus = { ...dbStatus, isSyncing: true }
   emit()
+  const started = new Map(writeCount)
 
   const task = (async () => {
     try {
@@ -669,7 +709,7 @@ export async function syncWithSupabase(force = false): Promise<boolean> {
       }
       if (json.collections && typeof json.collections === 'object') {
         for (const c of Object.keys(COLLECTIONS) as CollectionName[]) {
-          if (Array.isArray(json.collections[c])) {
+          if (Array.isArray(json.collections[c]) && !isStale(c, started.get(c) || 0)) {
             memoryStore.set(COLLECTIONS[c], json.collections[c])
           }
         }

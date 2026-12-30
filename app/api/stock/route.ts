@@ -3,7 +3,8 @@ import { STOCK_ACTION_ROLES, STOCK_ENTRY_ROLES, isManualEntry } from '@/lib/perm
 import { getAuthenticatedUser, type AuthenticatedUser } from '@/lib/server/auth'
 import { dbDelete, dbInsert, dbRpc, dbSelect, dbUpsert } from '@/lib/server/supabase'
 import { fromDatabaseRecord } from '@/lib/server/transforms'
-import { normalVehicleNo, stockDateError, vehicleNoError } from '@/lib/ula/rules'
+import { normalVehicleNo, ownRecordError, stockDateError, vehicleNoError } from '@/lib/ula/rules'
+import { NEEDS_MIGRATION_3 } from '@/lib/server/rules'
 
 // Stock actions (test report point 6). Each one runs as a single database transaction, and the
 // activity log is written only after the database has accepted it: here, or by the database itself
@@ -141,7 +142,16 @@ export async function POST(req: Request) {
       if (badVehicle) return fail(badVehicle, 422)
       payload.vehicleNo = normalVehicleNo(text(payload.vehicleNo))
     }
-    const res = await dbRpc<Row>(def.fn, { p: { ...payload, by: user.name } })
+    if (action === 'count_decide' && payload.approve) {
+      const count = await dbSelect<Row[]>('stock_counts', { query: `id=eq.${encodeURIComponent(text(payload.id))}`, limit: 1 })
+      if (count.error) return fail(plain(count.error), count.status || 503)
+      const c = count.data?.[0]
+      if (c && !('counted_by_id' in c)) return fail(NEEDS_MIGRATION_3, 400)
+      // A count from before the ids were kept is compared by name; the database checks the same again
+      const own = c && (ownRecordError(c.counted_by_id, user.id, 'stock count') || (!c.counted_by_id && c.counted_by === user.name ? ownRecordError(user.id, user.id, 'stock count') : null))
+      if (own) return fail(own, 422)
+    }
+    const res = await dbRpc<Row>(def.fn, { p: { ...payload, by: user.name, byId: user.id } })
     if (res.error || !res.data) return fail(plain(res.error || 'The database did not confirm the save.'), res.status >= 500 ? res.status : 422)
     row = res.data
   } else {

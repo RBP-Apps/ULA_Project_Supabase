@@ -4,11 +4,10 @@ import {
   canReadCollection,
   getAuthenticatedUser,
 } from '@/lib/server/auth'
-import { ALLOWED_KW, bpNumberError, sameDistrict, stageOrderError, surveyGate } from '@/lib/ula/workflow-core'
-import type { Beneficiary } from '@/lib/ula/types'
+import { uniqueIdError, validateBeneficiaries } from '@/lib/server/beneficiary-checks'
 import { withPrivateFileLinks } from '@/lib/server/transforms'
 import { isManualEntry } from '@/lib/permissions'
-import { NEEDS_MIGRATION, NEEDS_MIGRATION_2, applyRules } from '@/lib/server/rules'
+import { NEEDS_MIGRATION, NEEDS_MIGRATION_2, NEEDS_MIGRATION_3, applyRules, lockedListError } from '@/lib/server/rules'
 import { stockDateError } from '@/lib/ula/rules'
 import { hasForeignFile, signFileLinks, stripFileSignatures } from '@/lib/server/file-links'
 import { authoriseWrite, scopeForUser, writableColumns } from '@/lib/server/access'
@@ -66,66 +65,6 @@ function normalizeRowFromDb(collection: string, row: Record<string, any>): Recor
 
 /** Field logins see only their own sites, so another site's consumer is not named to them. */
 const hidesOwner = (role?: string) => role === 'IP (Installation Partner)' || role === 'Godown Incharge'
-
-/** Rules every save must pass, whichever screen or tool sent it. Returns the reason, or null. */
-async function validateRows(collection: string, rows: Record<string, any>[], stored: Map<string, any>, hideOwner: boolean): Promise<string | null> {
-  if (collection !== 'beneficiaries') return null
-
-  for (const r of rows) {
-    const status = r.survey?.status
-    const before = stored.get(String(r.id))
-    if ((status === 'Submitted' || status === 'Accepted') && before?.survey?.status !== status) {
-      const missing = surveyGate(normalizeRowFromDb('beneficiaries', r) as Beneficiary)
-      if (missing.length) return `The survey of ${r.name || r.app_no} is incomplete: ${missing.join(', ')}.`
-    }
-    const early = stageOrderError(before ? (normalizeRowFromDb('beneficiaries', before) as Beneficiary) : undefined, normalizeRowFromDb('beneficiaries', r) as Beneficiary)
-    if (early) return `${r.name || r.app_no}: ${early}`
-  }
-
-  const lots = await dbSelect<any[]>('lots', { select: 'id,lot_no,district' })
-  const others = await dbSelectAll('beneficiaries')
-  if (lots.error || others.error) return lots.error || others.error
-  const lotById = new Map((lots.data || []).map((l) => [String(l.id), l]))
-  const incomingIds = new Set(rows.map((r) => String(r.id)))
-  const bpOwner = new Map<string, string>()
-  const serialOwner = new Map<string, string>()
-  const shown = (owner?: string) => (hideOwner ? 'another site' : owner)
-  const label = (r: any) => `${r.name || 'site'} (${r.app_no || r.id})`
-  const serials = (r: any): string[] => [...(r.module_serials || []), r.inverter_serial].map((x) => String(x || '').trim().toUpperCase()).filter(Boolean)
-  for (const o of others.data || []) {
-    if (incomingIds.has(String(o.id))) continue
-    if (o.consumer_no) bpOwner.set(String(o.consumer_no).trim().toUpperCase(), label(o))
-    for (const x of serials(o)) serialOwner.set(x, label(o))
-  }
-
-  for (const r of rows) {
-    const before = stored.get(String(r.id))
-    const bp = String(r.consumer_no || '').trim()
-    // Old records with wrong values stay editable; a new or changed value must be right
-    if (!before || bp !== String(before.consumer_no || '').trim()) {
-      const bad = bpNumberError(bp)
-      if (bad) return `${label(r)}: ${bad}`
-      const owner = bpOwner.get(bp.toUpperCase())
-      if (owner) return `Duplicate consumer (BP) number "${bp}" already exists on ${shown(owner)}.`
-    }
-    if (bp) bpOwner.set(bp.toUpperCase(), label(r))
-    if ((!before || Number(r.sanctioned_kw) !== Number(before.sanctioned_kw)) && !ALLOWED_KW.includes(Number(r.sanctioned_kw))) {
-      return `${label(r)}: only ${ALLOWED_KW.join(' kW and ')} kW systems are allowed in this project.`
-    }
-    const lot = lotById.get(String(r.lot_id))
-    if (lot && (!before || r.district !== before.district || r.lot_id !== before.lot_id) && !sameDistrict(r.district, lot.district)) {
-      return `${label(r)}: district "${r.district}" is not the district of lot ${lot.lot_no} (${lot.district}).`
-    }
-    const old = new Set(before ? serials(before) : [])
-    const own = serials(r)
-    for (const x of own) {
-      if (!old.has(x) && serialOwner.has(x)) return `Duplicate serial "${x}" is already registered on ${shown(serialOwner.get(x))}. Module and inverter serials cannot repeat.`
-      serialOwner.set(x, label(r))
-    }
-    if (new Set(own).size !== own.length && own.some((x) => !old.has(x))) return `${label(r)}: the same serial is entered twice.`
-  }
-  return null
-}
 
 export async function GET(
   req: Request,
@@ -271,153 +210,9 @@ export async function POST(
     }
   }
 
-  // Server-side uniqueness validation for beneficiary PM Surya Ghar Application No., Data Logger ID & M2M SIM Number
-  // + Locked beneficiary list protection (Sec-1 cl. 2.4)
   if (collection === 'beneficiaries') {
-    const [existingRes, lotsRes] = await Promise.all([
-      dbSelect<any[]>('beneficiaries', {
-        select: 'id,lot_id,name,app_no,mobile,consumer_no,sanctioned_kw,address,installation',
-      }),
-      dbSelect<any[]>('lots', { select: 'id,lot_no,list_locked' }),
-    ])
-
-    const lockedLots = new Map<string, string>()
-    if (!lotsRes.error && Array.isArray(lotsRes.data)) {
-      for (const l of lotsRes.data) {
-        if (l.list_locked) lockedLots.set(String(l.id), String(l.lot_no || l.id))
-      }
-    }
-
-    const existingById = new Map<string, any>()
-    const appNoOwners = new Map<string, { id: string; label: string; lotId: string }>()
-    const ownLogger = new Map<string, string>()
-    const ownSim = new Map<string, string>()
-    const loggerOwners = new Map<string, { id: string; label: string }>()
-    const simOwners = new Map<string, { id: string; label: string }>()
-
-    if (!existingRes.error && Array.isArray(existingRes.data)) {
-      for (const row of existingRes.data) {
-        const rid = String(row.id)
-        existingById.set(rid, row)
-        const label = `${row.name || 'Beneficiary'} (${row.app_no || row.id})`
-        const appNorm = String(row.app_no || '').trim().toLowerCase()
-        if (appNorm) appNoOwners.set(appNorm, { id: rid, label, lotId: String(row.lot_id || '') })
-        const lid = String(row.installation?.loggerId || '').trim().toUpperCase()
-        const sno = String(row.installation?.simNo || '').trim().toUpperCase()
-        if (lid) {
-          ownLogger.set(rid, lid)
-          loggerOwners.set(lid, { id: rid, label })
-        }
-        if (sno) {
-          ownSim.set(rid, sno)
-          simOwners.set(sno, { id: rid, label })
-        }
-      }
-    }
-
-    const batchAppNos = new Map<string, string>()
-    const batchLoggers = new Map<string, string>()
-    const batchSims = new Map<string, string>()
-
-    for (const rec of rawRecords) {
-      const recId = String(rec.id || '')
-      const lotId = String(rec.lotId || '')
-      const prevRow = existingById.get(recId)
-      const lockedLotNo = lockedLots.get(lotId)
-
-      // Block unauthorized additions or identity edits on a locked lot (Sec-1 cl. 2.4)
-      if (lockedLotNo && !user.isAdmin) {
-        if (!prevRow) {
-          return NextResponse.json(
-            {
-              error: `Beneficiary list for lot "${lockedLotNo}" is locked (Sec-1 cl. 2.4). Submit a Correction Request for Director / Project Head approval.`,
-            },
-            { status: 403 }
-          )
-        }
-        const identityChanged =
-          String(rec.appNo || '').trim() !== String(prevRow.app_no || '').trim() ||
-          String(rec.name || '').trim() !== String(prevRow.name || '').trim() ||
-          String(rec.mobile || '').trim() !== String(prevRow.mobile || '').trim() ||
-          String(rec.consumerNo || '').trim() !== String(prevRow.consumer_no || '').trim() ||
-          Number(rec.sanctionedKw || 0) !== Number(prevRow.sanctioned_kw || 0) ||
-          String(rec.address || '').trim() !== String(prevRow.address || '').trim()
-        if (identityChanged) {
-          return NextResponse.json(
-            {
-              error: `Identity fields of lot "${lockedLotNo}" are locked (Sec-1 cl. 2.4). Submit a Correction Request for Director / Project Head approval.`,
-            },
-            { status: 403 }
-          )
-        }
-      }
-
-      // Case-insensitive PM Surya Ghar Application Number uniqueness across ALL lots
-      const rawAppNo = String(rec.appNo || '').trim()
-      const normAppNo = rawAppNo.toLowerCase()
-      if (normAppNo) {
-        const owner = appNoOwners.get(normAppNo)
-        if (owner && owner.id !== recId) {
-          return NextResponse.json(
-            {
-              error: `Duplicate PM Surya Ghar Application Number "${rawAppNo}" already exists on ${hidesOwner(user.ulaRole) ? 'another site' : owner.label}. Application numbers must be unique across all lots.`,
-            },
-            { status: 409 }
-          )
-        }
-        if (batchAppNos.has(normAppNo) && batchAppNos.get(normAppNo) !== recId) {
-          return NextResponse.json(
-            {
-              error: `Duplicate PM Surya Ghar Application Number "${rawAppNo}" found in this import batch.`,
-            },
-            { status: 409 }
-          )
-        }
-        batchAppNos.set(normAppNo, recId)
-      }
-
-      // Data Logger ID & M2M SIM uniqueness (only when newly entered or changed)
-      const lidRaw = String(rec.installation?.loggerId || '').trim()
-      const snoRaw = String(rec.installation?.simNo || '').trim()
-      const lid = lidRaw.toUpperCase()
-      const sno = snoRaw.toUpperCase()
-
-      const loggerChanged = lid && ownLogger.get(recId) !== lid
-      if (loggerChanged) {
-        const owner = loggerOwners.get(lid)
-        if (owner && owner.id !== recId) {
-          return NextResponse.json(
-            { error: `Duplicate Data Logger ID "${lidRaw}" is already registered on ${hidesOwner(user.ulaRole) ? 'another site' : owner.label}. Each site must have a unique Data Logger ID.` },
-            { status: 409 }
-          )
-        }
-        if (batchLoggers.has(lid) && batchLoggers.get(lid) !== recId) {
-          return NextResponse.json(
-            { error: `Duplicate Data Logger ID "${lidRaw}" found in this batch. Each site must have a unique Data Logger ID.` },
-            { status: 409 }
-          )
-        }
-        batchLoggers.set(lid, recId)
-      }
-
-      const simChanged = sno && ownSim.get(recId) !== sno
-      if (simChanged) {
-        const owner = simOwners.get(sno)
-        if (owner && owner.id !== recId) {
-          return NextResponse.json(
-            { error: `Duplicate M2M SIM number "${snoRaw}" is already registered on ${hidesOwner(user.ulaRole) ? 'another site' : owner.label}. Each site must have a unique M2M SIM number.` },
-            { status: 409 }
-          )
-        }
-        if (batchSims.has(sno) && batchSims.get(sno) !== recId) {
-          return NextResponse.json(
-            { error: `Duplicate M2M SIM number "${snoRaw}" found in this batch. Each site must have a unique M2M SIM number.` },
-            { status: 409 }
-          )
-        }
-        batchSims.set(sno, recId)
-      }
-    }
+    const taken = await uniqueIdError(rawRecords, hidesOwner(user.ulaRole))
+    if (taken) return NextResponse.json({ error: taken.error }, { status: taken.status })
   }
 
   const keyCol = collection === 'items' ? 'code' : 'id'
@@ -457,9 +252,14 @@ export async function POST(
       repeated.push(posted)
       continue
     }
-    dbRows.push(checked.row)
+    // A partial record is completed with what is stored, so that a check never misses a column left out
+    dbRows.push({ ...stored.get(String(rec[keyCol] || '')), ...checked.row })
   }
-  const invalid = await validateRows(collection, dbRows, stored, hidesOwner(user.ulaRole))
+  if (collection === 'beneficiaries') {
+    const locked = await lockedListError(dbRows, stored)
+    if (locked) return NextResponse.json({ error: locked }, { status: 403 })
+  }
+  const invalid = collection === 'beneficiaries' ? await validateBeneficiaries(dbRows, stored, hidesOwner(user.ulaRole)) : null
   if (invalid) return NextResponse.json({ error: invalid }, { status: 422 })
   const refused = await applyRules(collection, dbRows, stored, { id: user.id, name: user.name }, keyCol)
   if (refused) return NextResponse.json({ error: refused }, { status: 422 })
@@ -488,6 +288,7 @@ export async function POST(
 
   if (res.error) {
     if (/collector_consent|gtp_number|drawing_number|challan_code/.test(res.error)) return NextResponse.json({ error: NEEDS_MIGRATION }, { status: 400 })
+    if (/maker_ids/.test(res.error)) return NextResponse.json({ error: NEEDS_MIGRATION_3 }, { status: 400 })
     if (/site_values|'block' column|"block"/.test(res.error)) return NextResponse.json({ error: NEEDS_MIGRATION_2 }, { status: 400 })
     if (
       collection === 'contracts' &&
@@ -587,40 +388,30 @@ export async function DELETE(
   const table = TABLE_MAP[collection]
   const idCol = collection === 'items' ? 'code' : 'id'
 
-  // Block direct deletion of beneficiaries inside a locked lot (Sec-1 cl. 2.4)
-  if (collection === 'beneficiaries' && id) {
-    const benRes = await dbSelect<any[]>('beneficiaries', {
-      query: `id=eq.${encodeURIComponent(id)}`,
-      select: 'id,lot_id,name,app_no',
-      limit: 1,
-    })
-    const lotId = benRes.data?.[0]?.lot_id
-    if (lotId) {
-      const lotRes = await dbSelect<any[]>('lots', {
-        query: `id=eq.${encodeURIComponent(String(lotId))}`,
-        select: 'id,lot_no,list_locked',
-        limit: 1,
-      })
-      if (lotRes.data?.[0]?.list_locked) {
+  const filterQuery = id
+    ? `${idCol}=eq.${encodeURIComponent(id)}`
+    : `${encodeURIComponent(camelToSnake(filterCol!))}=eq.${encodeURIComponent(filterVal!)}`
+
+  // Records that must stay, whether one or several are deleted
+  if (['beneficiaries', 'lots', 'dockets', 'ipBills'].includes(collection)) {
+    const cur = await dbSelect<any[]>(table, { query: filterQuery })
+    if (cur.error) return NextResponse.json({ error: cur.error }, { status: 503 })
+    const rows = cur.data || []
+    if (collection === 'dockets' && rows.some((d) => d.status === 'Submitted')) return NextResponse.json({ error: 'A submitted docket cannot be deleted: its invoice is with CSPDCL.' }, { status: 409 })
+    const bill = collection === 'ipBills' ? rows.find((b) => b.status !== 'Draft') : undefined
+    if (bill) return NextResponse.json({ error: `IP bill ${bill.bill_no} is ${bill.status}. Only a draft bill can be deleted.` }, { status: 409 })
+    if (collection === 'beneficiaries' || collection === 'lots') {
+      const lots = collection === 'lots' ? { data: rows, error: null } : await dbSelect<any[]>('lots', { select: 'id,lot_no,list_locked' })
+      if (lots.error) return NextResponse.json({ error: lots.error }, { status: 503 })
+      const locked = (lots.data || []).find((l) => l.list_locked && (collection === 'lots' || rows.some((b) => b.lot_id === l.id)))
+      if (locked) {
         return NextResponse.json(
-          {
-            error: `Cannot delete beneficiary from locked lot "${lotRes.data[0].lot_no || lotId}" (Sec-1 cl. 2.4). Official beneficiary list is frozen.`,
-          },
+          { error: collection === 'lots' ? `Lot ${locked.lot_no} cannot be deleted: its beneficiary list is locked.` : `The list of lot ${locked.lot_no} is locked, so its sites cannot be deleted (Sec-1 cl. 2.4).` },
           { status: 403 }
         )
       }
     }
   }
-
-  if (collection === 'dockets') {
-    const cur = await dbSelect<any[]>('dockets', { query: id ? `id=eq.${encodeURIComponent(id)}` : `${encodeURIComponent(camelToSnake(filterCol!))}=eq.${encodeURIComponent(filterVal!)}` })
-    if (cur.error) return NextResponse.json({ error: cur.error }, { status: 503 })
-    if (cur.data?.some((d) => d.status === 'Submitted')) return NextResponse.json({ error: 'A submitted docket cannot be deleted: its invoice is with CSPDCL.' }, { status: 409 })
-  }
-
-  const filterQuery = id
-    ? `${idCol}=eq.${encodeURIComponent(id)}`
-    : `${encodeURIComponent(camelToSnake(filterCol!))}=eq.${encodeURIComponent(filterVal!)}`
 
   const res = await dbDelete<any[]>(table, filterQuery)
   if (res.error) {

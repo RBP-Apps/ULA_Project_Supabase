@@ -548,12 +548,21 @@ export function photoDistanceError(b: Beneficiary, at: { lat?: number; lng?: num
   return m > limit ? `was taken ${m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${m} m`} from the survey location (limit ${limit} m)` : null
 }
 
+/** Without this limit no site can go to QC. The value is decided by management, never assumed. */
+export const photoLimitMissing = (settings?: Settings) => !(Number(settings?.sla?.photoMaxDistanceM) > 0)
+
+/** Area lists that are still empty in Settings › Areas. Billing needs a division and a sub-division on every site. */
+export function emptyAreaLists(settings: Pick<Settings, 'circles' | 'divisions' | 'subDivisions' | 'blocks'>): string[] {
+  const lists: [string, string[]][] = [['Circle', settings.circles], ['Division', settings.divisions], ['Sub-division', settings.subDivisions], ['Block', settings.blocks]]
+  return lists.filter(([, l]) => !l?.length).map(([name]) => name)
+}
+
 /** Everything about photo locations that stops a submission to QC, and QC itself. */
 export function photoLocationProblems(b: Beneficiary, settings?: Settings): string[] {
   const photos = Object.entries(b.installation?.photos || {}).filter(([, p]) => p)
   if (!photos.length) return []
   if (!surveyLocation(b)) return ['Survey photos have no GPS, so the photo location cannot be checked']
-  if (!(Number(settings?.sla?.photoMaxDistanceM) > 0)) return ['Photo distance limit is not set (Settings › General & SLA)']
+  if (photoLimitMissing(settings)) return ['Photo distance limit is not set (Settings › General & SLA)']
   return photos.flatMap(([slot, p]) => {
     const bad = photoDistanceError(b, p!, settings)
     return bad ? [`Photo "${slot}" ${bad}`] : []
@@ -699,7 +708,10 @@ export interface LotSummary {
   unsupportedSites: number
   unsupportedKwList: number[]
   d5: string
+  /** Report date + 25 days (before the report: D0 + 30). LD runs from this date. */
   dueDate: string
+  /** One month from allotment, shown beside dueDate. It does not move with the report. */
+  monthDueDate: string
   daysLeft: number
   surveyPending: number
   stageCounts: Record<Stage, number>
@@ -717,6 +729,14 @@ export interface LotSummary {
 export function lotDueDate(lot: Lot, sla: SlaConfig) {
   if (lot.feasibilityReportDate) return addDays(lot.feasibilityReportDate, sla.commissionDaysAfterReport)
   return addDays(lot.allotmentDate, sla.surveyDays + sla.commissionDaysAfterReport)
+}
+
+/** One calendar month from allotment. 31 January gives the last day of February. */
+export function monthDueDate(lot: Pick<Lot, 'allotmentDate'>): string {
+  const [y, m, d] = (lot.allotmentDate || '').slice(0, 10).split('-').map(Number)
+  if (!y || !m || !d) return ''
+  const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate()
+  return new Date(Date.UTC(y, m, Math.min(d, last))).toISOString().slice(0, 10)
 }
 
 /** Per-site due date: reviewed (non-feasible then approved) sites run 25 days from CSPDCL approval. */
@@ -822,6 +842,7 @@ export function summarizeLot(
     unsupportedKwList: Array.from(unsupportedKwSet).sort((a, b) => a - b),
     d5,
     dueDate,
+    monthDueDate: monthDueDate(lot),
     daysLeft,
     surveyPending,
     stageCounts,

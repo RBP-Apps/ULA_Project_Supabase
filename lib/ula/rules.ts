@@ -2,7 +2,7 @@
 // Pure functions over stored records (camelCase). `before` is the record already in the database:
 // an old value that breaks a rule can stay while other details are edited; a new or changed one must be right.
 
-import type { Beneficiary, InstallationPartner, ItemMaster, Lot, PurchaseOrder, Settings, SurveyData, WorkOrder } from './types'
+import type { Beneficiary, InstallationPartner, IpBill, ItemMaster, Lot, PurchaseOrder, Settings, SurveyData, WorkOrder } from './types'
 import type { BankGuaranteeRecord, Contract, InsurancePolicyRecord, Status } from '../types'
 import { addDays, daysBetween, fmtDate, indiaToday, lotDueDate, stageOf } from './workflow-core'
 
@@ -180,7 +180,40 @@ export function lotErrors(after: Lot, before: Lot | undefined, contract: Pick<Co
     const bad = districtError(after.district, districts)
     if (bad) e.district = bad
   }
+  if (after.feasibilityReportDate && (!before || day(after.feasibilityReportDate) !== day(before.feasibilityReportDate))) {
+    const bad = feasibilityDateError(after.feasibilityReportDate, after.allotmentDate)
+    if (bad) e.feasibilityReportDate = bad
+  }
   return e
+}
+
+/** The date the feasibility report was sent. It starts the 25-day clock, so it must already have happened. */
+export function feasibilityDateError(date: string, allotmentDate: string, asOf = indiaToday()): string | null {
+  if (!date) return 'Date is required'
+  if (day(date) > asOf) return 'Feasibility report date cannot be in the future'
+  return allotmentDate && day(date) < day(allotmentDate) ? 'Feasibility report date cannot be before the allotment date (D0)' : null
+}
+
+/** Official details of a site. In a locked list they change only through an approved correction request. */
+export const LOCKED_FIELDS = { appNo: 'application no.', name: 'name', mobile: 'mobile', consumerNo: 'BP no.', address: 'address', sanctionedKw: 'kW', district: 'district' } as const
+/** What a correction request may contain. */
+export const CORRECTION_FIELDS = [...Object.keys(LOCKED_FIELDS), 'division', 'subDivision', 'block', 'aeName'] as (keyof Beneficiary)[]
+
+export function lockedFieldChanges(before: Beneficiary, after: Beneficiary): string[] {
+  const text = (v: unknown) => String(v ?? '').trim()
+  return Object.entries(LOCKED_FIELDS).filter(([k]) => text(before[k as keyof Beneficiary]) !== text(after[k as keyof Beneficiary])).map(([, label]) => label)
+}
+
+/** A site enters a list without any work on it, so that no stage, QC or approval can be brought in from outside. */
+export function newSiteError(b: Beneficiary): string | null {
+  const started =
+    (b.survey?.status && b.survey.status !== 'Pending') ||
+    (b.design?.status && b.design.status !== 'Pending') ||
+    b.dispatchId || b.dispatchedAt || typeof b.received?.at === 'string' ||
+    (b.installation?.status && b.installation.status !== 'Not Started') ||
+    (b.qc?.status && b.qc.status !== 'Pending') || b.qc?.history?.length ||
+    b.portal?.uploadedAt || b.commissioning?.inspectionDate || b.commissioning?.commissionedDate
+  return started ? 'a new site must start at the survey stage' : null
 }
 
 /** 10 digits, with or without the +91 / 0 prefix. */
@@ -324,6 +357,56 @@ export function sameLoginError(b: Beneficiary, userId: string | undefined, step:
   if (b.installation?.byIds?.includes(userId)) return `You worked on the installation of this site, so ${step} must be done from another login.`
   if (step === 'commissioning' && b.portal?.byIds?.includes(userId)) return 'You did the portal upload of this site, so commissioning must be done from another login.'
   return null
+}
+
+/** Whoever made a record cannot approve it, administrators included. Records from before the ids were kept have no maker. */
+export function ownRecordError(makerIds: unknown, userId: string | undefined, what: string): string | null {
+  const ids = Array.isArray(makerIds) ? makerIds : [makerIds]
+  return userId && ids.includes(userId) ? `You made this ${what}, so it must be approved from another login.` : null
+}
+
+// ---------------- IP bills ----------------
+
+/** One step at a time. A rejected bill releases its sites; a corrected bill is raised as a new one. */
+export const IP_BILL_STEPS: Record<IpBill['status'], IpBill['status'][]> = { Draft: ['Submitted'], Submitted: ['Approved', 'Rejected'], Approved: ['Paid'], Paid: [], Rejected: [] }
+
+export const ipBillGross = (sites: Pick<Beneficiary, 'sanctionedKw'>[], ratePerKw: number) =>
+  Math.round(sites.reduce((a, x) => a + (Number(x.sanctionedKw) || 0), 0) * (Number(ratePerKw) || 0))
+
+/** `sites`: the stored records of the bill's sites. `others`: every other IP bill. */
+export function ipBillErrors(bill: IpBill, ip: InstallationPartner | undefined, sites: Beneficiary[], others: IpBill[], asOf = indiaToday()): FieldErrors {
+  const e: FieldErrors = {}
+  const ids = bill.beneficiaryIds || []
+  if (!ip) e.ipId = 'Select the installation partner'
+  else if (!(Number(ip.ratePerKw) > 0)) e.ipId = `${ip.name} has no rate per kW. Set it in Settings › Installation Partners.`
+  if (!ids.length) e.sites = 'Select at least one site'
+  else if (new Set(ids).size !== ids.length) e.sites = 'The same site is in this bill twice'
+  else {
+    const claimed = new Map(others.filter((o) => o.id !== bill.id && o.status !== 'Rejected').flatMap((o) => (o.beneficiaryIds || []).map((id) => [id, o.billNo] as const)))
+    for (const id of ids) {
+      const s = sites.find((x) => x.id === id)
+      const label = s ? `${s.name} (${s.appNo})` : id
+      if (!s) e.sites = `Site ${label} was not found`
+      else if (s.ipId !== bill.ipId) e.sites = `${label} does not belong to this installation partner`
+      else if (s.qc?.status !== 'Passed' || stageOf(s) !== 'Commissioned') e.sites = `${label} is not QC-passed and commissioned (stage: ${stageOf(s)})`
+      else if (claimed.has(id)) e.sites = `${label} is already in bill ${claimed.get(id)}`
+      if (e.sites) break
+    }
+  }
+  if (!bill.billDate) e.billDate = 'Bill date is required'
+  else if (day(bill.billDate) > asOf) e.billDate = 'Bill date cannot be in the future'
+  if (!(bill.billNo || '').trim()) e.billNo = 'Bill number is required'
+  else if (others.some((o) => o.id !== bill.id && o.billNo.trim().toLowerCase() === bill.billNo.trim().toLowerCase())) e.billNo = `Bill number ${bill.billNo} is already used`
+  const deductions = bill.deductions || []
+  if (deductions.some((d) => !(Number(d.amount) > 0) || !(d.note || '').trim())) e.deductions = 'Each deduction needs an amount above 0 and a note'
+  else if (deductions.reduce((a, d) => a + Number(d.amount), 0) > bill.gross) e.deductions = 'Deductions exceed the gross bill amount'
+  return e
+}
+
+export function ipPaymentError(ref: string, date: string, asOf = indiaToday()): string | null {
+  if (!(ref || '').trim()) return 'Payment reference (UTR / cheque) is required'
+  if (!date) return 'Payment date is required'
+  return day(date) > asOf ? 'Payment date cannot be in the future' : null
 }
 
 // ---------------- work orders ----------------

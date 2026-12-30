@@ -1,13 +1,13 @@
 'use client'
 
 import React, { useMemo, useState } from 'react'
-import { HardHat, Eye, ClipboardCheck } from 'lucide-react'
-import { PageHeader, MiniStat, Tabs, EmptyBlock, Chip, usePaged, Pager, SerialBadge, RegDateCell } from '../ui'
+import { AlertTriangle, HardHat, Eye, ClipboardCheck } from 'lucide-react'
+import { PageHeader, MiniStat, Tabs, EmptyBlock, Chip, usePaged, Pager, SerialBadge, RegDateCell, SettingsLink } from '../ui'
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
 import { InstallationForm } from './InstallationForm'
 import { QueueFilters, useQueueFilter, lastQcEvent } from './QueueFilters'
 import { useBeneficiaries, useLotMap, useIpMap, useContractSerial } from '@/lib/ula/data'
-import { stageOf, useSettings, addDays, today, fmtDate, installationGate } from '@/lib/ula/workflow'
+import { stageOf, useSettings, addDays, today, fmtDate, installationGate, photoLimitMissing } from '@/lib/ula/workflow'
 import type { Beneficiary, Lot } from '@/lib/ula/types'
 
 const TABS = ['To start', 'In progress', 'Rejected by QC', 'Submitted'] as const
@@ -74,6 +74,17 @@ export function InstallationQueue() {
         title="Installation"
         description="IP checklist per site: structure, modules, inverter, ACDB/DCDB, earthing, LA, data logger and SIM, serial re-scan, fixed geotagged photo list, signed installation report, PR reading and consumer training."
       />
+
+      {photoLimitMissing(settings) && (
+        <div className="gate-box bad" role="alert" style={{ marginBottom: 14 }}>
+          <strong>
+            <AlertTriangle className="w-4 h-4" /> No site can be submitted to QC: the photo distance limit is not set.
+          </strong>
+          <p style={{ fontSize: 12, margin: '4px 0 0' }}>
+            Management must decide the limit in metres. <SettingsLink tab="General & SLA" />
+          </p>
+        </div>
+      )}
 
       <div className="mini-stats">
         <MiniStat label="To start" value={counts['To start']} hint="Material received" onClick={() => setTab('To start')} active={tab === 'To start'} />

@@ -2,13 +2,13 @@
 
 import React, { useMemo, useState } from 'react'
 import { Plus, Save, CheckCircle2, Trash2, Pencil, Truck, Search } from 'lucide-react'
-import { Modal, TextField, DateField, SelectField, TextArea, FormSection, EmptyBlock, Chip, GateBox, NoteBanner, usePaged, Pager, confirmAction, reportSave, toast, useUserName, SerialBadge, RegDateCell } from '../ui'
+import { Modal, TextField, DateField, SelectField, TextArea, FormSection, EmptyBlock, Chip, GateBox, NoteBanner, usePaged, Pager, confirmAction, reportSave, toast, useUserName, useUserId, SerialBadge, RegDateCell } from '../ui'
 import { BeneficiaryDrawer } from '../BeneficiaryDrawer'
 import { useDispatches, useLots, useBeneficiaries, useIps, useWarehouses, useContracts, useContractSerial, updateBeneficiaries, updateBeneficiariesAsync } from '@/lib/ula/data'
 import { upsertAsync, remove, newId, nextNumber, logActivity } from '@/lib/ula/storage'
 import { stageOf, today, fmtDate, fmtDateTime, nowIso } from '@/lib/ula/workflow'
 import type { Dispatch, Lot } from '@/lib/ula/types'
-import { dispatchBlockers } from '@/lib/ula/rules'
+import { dispatchBlockers, ownRecordError } from '@/lib/ula/rules'
 
 export function useDispatchGate() {
   const contracts = useContracts()
@@ -23,6 +23,7 @@ export function PlanTab() {
   const whs = useWarehouses()
   const cSerial = useContractSerial()
   const user = useUserName()
+  const userId = useUserId()
   const gate = useDispatchGate()
   const [status, setStatus] = useState<'open' | 'all'>('open')
   const [q, setQ] = useState('')
@@ -142,7 +143,7 @@ export function PlanTab() {
                               <button type="button" className="action-icon-btn" title="Edit" onClick={() => setEdit(d)}>
                                 <Pencil className="w-3.5 h-3.5" />
                               </button>
-                              <button type="button" className="primary-btn btn-sm" onClick={() => approve(d)} disabled={g.length > 0}>
+                              <button type="button" className="primary-btn btn-sm" onClick={() => approve(d)} disabled={g.length > 0 || Boolean(ownRecordError(d.makerIds, userId, 'dispatch plan'))} title={ownRecordError(d.makerIds, userId, 'dispatch plan') || ''}>
                                 <CheckCircle2 className="w-3 h-3" /> Approve
                               </button>
                             </>
