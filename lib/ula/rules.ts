@@ -776,6 +776,37 @@ export function partnerSiteRate(kw: number, ip: Pick<InstallationPartner, 'rateP
   return system > 0 ? system : (Number(kw) || 0) * (Number(ip.ratePerKw) || 0)
 }
 
+/** Rs per unit, excl. GST: the value in the item master, otherwise the latest raised purchase order. 0 = not known. */
+export function itemValue(code: string, items: Pick<ItemMaster, 'code' | 'unitValue'>[], pos: Pick<PurchaseOrder, 'lines' | 'status' | 'raisedAt'>[]): number {
+  const own = Number(items.find((i) => i.code === code)?.unitValue)
+  if (own > 0) return own
+  let at = ''
+  let rate = 0
+  for (const p of pos) {
+    if (p.status === 'Requested' || p.status === 'Cancelled') continue
+    const line = p.lines.find((l) => l.itemCode === code && Number(l.rate) > 0)
+    if (line && (p.raisedAt || '') >= at) [at, rate] = [p.raisedAt || '', Number(line.rate)]
+  }
+  return rate
+}
+
+export interface PartnerLimit {
+  limit: number
+  held: number // Rs of material already with the partner
+  load: number // Rs of material on this vehicle
+  unpriced: string[]
+}
+
+/** Point 19: no material is issued beyond what the partner's security covers. Reaching the limit exactly is allowed. */
+export function partnerLimitError(name: string, x: PartnerLimit): string | null {
+  if (!(x.limit > 0)) return null
+  if (x.unpriced.length) return `${name} has a material limit, but the value of ${x.unpriced.join(', ')} is not known. Enter "Value per unit" in Settings > Items & BOM`
+  const total = x.held + x.load
+  return total > x.limit
+    ? `Material limit of ${name} is ${fmtInr(x.limit)}: ${fmtInr(x.held)} is already with the partner and this vehicle carries ${fmtInr(x.load)}, which is ${fmtInr(total - x.limit)} too much`
+    : null
+}
+
 export const ITEM_UNITS = ['Nos', 'Set', 'Pair', 'm', 'Roll', 'Box', 'kg', 'Litre']
 
 export function itemUnitError(unit: string): string | null {

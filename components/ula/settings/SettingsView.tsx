@@ -407,7 +407,7 @@ function IpTab() {
               <DateField label="Valid until" min={edit.agreementDate || undefined} error={errors.agreementExpiry} value={edit.agreementExpiry || ''} onChange={(v) => change({ agreementExpiry: v })} />
               <FileField label="Signed agreement" value={edit.agreementFile} onChange={(f) => change({ agreementFile: f })} />
               <TextField label="PDC details" span2 value={edit.pdcDetails || ''} onChange={(v) => change({ pdcDetails: v })} placeholder="Cheque no., bank, amount" />
-              <NumberField label="Material limit (₹)" min={0} error={errors.materialLimit} value={edit.materialLimit || NaN} onChange={(v) => change({ materialLimit: v })} hint="Shown only. Dispatch is not blocked by it" />
+              <NumberField label="Material limit (₹)" min={0} error={errors.materialLimit} value={edit.materialLimit || NaN} onChange={(v) => change({ materialLimit: v })} hint="Dispatch stops above this value of material not yet fitted and passed by QC. Blank = no limit" />
               <NumberField label="Daily target (sites)" min={0} error={errors.dailyTarget} value={edit.dailyTarget || NaN} onChange={(v) => change({ dailyTarget: v })} />
             </div>
           </FormSection>
@@ -839,6 +839,7 @@ function ItemsTab() {
             <TextField label="Name" required span2 value={editItem.name} onChange={(v) => setEditItem({ ...editItem, name: v })} />
             <SelectField label="Unit" required value={editItem.unit.trim()} options={ITEM_UNITS} onChange={(v) => setEditItem({ ...editItem, unit: v })} error={itemUnitError(editItem.unit) || undefined} />
             <CheckField label="Serial-numbered (scanned at dispatch)" checked={editItem.serialised} onChange={(c) => setEditItem({ ...editItem, serialised: c })} />
+            <NumberField label="Value per unit (₹, excl. GST)" min={0} value={editItem.unitValue || NaN} onChange={(v) => setEditItem({ ...editItem, unitValue: v })} hint="Used for the partner material limit. Blank = latest purchase order rate" />
           </div>
           {itemSerialWarning(editItem) && <NoteBanner>{itemSerialWarning(editItem)}</NoteBanner>}
         </Modal>

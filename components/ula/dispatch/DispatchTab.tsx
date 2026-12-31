@@ -1,14 +1,14 @@
 'use client'
 
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { Truck, Save, Send, Printer, Lock } from 'lucide-react'
 import { Modal, TextField, NumberField, FormSection, EmptyBlock, Chip, GateBox, NoteBanner, usePaged, Pager, confirmAction, toast, SerialBadge, RegDateCell } from '../ui'
 import { useDispatches, useLots, useBeneficiaries, useIps, useWarehouses, useBomTemplates, useItems, useStockMoves, usePurchaseOrders, useContractSerial, updateBeneficiariesAsync } from '@/lib/ula/data'
 import { upsertAsync, upsertManyAsync } from '@/lib/ula/storage'
-import { fmtDate, fmtDateTime, nowIso, indiaToday } from '@/lib/ula/workflow'
+import { fmtDate, fmtDateTime, fmtInr, nowIso, indiaToday } from '@/lib/ula/workflow'
 import type { Beneficiary, Dispatch, StockMove } from '@/lib/ula/types'
 import { bomForSites, missingKwText, moduleQtyPerSite, stockBalance } from '../material/stock'
-import { ewayBillError, invoiceRepeatError, normalVehicleNo, vehicleNoError } from '@/lib/ula/rules'
+import { ewayBillError, invoiceRepeatError, normalVehicleNo, vehicleNoError, type PartnerLimit } from '@/lib/ula/rules'
 import { useDispatchGate } from './PlanTab'
 
 export function DispatchTab() {
@@ -192,6 +192,23 @@ function DispatchModal({ dispatch, onClose }: { dispatch: Dispatch; onClose: () 
     if (have < l.qty) problems.push(`Stock: ${l.itemCode} needs ${l.qty}, warehouse has ${have}`)
   })
   const gateFail = gate(lot, dispatch.beneficiaryIds)
+
+  // The value of material with the partner needs purchase rates, so the server works it out
+  const [limit, setLimit] = useState<(PartnerLimit & { problem: string | null }) | null>(null)
+  useEffect(() => {
+    if (locked) return
+    let open = true
+    fetch(`/api/partner-limit?dispatch=${encodeURIComponent(dispatch.id)}`, { credentials: 'include', cache: 'no-store' })
+      .then(async (res) => {
+        const json = await res.json().catch(() => null)
+        if (open && res.ok && json?.data) setLimit(json.data)
+      })
+      .catch(() => undefined) // the server checks again when the vehicle is dispatched
+    return () => {
+      open = false
+    }
+  }, [dispatch.id, locked])
+  if (limit?.problem) gateFail.push(limit.problem)
 
   const applyAll = () => {
     setDrafts((d) =>
@@ -380,6 +397,11 @@ function DispatchModal({ dispatch, onClose }: { dispatch: Dispatch; onClose: () 
 
       {!locked && (
         <>
+          {limit && limit.limit > 0 && !limit.unpriced.length && (
+            <NoteBanner>
+              Partner material limit {fmtInr(limit.limit)}: {fmtInr(limit.held)} already with the partner + {fmtInr(limit.load)} on this vehicle.
+            </NoteBanner>
+          )}
           <GateBox missing={gateFail} okText="Dispatch gate clear" title="Dispatch gate closed" />
           <GateBox missing={problems} okText="All documents, serials and stock in place — ready to dispatch" title={`${problems.length} item(s) to resolve before dispatch`} />
         </>

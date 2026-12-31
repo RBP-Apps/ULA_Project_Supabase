@@ -175,6 +175,8 @@ const strip = (row: Row, keys: string[]): Row => {
 export function scopeForUser(user: AuthenticatedUser, collection: string, records: Row[], canRead: (c: string) => boolean, all: Record<string, Row[]> = {}): Row[] {
   if (user.isAdmin) return records
   if (!user.ulaRole) return []
+  // What a material costs is shown only to those who may see purchase rates
+  if (collection === 'items' && !canRead('purchaseOrders')) records = records.map((r) => strip(r, ['unitValue']))
   if (collection === 'roles') return canRead('roles') ? records : records.filter((r) => r.id === user.email)
 
   // Commercial and bank details of a partner: the Director, Billing and the partner itself

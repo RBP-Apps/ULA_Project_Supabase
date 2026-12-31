@@ -6,7 +6,7 @@ import { fromDatabaseRecord } from './transforms'
 import { same } from './access'
 import { lotBilling } from '@/components/ula/billing/docket-logic'
 import { CMC_BILL_STEPS, cmcBillBlockers, lotCmcValue, quarterBillAmount, visitErrors } from '@/components/ula/cmc/cmc-logic'
-import { bomForSites, materialReadiness, materialReadyProblems } from '@/components/ula/material/stock'
+import { bomForSites, materialReadiness, materialWithPartner, materialReadyProblems } from '@/components/ula/material/stock'
 import { paymentError } from '@/components/ula/payments/payment-logic'
 import { dcrSource, designGate, emptyAreaLists, fmtDate, installationGate, mergeSettings, photoDistanceError, photoLocationProblems, portalGate, sameDistrict, surveyDateError } from '@/lib/ula/workflow-core'
 import {
@@ -30,6 +30,7 @@ import {
   firstError,
   grnDateError,
   itemUnitError,
+  itemValue,
   lotErrors,
   lotLockWarnings,
   masterDistrict,
@@ -52,6 +53,8 @@ import {
   nameTaken,
   openingWarning,
   partnerErrors,
+  partnerLimitError,
+  type PartnerLimit,
   planDateError,
   receiptError,
   receiptText,
@@ -63,7 +66,7 @@ import {
   workOrderErrors,
 } from '@/lib/ula/rules'
 
-import type { Beneficiary, BomTemplate, CmcBill, CmcVisit, ComplaintTicket, Dispatch, HandoverRecord, InstallationPartner, IpBill, ItemMaster, Lot, MonitoringRecord, PaymentFollowUp, PurchaseOrder, Settings, StockMove, WorkOrder } from '@/lib/ula/types'
+import type { Beneficiary, BomTemplate, CmcBill, CmcVisit, ComplaintTicket, Dispatch, HandoverRecord, InstallationPartner, IpBill, ItemMaster, Lot, MonitoringRecord, PaymentFollowUp, PurchaseOrder, Settings, StockMove, StockReturn, WorkOrder } from '@/lib/ula/types'
 import type { Contract } from '@/lib/types'
 
 type Row = Record<string, any>
@@ -74,6 +77,7 @@ export interface Actor {
   name: string
 }
 
+export const NEEDS_MIGRATION_5 = 'The database is not ready for this yet. Run supabase/migrations/20261231_5_item_value.sql in the Supabase SQL Editor, then try again.'
 export const NEEDS_MIGRATION_4 = 'The database is not ready for this yet. Run supabase/migrations/20261230_4_partner_details.sql in the Supabase SQL Editor, then try again.'
 export const NEEDS_MIGRATION_3 = 'The database is not ready for this yet. Run supabase/migrations/20261230_3_approvals.sql in the Supabase SQL Editor, then try again.'
 export const NEEDS_MIGRATION_2 = 'The database is not ready for this yet. Run supabase/migrations/20261230_2_areas_and_docket.sql in the Supabase SQL Editor, then try again.'
@@ -182,6 +186,69 @@ async function dispatchReady(id: unknown, once: Once): Promise<string | null> {
   if (vehicleNoError(d.vehicle_no)) return `Dispatch ${d.dispatch_no}: ${vehicleNoError(d.vehicle_no)}.`
   if (!d.challan_no) return `Dispatch ${d.dispatch_no} has no challan number yet. Save the draft first.`
   return dispatchGate(d, once)
+}
+
+/** Rows of a table that belong to these records, read in parts so the address stays short. */
+const readFor = async (table: string, column: string, ids: string[], extra = ''): Promise<Row[]> => {
+  const parts: string[][] = []
+  for (let i = 0; i < ids.length; i += 60) parts.push(ids.slice(i, i + 60))
+  return (await Promise.all(parts.map((p) => readPages(table, `${column}=in.(${encodeURIComponent(p.map((k) => `"${k.replace(/["\\]/g, '\\$&')}"`).join(','))})${extra}`)))).flat()
+}
+
+/** Rs of material with the partner of a dispatch and on this vehicle, against its limit (point 19). */
+async function partnerLimit(d: Row, once: Once): Promise<PartnerLimit & { name: string; issued: boolean }> {
+  return once(`limit:${d.id}`, async () => {
+    const [ip] = await byIds('installation_partners', [d.ip_id])
+    if (!ip) throw new Refused('Not saved: the Installation Partner of this dispatch was not found.')
+    const limit = Number(ip.material_limit) || 0
+    const none = { name: String(ip.name || '').trim(), limit, held: 0, load: 0, unpriced: [], issued: false }
+    if (!(limit > 0)) return none
+    const sent = (await readPages('dispatches', `ip_id=eq.${encodeURIComponent(d.ip_id)}`)).map((x) => rec<Dispatch>(x)!)
+    const ids = [...new Set([...sent.map((x) => x.id), String(d.id)])]
+    const siteIds = [...new Set([...sent.flatMap((x) => x.beneficiaryIds || []), ...(d.beneficiary_ids || [])])]
+    const [sites, moves, returns, boms, items, pos] = await Promise.all([
+      readFor('beneficiaries', 'id', siteIds),
+      readFor('stock_moves', 'ref_id', ids, '&ref_type=eq.Dispatch'),
+      readPages('stock_returns', `ip_id=eq.${encodeURIComponent(d.ip_id)}`),
+      loadBoms(once),
+      loadItems(once),
+      all<PurchaseOrder>('purchase_orders'),
+    ])
+    const siteList = sites.map((x) => rec<Beneficiary>(x)!)
+    const moveList = moves.map((x) => rec<StockMove>(x)!)
+    // This vehicle counts once, as its load, also when part of its stock is already posted
+    const held = materialWithPartner(sent.filter((x) => x.id !== d.id), siteList, moveList, returns.map((x) => rec<StockReturn>(x)!), boms)
+    const own = new Set(d.beneficiary_ids || [])
+    const load = new Map(bomForSites(siteList.filter((s) => own.has(s.id)), boms).lines.map((l) => [l.itemCode, l.qty]))
+    const unpriced = new Set<string>()
+    const worth = (m: Map<string, number>) => {
+      let sum = 0
+      for (const [code, qty] of m) {
+        const value = itemValue(code, items, pos)
+        if (value > 0) sum += qty * value
+        else if (qty > 0) unpriced.add(code)
+      }
+      return sum
+    }
+    return { ...none, held: worth(held), load: worth(load), unpriced: [...unpriced].sort(), issued: moveList.some((m) => m.refId === d.id) }
+  })
+}
+
+const partnerLimitRefusal = async (d: Row, once: Once): Promise<string | null> => {
+  const x = await partnerLimit(d, once)
+  const bad = partnerLimitError(x.name, x)
+  return bad && `Dispatch ${d.dispatch_no} is blocked: ${bad}.`
+}
+
+/** The same figures for the dispatch form, before anything is saved. */
+export async function partnerLimitOf(d: Row): Promise<{ data: PartnerLimit & { problem: string | null }; error: null } | { data: null; error: string }> {
+  try {
+    const { name, issued: _i, ...x } = await partnerLimit(d, memo())
+    return { data: { ...x, problem: partnerLimitError(name, x) }, error: null }
+  } catch (e) {
+    if (e instanceof Refused) return { data: null, error: e.message.replace(/^Not saved: /, '') }
+    throw e
+  }
 }
 
 const withActor = (ids: unknown, actor: Actor): string[] => [...new Set([...(Array.isArray(ids) ? ids : []), actor.id])]
@@ -762,6 +829,11 @@ async function checkRow(collection: string, r: Row, before: Row | undefined, rea
       if (leaving && vehicleNoError(r.vehicle_no)) return vehicleNoError(r.vehicle_no)
       const bad = await dispatchGate(r, once)
       if (bad) return bad
+      // Normally checked when the stock is issued, just before; here for a vehicle without stock entries
+      if (leaving && !(await partnerLimit(r, once)).issued) {
+        const over = await partnerLimitRefusal(r, once)
+        if (over) return over
+      }
     }
     if (!r.challan_no && (r.status === 'Approved' || leaving)) {
       const no = await dbRpc<string>('next_challan_no', { p_warehouse_id: r.warehouse_id })
@@ -829,7 +901,11 @@ async function checkRow(collection: string, r: Row, before: Row | undefined, rea
         }
       }
     }
-    if (r.ref_type === 'Dispatch' && !before) return dispatchReady(r.ref_id, once)
+    if (r.ref_type === 'Dispatch' && !before) {
+      const bad = await dispatchReady(r.ref_id, once)
+      if (bad) return bad
+      return partnerLimitRefusal((await once(`dispatch:${r.ref_id}`, async () => (await byIds('dispatches', [r.ref_id]))[0]))!, once)
+    }
     // The GRN form posts stock before the purchase order, so the inspection is checked here as well
     if (r.ref_type === 'GRN' && !before) {
       const po = (await byIds('purchase_orders', [r.ref_id]))[0]
@@ -847,6 +923,15 @@ async function checkRow(collection: string, r: Row, before: Row | undefined, rea
     const bad = itemUnitError(r.unit)
     if (bad) return `${r.code}: ${bad}`
     r.unit = String(r.unit).trim()
+    if ('unit_value' in r) {
+      if (Number(r.unit_value) < 0) return `${r.code}: value per unit cannot be negative.`
+      if (!(Number(r.unit_value) > 0)) r.unit_value = null
+      const ready = await once('itemValue', async () => !(await dbSelect<Row[]>('item_masters', { select: 'unit_value', limit: 1 })).error)
+      if (!ready) {
+        if (r.unit_value) return NEEDS_MIGRATION_5
+        delete r.unit_value
+      }
+    }
     return null
   }
   return null

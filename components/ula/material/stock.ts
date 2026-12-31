@@ -45,6 +45,30 @@ export function returnableFromIp(dispatchId: string, moves: StockMove[], returns
   return Array.from(issued, ([itemCode, qty]) => ({ itemCode, issued: qty, returned: back.get(itemCode) || 0, balance: qty - (back.get(itemCode) || 0) })).filter((r) => r.issued > 0)
 }
 
+/**
+ * Material still with a partner: issued on its dispatches, less what came back, less what is fitted
+ * on sites that passed QC.
+ */
+export function materialWithPartner(dispatches: Pick<Dispatch, 'id' | 'beneficiaryIds'>[], sites: Pick<Beneficiary, 'id' | 'sanctionedKw' | 'qc'>[], moves: StockMove[], returns: StockReturn[], boms: BomTemplate[]): Map<string, number> {
+  const siteOf = new Map(sites.map((s) => [s.id, s]))
+  const movesOf = new Map<string, StockMove[]>()
+  for (const m of moves) if (m.refType === 'Dispatch') movesOf.set(m.refId, [...(movesOf.get(m.refId) || []), m])
+  const returnsOf = new Map<string, StockReturn[]>()
+  for (const r of returns) returnsOf.set(r.dispatchId, [...(returnsOf.get(r.dispatchId) || []), r])
+  const held = new Map<string, number>()
+  for (const d of dispatches) {
+    const loaded = d.beneficiaryIds.flatMap((id) => siteOf.get(id) || [])
+    const fitted = loaded.filter((s) => s.qc?.status === 'Passed')
+    if (loaded.length && fitted.length === loaded.length) continue
+    const need = new Map(bomForSites(fitted as Beneficiary[], boms).lines.map((l) => [l.itemCode, l.qty]))
+    for (const r of returnableFromIp(d.id, movesOf.get(d.id) || [], returnsOf.get(d.id) || [])) {
+      const left = r.balance - (need.get(r.itemCode) || 0)
+      if (left > 0) held.set(r.itemCode, (held.get(r.itemCode) || 0) + left)
+    }
+  }
+  return held
+}
+
 export function activeSites(bens: Beneficiary[], lotId?: string): Beneficiary[] {
   return bens.filter((b) => (!lotId || b.lotId === lotId) && stageOf(b) !== 'Dropped')
 }

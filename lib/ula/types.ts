@@ -32,7 +32,7 @@ export interface InstallationPartner {
   agreementExpiry?: string
   agreementFile?: FileRef
   pdcDetails?: string
-  materialLimit?: number // Rs of material the partner may hold
+  materialLimit?: number // Rs of material the partner may hold; blank = no limit
   gstNo?: string
   bankName?: string
   bankAccount?: string
@@ -60,6 +60,7 @@ export interface ItemMaster {
   unit: string
   category: 'Module' | 'Inverter' | 'Structure' | 'BOS' | 'Logger' | 'Other'
   serialised: boolean
+  unitValue?: number // Rs per unit, excl. GST; blank = rate of the latest raised purchase order
 }
 
 export interface BomTemplate {
